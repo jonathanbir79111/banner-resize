@@ -1577,6 +1577,103 @@ function normalizeTemplate(raw) {
 }
 
 /**
+ * 去掉 JSON 裡的 // 與 /* *\/ 註解、物件與陣列結尾多的逗號（字串內不動），
+ * 讓手寫或從對話複製的 JSON 也能匯入
+ */
+function stripJsonComments(text) {
+  let out = "";
+  let i = 0;
+  let inString = false;
+  while (i < text.length) {
+    const ch = text[i];
+    const next = text[i + 1];
+    if (inString) {
+      out += ch;
+      if (ch === "\\") {
+        out += next || "";
+        i += 2;
+        continue;
+      }
+      if (ch === '"') {
+        inString = false;
+      }
+      i += 1;
+      continue;
+    }
+    if (ch === '"') {
+      inString = true;
+      out += ch;
+      i += 1;
+      continue;
+    }
+    if (ch === "/" && next === "/") {
+      while (i < text.length && text[i] !== "\n") {
+        i += 1;
+      }
+      continue;
+    }
+    if (ch === "/" && next === "*") {
+      const end = text.indexOf("*/", i + 2);
+      i = end < 0 ? text.length : end + 2;
+      continue;
+    }
+    out += ch;
+    i += 1;
+  }
+  return out.replace(/,(\s*[}\]])/g, "$1");
+}
+
+/**
+ * 「新增模組(json)」：從匯入的 JSON 取出要新增的 Resize 模組。
+ * 接受：單一模組 { name, values }、模組陣列、整份 module.json（{ resize: { templates } }）。
+ * 不帶 source（沒有樣板 PSD，預覽與產出用「上傳真實素材」），也不匯入內建「預設」。
+ * JSON 沒寫到的舊固定圖層（$HEAD、$PROD、$CTA…）一律隱藏，避免出現不在設計裡的圖層。
+ */
+function templatesFromImportedJson(data) {
+  let list;
+  if (Array.isArray(data)) {
+    list = data;
+  } else if (data && data.resize && Array.isArray(data.resize.templates)) {
+    list = data.resize.templates;
+  } else if (data && Array.isArray(data.templates)) {
+    list = data.templates;
+  } else {
+    list = [data];
+  }
+  const out = [];
+  for (const raw of list) {
+    if (!raw || typeof raw !== "object" || raw.builtin) {
+      continue;
+    }
+    const values = raw.values;
+    const name = String(raw.name || "").trim();
+    if (!name || !values || !Array.isArray(values.variants) || !values.variants.length) {
+      continue;
+    }
+    const variants = values.variants
+      .filter((variant) => variant && variant.elements && typeof variant.elements === "object")
+      .map((variant) => {
+        const elements = { ...variant.elements };
+        for (const fixed of MCD_POSITION_ELEMENT_NAMES) {
+          if (!elements[fixed]) {
+            elements[fixed] = { leftPercent: 0, topPercent: 0, widthPercent: 10, hidden: true };
+          }
+        }
+        return { ...variant, elements };
+      });
+    if (!variants.length) {
+      continue;
+    }
+    const { source: _source, builtin: _builtin, ...rest } = raw;
+    const template = normalizeTemplate({ ...rest, name, values: { ...values, variants } });
+    if (template) {
+      out.push(template);
+    }
+  }
+  return out;
+}
+
+/**
  * 獨立樣板自己的文字（不改 PSD、不影響其他樣板）：
  *   textOverrides: { "$SM": { texts: ["第一個文字圖層", …], style: { font, size, color, align } } }
  * texts 依圖層裡文字圖層由上往下的順序；style 套到該圖層所有文字圖層。
@@ -6461,6 +6558,15 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
       return;
     }
     if (!isApply && template && !template.source && !template.builtin) {
+      // 沒有樣板 PSD 的模組（例如「新增模組(json)」匯入的）：有真實素材就直接預覽真圖
+      if (template.values.variants.length && usingRealMaterial()) {
+        state.master = null;
+        refreshPreview(false);
+        return;
+      }
+      if (template.values.variants.length) {
+        setStatus("這個模組沒有樣板 PSD，請按「上傳真實素材」預覽與產出。");
+      }
       // 還沒上傳樣板的空模組：沒有母版，預覽清空
       state.master = null;
       state.previewCache = null;
@@ -6597,6 +6703,64 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
     const template = currentTemplate();
     return Boolean(template) && template.values.variants.some((variant) =>
       isSameVariantName(variant.outputDocument || "", name),
+    );
+  }
+
+  // 「新增模組(json)」：選 .json，把裡面的模組接在模組清單最後面並存進 module.json
+  async function importTemplateJson() {
+    let file;
+    try {
+      file = await localFileSystem.getFileForOpening({ types: ["json"] });
+    } catch (_error) {
+      file = null;
+    }
+    if (!file) {
+      return;
+    }
+    let imported;
+    try {
+      imported = templatesFromImportedJson(JSON.parse(stripJsonComments(await file.read())));
+    } catch (error) {
+      await app.showAlert(`無法讀取 ${file.name}：JSON 格式有誤（${error.message || error}）`);
+      return;
+    }
+    if (!imported.length) {
+      await app.showAlert(
+        `${file.name} 裡沒有可新增的模組。\n需要 { "name": …, "values": { "width", "height", "variants": [ { "outputDocument", "elements" } ] } }`,
+      );
+      return;
+    }
+    // 已有同名模組的一律略過（不自動改名加「(2)」），
+    // 避免選到整份 module.json 或重複匯入同一個檔時，整批模組又被複製一次
+    const skipped = imported.filter((template) => isTemplateNameTaken(template.name));
+    imported = imported.filter((template) => !isTemplateNameTaken(template.name));
+    if (!imported.length) {
+      const list = skipped.map((template) => `「${template.name}」`).join("、");
+      await app.showAlert(
+        `沒有新增任何模組：${list} 已經在模組清單裡了。\n` +
+          `要更新同名模組，請先在「編輯」刪掉舊的再匯入；` +
+          `若選到的是整份 module.json，請改選只放要新增模組的 .json。`,
+      );
+      return;
+    }
+    commitFields();
+    state.draft = null;
+    for (const template of imported) {
+      templates().push(template);
+    }
+    state.templateIndex = templates().length - 1;
+    state.variantIndex = 0;
+    state.master = null;
+    state.previewCache = null;
+    renderAll();
+    loadTemplateSource(currentTemplate());
+    const names = imported.map((template) => `「${template.name}」`).join("、");
+    const note = skipped.length
+      ? `（已有同名模組、略過 ${skipped.length} 個：${skipped.map((template) => `「${template.name}」`).join("、")}）`
+      : "";
+    await persist(
+      `已新增模組 ${names}${note}。這個模組沒有樣板 PSD，請按「上傳真實素材」預覽與產出`,
+      `成功新增 ${imported.length} 個模組`,
     );
   }
 
@@ -7355,6 +7519,9 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
   el("btn-manage-templates").addEventListener("click", () =>
     templateManager.open(),
   );
+  if (el("btn-import-template-json")) {
+    el("btn-import-template-json").addEventListener("click", importTemplateJson);
+  }
 
   el("btn-reset-confirm").addEventListener("click", () => {
     el("reset-dialog").close("confirm");

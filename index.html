@@ -975,13 +975,23 @@
         <div data-workspace="resize">
           <div class="picker-title-row">
             <span class="picker-title">選擇模組</span>
-            <button
-              type="button"
-              class="small-btn"
-              data-role="btn-manage-templates"
-            >
-              編輯
-            </button>
+            <div class="title-buttons">
+              <button
+                type="button"
+                class="small-btn"
+                data-role="btn-import-template-json"
+                title="選擇 .json（一個模組、多個模組的陣列，或整份 module.json），加到模組清單最後面"
+              >
+                新增模組(json)
+              </button>
+              <button
+                type="button"
+                class="small-btn"
+                data-role="btn-manage-templates"
+              >
+                編輯
+              </button>
+            </div>
           </div>
           <div class="module-row">
             <sp-picker data-role="template-picker" size="m" label="PSD 模組">
