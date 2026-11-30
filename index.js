@@ -6009,6 +6009,184 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
     return next;
   }
 
+  // ----- 智慧參考線：拖曳時對齊畫布中線／邊緣、其他圖層的邊與中心，出現黃線並吸附 -----
+  const SNAP_PX = 5; // 距離幾個螢幕像素內就吸附
+  const GUIDE_COLOR = "#ffd400";
+
+  // 圖層在預覽上實際看得到的範圍（%）
+  function visibleRectOf(name, spec) {
+    if (!hasFrameHeight(spec)) {
+      return {
+        left: spec.leftPercent,
+        top: spec.topPercent,
+        width: spec.widthPercent,
+        height: naturalHeightPercent(name, spec),
+      };
+    }
+    const ratio = heightRatio(name);
+    if (fitModeOf(name, spec) === "contain" && ratio > 0) {
+      return fitInFrame(name, spec, ratio);
+    }
+    return frameRectOf(spec);
+  }
+
+  // 可以對齊的位置：畫布 0／50／100，加上其他看得到的圖層的左、中、右（上、中、下）
+  function snapTargetsFor(movingName) {
+    const xs = [
+      { at: 0 },
+      { at: 50, center: true },
+      { at: 100 },
+    ];
+    const ys = [
+      { at: 0 },
+      { at: 50, center: true },
+      { at: 100 },
+    ];
+    const variant = currentVariant();
+    if (variant && variant.elements) {
+      for (const name of Object.keys(variant.elements)) {
+        const spec = variant.elements[name];
+        if (name === movingName || name === "$BG" || !spec || spec.hidden || !(heightRatio(name) > 0)) {
+          continue;
+        }
+        const r = visibleRectOf(name, spec);
+        if (!(r.width > 0) || !(r.height > 0)) {
+          continue;
+        }
+        xs.push({ at: r.left }, { at: r.left + r.width / 2 }, { at: r.left + r.width });
+        ys.push({ at: r.top }, { at: r.top + r.height / 2 }, { at: r.top + r.height });
+      }
+    }
+    return { xs, ys };
+  }
+
+  // 圖層的三條線（起點、中心、終點）中，離某個對齊目標最近的；回傳要補的位移
+  function nearestSnap(start, size, targets, threshold) {
+    const edges = [start, start + size / 2, start + size];
+    let best = null;
+    for (const target of targets) {
+      for (const edge of edges) {
+        const delta = target.at - edge;
+        if (Math.abs(delta) <= threshold && (!best || Math.abs(delta) < Math.abs(best.delta))) {
+          best = { delta, at: target.at };
+        }
+      }
+    }
+    return best;
+  }
+
+  // 吸附後，所有剛好對齊的線都畫出來（例如同時對齊畫布中線和另一個圖層的中心）
+  function matchedLines(start, size, targets) {
+    const edges = [start, start + size / 2, start + size];
+    const lines = [];
+    for (const target of targets) {
+      if (edges.some((edge) => Math.abs(target.at - edge) < 0.05) && !lines.includes(target.at)) {
+        lines.push(target.at);
+      }
+    }
+    return lines;
+  }
+
+  function showGuides(xs, ys) {
+    const guides = state.guides || (state.guides = []);
+    const w = stage.clientWidth;
+    const h = stage.clientHeight;
+    const wanted = [
+      ...xs.map((at) => ({ vertical: true, at })),
+      ...ys.map((at) => ({ vertical: false, at })),
+    ];
+    while (guides.length < wanted.length) {
+      const line = document.createElement("div");
+      line.className = "snap-guide";
+      line.style.position = "absolute";
+      line.style.background = GUIDE_COLOR;
+      line.style.pointerEvents = "none";
+      line.style.zIndex = "9999";
+      guides.push(line);
+    }
+    guides.forEach((line, index) => {
+      const item = wanted[index];
+      if (line.parentNode !== stage) {
+        stage.appendChild(line); // 預覽重畫後要重新放回
+      }
+      if (!item) {
+        line.style.display = "none";
+        return;
+      }
+      line.style.display = "block";
+      if (item.vertical) {
+        const x = Math.round((Math.min(100, Math.max(0, item.at)) / 100) * w);
+        line.style.left = `${Math.min(x, w - 1)}px`;
+        line.style.top = "0px";
+        line.style.width = "1px";
+        line.style.height = `${h}px`;
+      } else {
+        const y = Math.round((Math.min(100, Math.max(0, item.at)) / 100) * h);
+        line.style.left = "0px";
+        line.style.top = `${Math.min(y, h - 1)}px`;
+        line.style.width = `${w}px`;
+        line.style.height = "1px";
+      }
+    });
+  }
+
+  function hideGuides() {
+    (state.guides || []).forEach((line) => {
+      line.style.display = "none";
+    });
+  }
+
+  // 移動：吸附到最近的對齊位置（按住 Ctrl／⌘ 暫時不吸附）
+  function snapMove(drag, dxPercent, dyPercent, event) {
+    if (!drag.snapTargets) {
+      drag.snapTargets = snapTargetsFor(drag.name || state.elementName);
+      drag.startRect = visibleRectOf(state.elementName, drag.start);
+    }
+    const r = drag.startRect;
+    let left = r.left + dxPercent;
+    let top = r.top + dyPercent;
+    if (event.ctrlKey || event.metaKey) {
+      hideGuides();
+      return { dx: dxPercent, dy: dyPercent, snapped: false };
+    }
+    const sx = nearestSnap(left, r.width, drag.snapTargets.xs, (SNAP_PX / drag.stageW) * 100);
+    const sy = nearestSnap(top, r.height, drag.snapTargets.ys, (SNAP_PX / drag.stageH) * 100);
+    if (sx) {
+      left += sx.delta;
+    }
+    if (sy) {
+      top += sy.delta;
+    }
+    showGuides(
+      sx ? matchedLines(left, r.width, drag.snapTargets.xs) : [],
+      sy ? matchedLines(top, r.height, drag.snapTargets.ys) : [],
+    );
+    return {
+      dx: left - r.left,
+      dy: top - r.top,
+      snapped: Boolean(sx || sy),
+    };
+  }
+
+  // 縮放：不吸附，邊剛好對齊（1 個螢幕像素內）時顯示黃線
+  function guidesForResize(drag) {
+    if (!drag.snapTargets) {
+      drag.snapTargets = snapTargetsFor(state.elementName);
+    }
+    const r = visibleRectOf(state.elementName, readFieldsAsSpec());
+    const near = (start, size, targets, px) => {
+      const tol = (1 / px) * 100;
+      const edges = [start, start + size / 2, start + size];
+      return targets
+        .map((t) => t.at)
+        .filter((at, i, all) => all.indexOf(at) === i && edges.some((e) => Math.abs(at - e) <= tol));
+    };
+    showGuides(
+      near(r.left, r.width, drag.snapTargets.xs, drag.stageW),
+      near(r.top, r.height, drag.snapTargets.ys, drag.stageH),
+    );
+  }
+
   function onMouseMove(event) {
     const drag = state.drag;
     if (!drag) {
@@ -6046,12 +6224,17 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
           : resizeSpecFromDrag(drag, dxPercent, dyPercent);
       writeFields(coveredBackgroundSpec(next));
     } else if (drag.mode === "move") {
-      fields.leftPercent.value = roundPercent(
-        drag.start.leftPercent + dxPercent,
-      );
-      fields.topPercent.value = roundPercent(drag.start.topPercent + dyPercent);
+      const snap = snapMove(drag, dxPercent, dyPercent, event);
+      // 吸附時保留兩位小數，置中／對齊才會剛好；沒吸附維持原本的一位小數
+      const place = (value) =>
+        snap.snapped
+          ? Math.min(100, Math.max(0, roundTo(value, 2)))
+          : roundPercent(value);
+      fields.leftPercent.value = place(drag.start.leftPercent + snap.dx);
+      fields.topPercent.value = place(drag.start.topPercent + snap.dy);
     } else {
       writeFields(resizeSpecFromDrag(drag, dxPercent, dyPercent));
+      guidesForResize(drag);
     }
     updatePreviewFromFields();
   }
@@ -6062,6 +6245,7 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
       return;
     }
     state.drag = null;
+    hideGuides();
     stage.classList.remove("is-dragging");
     commitFields();
     if (drag.mode === "rotate") {
@@ -7213,6 +7397,13 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
           template.values.height = layout.height;
         }
         const elements = layout.elements;
+        // 上傳的樣板 PSD：圖層框就是設計師要的滿版位置，「填滿」預設用拉伸（之後可在面板改）
+        Object.keys(elements).forEach((layerName) => {
+          const spec = elements[layerName];
+          if (layerName !== "$BG" && spec && Number(spec.heightPercent) > 0) {
+            spec.fit = "stretch";
+          }
+        });
         if (layout.renamed.length) {
           warnings.push(`${name}：同名圖層自動編號 ${layout.renamed.join("、")}`);
         }
