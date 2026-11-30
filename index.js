@@ -3499,8 +3499,13 @@ function createListManager(config, ctx) {
     listView: role("-list-view"),
     confirmView: role("-confirm-view"),
   };
+  // 確認視窗那行字：只刪一個時用 HTML 原本的文字，多個時換成「全部勾選的…」
+  const confirmText = ui.confirmView.querySelector(".dialog-text");
+  const singleConfirmText = confirmText ? confirmText.textContent : "";
+  const itemLabel = config.itemLabel || "項目";
   let rows = [];
-  let pendingDelete = null;
+  // 等待確認要刪除的列（勾一個＝那一列；勾多個＝全部勾選且可刪除的列）
+  let pendingDelete = [];
 
   function showView(confirm) {
     ui.listView.style.display = confirm ? "none" : "block";
@@ -3563,7 +3568,20 @@ function createListManager(config, ctx) {
       const deletable = !config.canDelete || config.canDelete(row.item);
       line.appendChild(
         makeButton("刪除", !row.checked || !deletable, () => {
-          pendingDelete = row;
+          // 勾一個以上：按任何一列的「刪除」都是刪掉全部勾選的（不能刪的例如「預設」略過）
+          const checked = rows.filter(
+            (other) =>
+              other.checked && (!config.canDelete || config.canDelete(other.item)),
+          );
+          pendingDelete = checked.length > 1 ? checked : [row];
+          if (confirmText) {
+            confirmText.textContent =
+              pendingDelete.length > 1
+                ? `請問是否刪除全部勾選的${itemLabel}？（共 ${pendingDelete.length} 個：${pendingDelete
+                    .map((item) => `「${item.name || config.emptyLabel}」`)
+                    .join("、")}）`
+                : singleConfirmText;
+          }
           showView(true);
         }),
       );
@@ -3596,7 +3614,7 @@ function createListManager(config, ctx) {
       editing: false,
       invalid: false,
     }));
-    pendingDelete = null;
+    pendingDelete = [];
     renderList();
     showView(false);
     showDialog(ui.dialog, config.title, {
@@ -3606,17 +3624,23 @@ function createListManager(config, ctx) {
   }
 
   async function confirmDelete() {
-    const row = pendingDelete;
-    pendingDelete = null;
+    const targets = pendingDelete;
+    pendingDelete = [];
     showView(false);
-    if (!row) {
+    if (!targets.length) {
       return;
     }
-    config.remove(row.item);
-    rows = rows.filter((item) => item !== row);
+    targets.forEach((row) => config.remove(row.item));
+    rows = rows.filter((item) => !targets.includes(item));
     config.afterChange();
     renderList();
-    await ctx.persist(config.deletedMessage(row.item));
+    const message =
+      targets.length === 1
+        ? config.deletedMessage(targets[0].item)
+        : `已刪除 ${targets.length} 個${itemLabel}：${targets
+            .map((row) => `「${config.getName(row.item) || config.emptyLabel}」`)
+            .join("、")}`;
+    await ctx.persist(message);
   }
 
   async function save() {
@@ -3656,7 +3680,7 @@ function createListManager(config, ctx) {
   });
   role("-delete-confirm").addEventListener("click", confirmDelete);
   role("-delete-cancel").addEventListener("click", () => {
-    pendingDelete = null;
+    pendingDelete = [];
     showView(false);
   });
 
@@ -4614,10 +4638,12 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
     // 裁切填滿：圖片放進跟框一樣大、超出就藏起來的盒子裡（旋轉時不裁）
     const clip = isCovered(name, spec) && !spec.rotation ? frameRectOf(spec) : null;
     placeInClip(img, clip);
-    let parts = isStretched(name, spec) ? stretchPartsFor(name) : null;
+    const stretched = isStretched(name, spec);
+    let parts = stretched ? stretchPartsFor(name) : null;
     let textOnly = false;
-    if (parts && parts.textOnly) {
-      // 只有文字的圖層：跟產出一樣改成等比放入，字不變形
+    if (stretched && (!parts || parts.textOnly)) {
+      // 只有文字的圖層：跟產出一樣改成等比放入，字不變形。
+      // 底色／文字分開的圖還沒準備好（或分不開）時也先等比放入——不能先把整張圖拉伸，字會變形
       rect = fitInFrame(name, { ...spec, fit: "contain" }, heightRatio(name));
       parts = null;
       textOnly = true;
@@ -4910,20 +4936,37 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
       }
     }
     const available = (viewport && viewport.clientWidth) || stage.clientWidth;
+    // 放到最大時高度也有上限：面板拉很大（全螢幕）時，整個預覽框要留在畫面內、不必捲動
+    const maxHeight = Math.min(available, previewMaxHeight(viewport || stage));
     let width = available;
     let height = (available * canvas.height) / Math.max(canvas.width, 1);
     if (actual) {
       width = Math.max(Math.round(canvas.width), 1);
       height = Math.max(Math.round(canvas.height), 1);
-    } else if (height > available) {
-      height = available;
-      width = (available * canvas.width) / Math.max(canvas.height, 1);
+    } else if (height > maxHeight) {
+      height = maxHeight;
+      width = (maxHeight * canvas.width) / Math.max(canvas.height, 1);
     }
     stage.style.width = `${width}px`;
     stage.style.height = `${height}px`;
     stage.style.marginLeft = "auto";
     stage.style.marginRight = "auto";
     updatePreviewScaleButton();
+  }
+
+  // 預覽框最多能多高：面板可視高度扣掉預覽框上方的控制列與底部留白；
+  // 面板很矮時至少保留可視高度的一半（再往下捲就看得到），最少 160px
+  function previewMaxHeight(node) {
+    const viewHeight = window.innerHeight || document.documentElement.clientHeight || 0;
+    if (!viewHeight) {
+      return Infinity;
+    }
+    let top = 0;
+    for (let current = node; current; current = current.offsetParent) {
+      top += current.offsetTop || 0;
+    }
+    const fitted = viewHeight - top - 24;
+    return Math.max(fitted, Math.round(viewHeight * 0.5), 160);
   }
 
   function layoutPreview() {
@@ -5201,6 +5244,67 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
     });
   }
 
+  /**
+   * 「等比放入」的框貼齊圖片：框的比例跟圖不一樣時（例如樣板 PSD 的 Logo 比較寬），
+   * 圖等比縮進框後旁邊會留白。這裡把框直接改成圖實際所在的位置與大小——
+   * 圖在產出 PSD 裡的位置、大小完全不變，只是框不再多出空白（跟在「填滿」重選等比放入一樣）。
+   * 只改記憶體裡的樣板，按儲存時才寫進 module.json。
+   */
+  function snapContainFrames(variant) {
+    if (isApply || !variant || !variant.elements) {
+      return;
+    }
+    // 目前選的圖層：欄位值跟樣板存的一樣才貼齊（不一樣代表正在編輯、或欄位還是上一個樣板的值，這次先不動）
+    const currentStored = variant.elements[state.elementName];
+    const fieldsMatchStored = (() => {
+      if (!currentStored) {
+        return false;
+      }
+      const shown = readFieldsAsSpec();
+      return SPEC_KEYS.concat("heightPercent").every(
+        (key) => Math.abs((Number(shown[key]) || 0) - (Number(currentStored[key]) || 0)) <= 0.05,
+      );
+    })();
+    let currentChanged = false;
+    for (const name of Object.keys(variant.elements)) {
+      const spec = variant.elements[name];
+      if (
+        name === "$BG" ||
+        (name === state.elementName && !fieldsMatchStored) ||
+        !spec ||
+        spec.hidden ||
+        !hasFrameHeight(spec) ||
+        fitModeOf(name, spec) !== "contain"
+      ) {
+        continue;
+      }
+      const ratio = heightRatio(name);
+      if (!(ratio > 0)) {
+        continue; // 這張圖還沒擷取到，不知道比例
+      }
+      const rect = fitInFrame(name, spec, ratio);
+      const next = {
+        leftPercent: roundTo(rect.left, 2),
+        topPercent: roundTo(rect.top, 2),
+        widthPercent: roundTo(rect.width, 4),
+        heightPercent: roundTo(rect.height, 4),
+      };
+      const changed = Object.keys(next).some(
+        (key) => Math.abs((Number(spec[key]) || 0) - next[key]) > 0.01,
+      );
+      if (!changed) {
+        continue;
+      }
+      Object.assign(spec, next);
+      if (name === state.elementName) {
+        currentChanged = true;
+      }
+    }
+    if (currentChanged) {
+      loadFields();
+    }
+  }
+
   function renderPreview() {
     stage.innerHTML = "";
     state.images = {};
@@ -5212,6 +5316,7 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
     }
 
     const variant = currentVariant();
+    snapContainFrames(variant);
     cache.order.forEach((name, index) => {
       // 借圖的編號圖層（$KV2 用 $KV 的圖）只畫在有設定它、而且沒隱藏的樣板
       if (cache.aliases && cache.aliases.has(name)) {
@@ -6988,6 +7093,7 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
     {
       prefix: "variant-manager",
       title: "編輯 Resize 樣板",
+      itemLabel: "樣板",
       emptyLabel: "（未命名版型）",
       listItems: () =>
         currentTemplate() ? currentTemplate().values.variants : [],
@@ -7212,6 +7318,7 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
     {
       prefix: "template-manager",
       title: "編輯模組",
+      itemLabel: "模組",
       emptyLabel: "（未命名模組）",
       listItems: () => templates(),
       getName: (template) => template.name,
