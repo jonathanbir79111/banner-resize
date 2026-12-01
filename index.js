@@ -5111,17 +5111,21 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
     const available = (viewport && viewport.clientWidth) || stage.clientWidth;
     // 放到最大時高度也有上限：面板拉很大（全螢幕）時，整個預覽框要留在畫面內、不必捲動
     const maxHeight = Math.min(available, previewMaxHeight(viewport || stage));
-    let width = available;
-    let height = (available * canvas.height) / Math.max(canvas.width, 1);
+    // 預覽框有 1px 邊框（box-sizing: border-box）：比例要算在框「內」的區域，
+    // 否則細長的版面（例如 160×600）內框比例會偏掉，滿版的 $BG 底下露出一條白邊
+    const border = Math.max(stage.offsetWidth - stage.clientWidth, 0) || 2;
+    const ratio = canvas.height / Math.max(canvas.width, 1);
+    let innerWidth = Math.max(available - border, 1);
+    let innerHeight = innerWidth * ratio;
     if (actual) {
-      width = Math.max(Math.round(canvas.width), 1);
-      height = Math.max(Math.round(canvas.height), 1);
-    } else if (height > maxHeight) {
-      height = maxHeight;
-      width = (maxHeight * canvas.width) / Math.max(canvas.height, 1);
+      innerWidth = Math.max(Math.round(canvas.width), 1);
+      innerHeight = Math.max(Math.round(canvas.height), 1);
+    } else if (innerHeight + border > maxHeight) {
+      innerHeight = Math.max(maxHeight - border, 1);
+      innerWidth = innerHeight / ratio;
     }
-    stage.style.width = `${width}px`;
-    stage.style.height = `${height}px`;
+    stage.style.width = `${innerWidth + border}px`;
+    stage.style.height = `${innerHeight + border}px`;
     stage.style.marginLeft = "auto";
     stage.style.marginRight = "auto";
     updatePreviewScaleButton();
