@@ -3407,7 +3407,8 @@ function renderRealMaterialLabel() {
     : "none";
 }
 
-// 樣板要顯示、但真實素材沒有（也沒有去掉編號的圖層可代替）的圖層 → 用到它的樣板數
+// 樣板要顯示、但真實素材沒有（也沒有去掉編號的圖層可代替）的圖層
+// → { 名稱: { count: 用到它的樣板數, width, height: 用到的最大尺寸（px，量不到高度時為 0） } }
 function missingRealLayers(names) {
   const have = new Set(names);
   const missing = {};
@@ -3415,6 +3416,8 @@ function missingRealLayers(names) {
     .filter((template) => !template.builtin && template.values)
     .forEach((template) => {
       template.values.variants.forEach((variant) => {
+        const canvasW = variant.width || template.values.width || 0;
+        const canvasH = variant.height || template.values.height || 0;
         Object.keys(variant.elements || {}).forEach((name) => {
           const spec = variant.elements[name];
           if (
@@ -3425,11 +3428,138 @@ function missingRealLayers(names) {
           ) {
             return;
           }
-          missing[name] = (missing[name] || 0) + 1;
+          const info = missing[name] || (missing[name] = { count: 0, width: 0, height: 0 });
+          info.count += 1;
+          const w = Math.round(((Number(spec.widthPercent) || 0) / 100) * canvasW);
+          const h = Math.round(((Number(spec.heightPercent) || 0) / 100) * canvasH);
+          if (w * Math.max(h, 1) > info.width * Math.max(info.height, 1)) {
+            info.width = w;
+            info.height = h;
+          }
         });
       });
     });
   return missing;
+}
+
+function describeMissingSize(info) {
+  if (!info.width) {
+    return "";
+  }
+  return info.height ? `寬:${info.width}px；高:${info.height}px` : `寬:${info.width}px`;
+}
+
+// 跳窗列出缺少的圖層，每個可以選一個檔案（png／jpg／psd…）；按「套用」回傳 { 名稱: 檔案 }，略過回傳 null。
+// 注意：對話框開著時不能執行 Photoshop 指令，所以只在這裡選檔，關掉後才放進文件
+async function askMissingLayerFiles(missing) {
+  const dialog = document.getElementById("missing-layers-dialog");
+  const listNode = document.getElementById("missing-layers-list");
+  if (!dialog || !listNode) {
+    return null;
+  }
+  const chosen = {};
+  listNode.innerHTML = "";
+  Object.keys(missing).forEach((name) => {
+    const info = missing[name];
+    const row = document.createElement("div");
+    row.className = "settings-field-row";
+    row.style.justifyContent = "space-between";
+    const label = document.createElement("span");
+    const size = describeMissingSize(info);
+    label.textContent = `${name}${size ? `（${size}）` : ""}・${info.count} 個樣板`;
+    const fileLabel = document.createElement("span");
+    fileLabel.className = "hint";
+    fileLabel.textContent = "未選擇";
+    const button = document.createElement("button");
+    button.type = "button";
+    button.textContent = "上傳";
+    button.addEventListener("click", async () => {
+      try {
+        const file = await localFileSystem.getFileForOpening({
+          types: ["png", "jpg", "jpeg", "psd", "psb", "webp", "gif", "tif", "tiff"],
+        });
+        if (file) {
+          chosen[name] = file;
+          fileLabel.textContent = file.name;
+        }
+      } catch (error) {
+        fileLabel.textContent = `無法選擇：${error.message || error}`;
+      }
+    });
+    row.appendChild(label);
+    row.appendChild(fileLabel);
+    row.appendChild(button);
+    listNode.appendChild(row);
+  });
+  const ok = await showDialog(dialog, "上傳缺少的圖層");
+  return ok && Object.keys(chosen).length ? chosen : null;
+}
+
+// 把選的檔案以智慧型物件放進真實素材，圖層改名成缺少的名稱，放在其他 $ 圖層所在的工作區域；
+// 大小等比縮到樣板用到的最大尺寸，置中。只改開著的文件，不自動存檔
+async function placeMissingLayers(doc, files, missing) {
+  const placed = [];
+  const failed = [];
+  await runModal(async () => {
+    app.activeDocument = doc;
+    for (const name of Object.keys(files)) {
+      try {
+        const container = getMcdSourceContainer(doc, [], dollarLayerNames(doc));
+        const before = allLayerIdsIn(doc);
+        const token = localFileSystem.createSessionToken(files[name]);
+        await action.batchPlay(
+          [
+            {
+              _obj: "placeEvent",
+              null: { _path: token, _kind: "local" },
+              freeTransformCenterState: { _enum: "quadCenterState", _value: "QCSAverage" },
+              offset: {
+                _obj: "offset",
+                horizontal: { _unit: "pixelsUnit", _value: 0 },
+                vertical: { _unit: "pixelsUnit", _value: 0 },
+              },
+            },
+          ],
+          { synchronousExecution: true },
+        );
+        const layer =
+          findLayerWhere(doc, (item) => !before.has(item.id)) ||
+          (doc.activeLayers && doc.activeLayers[0]);
+        if (!layer) {
+          throw new Error("放入後找不到新圖層");
+        }
+        layer.name = name;
+        if (container !== doc && typeof layer.move === "function") {
+          await layer.move(container, constants.ElementPlacement.PLACEINSIDE);
+        }
+        const info = missing[name] || {};
+        if (info.width > 0) {
+          const box = boundsBox(layer);
+          const scale = info.height > 0
+            ? Math.min(info.width / box.width, info.height / box.height)
+            : info.width / box.width;
+          if (Number.isFinite(scale) && Math.abs(scale - 1) > 0.01) {
+            await scaleLayerUniform(layer, Math.max(scale, 0.01));
+          }
+        }
+        // 置中在 $ 圖層所在的範圍（工作區域或整份文件）
+        const frame =
+          container === doc
+            ? { left: 0, top: 0, right: unitNumber(doc.width), bottom: unitNumber(doc.height) }
+            : readLayerBounds(container);
+        const fitted = boundsBox(layer);
+        await translateLayer(
+          layer,
+          (frame.left + frame.right) / 2 - fitted.centerX,
+          (frame.top + frame.bottom) / 2 - fitted.centerY,
+        );
+        placed.push(name);
+      } catch (error) {
+        failed.push(`${name}：${describeModalError(error)}`);
+      }
+    }
+  }, "放入缺少的圖層");
+  return { placed, failed };
 }
 
 async function uploadRealMaterial() {
@@ -3454,15 +3584,32 @@ async function uploadRealMaterial() {
     realMaterial.names = names;
     notifyRealMaterialChanged();
     const missing = missingRealLayers(names);
-    const list = Object.keys(missing);
-    if (list.length) {
-      await app.showAlert(
-        `真實素材缺少這些圖層，用到的樣板產出時會少這一塊：\n${list
-          .map((name) => `${name}（${missing[name]} 個樣板）`)
-          .join("\n")}`,
-      );
-    } else {
+    if (!Object.keys(missing).length) {
       await showToast("已套用真實素材");
+      return;
+    }
+    const files = await askMissingLayerFiles(missing);
+    if (!files) {
+      return; // 略過：照舊，缺的圖層產出時少這一塊
+    }
+    const { placed, failed } = await placeMissingLayers(doc, files, missing);
+    realMaterial.names = dollarLayerNames(doc);
+    notifyRealMaterialChanged(); // 重新擷取預覽
+    const still = Object.keys(missingRealLayers(realMaterial.names));
+    const lines = [];
+    if (placed.length) {
+      lines.push(`已放入：${placed.join("、")}（真實素材尚未存檔，需要保留請在 Photoshop 存檔）`);
+    }
+    if (failed.length) {
+      lines.push(`放入失敗：\n${failed.join("\n")}`);
+    }
+    if (still.length) {
+      lines.push(`仍缺少：${still.join("、")}，用到的樣板產出時會少這一塊`);
+    }
+    if (failed.length || still.length) {
+      await app.showAlert(lines.join("\n\n"));
+    } else {
+      await showToast(lines.join(""));
     }
   } catch (error) {
     await app.showAlert(error.message || String(error));
@@ -11049,6 +11196,15 @@ document
 document
   .getElementById("btn-clear-real-material")
   .addEventListener("click", clearRealMaterial);
+(() => {
+  const dialog = document.getElementById("missing-layers-dialog");
+  const skip = document.getElementById("btn-missing-layers-skip");
+  const apply = document.getElementById("btn-missing-layers-apply");
+  if (dialog && skip && apply) {
+    skip.addEventListener("click", () => dialog.close("cancel"));
+    apply.addEventListener("click", () => dialog.close("confirm"));
+  }
+})();
 
 const btnOpenCsv = document.getElementById("btn-open-csv");
 const btnGenBanner1 = document.getElementById("btn-gen-banner1");
