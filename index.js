@@ -1936,6 +1936,38 @@ function unpackModuleData(data) {
   };
 }
 
+// 預覽時被貼齊到圖片的框（spec → { before: 原本的值, after: 貼齊後的值 }）。
+// 使用者沒再改過（值還是貼齊後的）就照原值存檔
+const SNAPPED_FRAMES = new WeakMap();
+
+function serializeModuleFile() {
+  return JSON.stringify(
+    moduleFileContent(),
+    function (_key, value) {
+      const record = value && typeof value === "object" ? SNAPPED_FRAMES.get(value) : null;
+      if (!record) {
+        return value;
+      }
+      const untouched = Object.keys(record.after).every(
+        (key) => Math.abs((Number(value[key]) || 0) - record.after[key]) <= 0.0001,
+      );
+      if (!untouched) {
+        return value;
+      }
+      const out = { ...value };
+      Object.keys(record.before).forEach((key) => {
+        if (record.before[key] === undefined) {
+          delete out[key];
+        } else {
+          out[key] = record.before[key];
+        }
+      });
+      return out;
+    },
+    2,
+  );
+}
+
 function moduleFileContent() {
   const resize = { templates: moduleStore.templates };
   if (moduleStore.reference) {
@@ -1980,7 +2012,7 @@ async function saveModuleStore() {
   const file = await moduleStore.folder.createFile(MODULE_FILE_NAME, {
     overwrite: true,
   });
-  await file.write(JSON.stringify(moduleFileContent(), null, 2));
+  await file.write(serializeModuleFile());
 }
 
 async function loadModuleStore(folder) {
@@ -5472,7 +5504,17 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
       if (!changed) {
         continue;
       }
+      // 只是畫面上貼齊：記住原本的數值，存檔時寫回原值（見 serializeModuleFile），
+      // 否則按任何會存檔的按鈕（例如匯入模組）都會把其他樣板被貼齊的框一起寫進 module.json
+      const record = SNAPPED_FRAMES.get(spec);
+      const before = record ? record.before : {};
+      if (!record) {
+        Object.keys(next).forEach((key) => {
+          before[key] = spec[key];
+        });
+      }
       Object.assign(spec, next);
+      SNAPPED_FRAMES.set(spec, { before, after: { ...next } });
       if (name === state.elementName) {
         currentChanged = true;
       }
@@ -11091,7 +11133,7 @@ async function openJsonEditor() {
   await ensureModuleStore();
   // 面板上尚未寫回的欄位先寫進資料，編輯視窗才會看到最新數值
   Object.keys(workspaces).forEach((key) => workspaces[key].commit());
-  jsonEditor.text.value = JSON.stringify(moduleFileContent(), null, 2);
+  jsonEditor.text.value = serializeModuleFile();
   jsonEditor.error.textContent = "";
   jsonEditor.pending = null;
   showJsonEditorView(false);
