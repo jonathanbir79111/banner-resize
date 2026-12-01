@@ -1531,6 +1531,24 @@ function normalizeLayerOrder(raw) {
   return valid ? raw.slice() : null;
 }
 
+function normalizeSavedDefault(raw) {
+  if (!raw || typeof raw !== "object" || !raw.elements || typeof raw.elements !== "object") {
+    return null;
+  }
+  const out = { elements: normalizeElements(raw.elements) };
+  const order = normalizeLayerOrder(raw.order);
+  if (order) {
+    out.order = order;
+  }
+  const width = parsePositiveInt(raw.width);
+  const height = parsePositiveInt(raw.height);
+  if (width && height) {
+    out.width = width;
+    out.height = height;
+  }
+  return out;
+}
+
 function normalizeTemplate(raw) {
   if (!raw || typeof raw !== "object") {
     return null;
@@ -1569,6 +1587,11 @@ function normalizeTemplate(raw) {
         if (width && height) {
           out.width = width;
           out.height = height;
+        }
+        // 「儲存預設值」存下的數值：「還原預設值」會回到這組
+        const saved = normalizeSavedDefault(variant && variant.savedDefault);
+        if (saved) {
+          out.savedDefault = saved;
         }
         return out;
       }),
@@ -2616,9 +2639,10 @@ async function measurePsdLayout(file, master, masterNames) {
       });
       layout.renamed = extra.map(({ from, to }) => `${from} → ${to}`);
       if (master && isDocumentOpen(master) && !isMaster) {
-        const missing = Object.keys(layout.elements).filter(
-          (name) => !masterNames.includes(name),
-        );
+        // 以母版 PSD 裡「真的有」的圖層判斷。不能用 masterNames：它含內建預設名稱
+        // （$LOGO、$CTA…），母版沒有 $CTA 時會被當成已存在而沒複製，預覽就看不到
+        const present = new Set(dollarLayerNames(master));
+        const missing = Object.keys(layout.elements).filter((name) => !present.has(name));
         const container = getMcdSourceContainer(master, [], masterNames);
         for (const name of missing) {
           const layer = sources[name] || findLayerByName(doc, name);
@@ -4762,7 +4786,9 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
       return;
     }
     const ratio = heightRatio(state.elementName);
-    const hidden = !ratio;
+    // 沒有圖、或這個樣板勾了「隱藏這個圖層」：不顯示藍色選取框和控制點
+    const hidden =
+      !ratio || (state.elementName !== "$BG" && Boolean(readFieldsAsSpec().hidden));
     sel.box.style.display = hidden ? "none" : "block";
     sel.handles.forEach(({ node }) => {
       node.style.display = hidden ? "none" : "block";
@@ -7248,9 +7274,30 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
     if (!template || !variant) {
       return;
     }
-    el("reset-dialog-text").textContent =
-      `確認要將「${variantLabel(variant)}」還原預設值嗎？`;
+    const saved = variant.savedDefault;
+    el("reset-dialog-text").textContent = saved
+      ? `確認要將「${variantLabel(variant)}」還原成你儲存的預設值嗎？`
+      : `確認要將「${variantLabel(variant)}」還原預設值嗎？`;
     if (!(await showDialog(el("reset-dialog"), "還原預設值"))) {
+      return;
+    }
+    if (saved) {
+      // 有按過「儲存預設值」：回到那時存的數值
+      const copy = deepClone(saved);
+      variant.elements = copy.elements;
+      if (copy.order) {
+        variant.order = copy.order;
+      } else {
+        delete variant.order;
+      }
+      if (copy.width > 0 && copy.height > 0) {
+        variant.width = copy.width;
+        variant.height = copy.height;
+      }
+      resizeStage();
+      loadFields();
+      renderPreview();
+      await persist(`已將「${variantLabel(variant)}」還原為儲存的預設值。`);
       return;
     }
     // $BG 不在預設值內，還原後回到自動 cover
@@ -7665,6 +7712,36 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
   el("btn-duplicate-layer").addEventListener("click", duplicateLayer);
   el("btn-mirror-layout").addEventListener("click", mirrorLayout);
   el("btn-reset-defaults").addEventListener("click", resetVariant);
+
+  // 「儲存預設值」：只存目前這個樣板的數值，之後「還原預設值」回到這組
+  async function saveVariantDefault() {
+    commitFields();
+    const template = currentTemplate();
+    const variant = currentVariant();
+    if (!template || !variant) {
+      return;
+    }
+    el("reset-dialog-text").textContent =
+      `請問要儲存目前數值為「${variantLabel(variant)}」的預設值嗎？`;
+    if (!(await showDialog(el("reset-dialog"), "儲存預設值"))) {
+      return;
+    }
+    const saved = { elements: deepClone(variant.elements) };
+    if (variant.order) {
+      saved.order = deepClone(variant.order);
+    }
+    if (variant.width > 0 && variant.height > 0) {
+      saved.width = variant.width;
+      saved.height = variant.height;
+    }
+    variant.savedDefault = saved;
+    await persist(
+      `已儲存「${variantLabel(variant)}」目前的數值為預設值，按「還原預設值」會回到這組數值。`,
+    );
+  }
+  if (el("btn-save-defaults")) {
+    el("btn-save-defaults").addEventListener("click", saveVariantDefault);
+  }
   el("btn-add-text").addEventListener("click", addText);
   el("text-font-family").addEventListener("change", (event) => {
     const family = textStyle.families[readPickerIndex(event)];
