@@ -196,6 +196,25 @@
       }
 
       /* 圖層上方的寬度、右方的長度（px） */
+      .preview-outline {
+        position: absolute;
+        box-sizing: border-box;
+        border: 1px solid black;
+        pointer-events: none;
+      }
+
+      .preview-outline-name {
+        position: absolute;
+        left: 0;
+        top: 0;
+        padding: 0 3px;
+        font-size: 9px;
+        line-height: 12px;
+        color: white;
+        background: rgba(0, 0, 0, 0.75);
+        white-space: nowrap;
+      }
+
       .preview-size-label {
         position: absolute;
         height: 13px;
@@ -235,6 +254,27 @@
       .grid-check-label {
         display: flex;
         align-items: center;
+      }
+
+      .outline-check-label {
+        color: #ffffff;
+        flex-direction: row;
+        flex-shrink: 0;
+        gap: 2px;
+      }
+
+      .outline-check-text {
+        font-size: 11px;
+        color: white;
+        white-space: nowrap;
+        /* 跟勾選框之間留一點；右邊跟「格線」勾選框隔開，間距同旁邊的按鈕 */
+        margin-left: 3px;
+        margin-right: 6px;
+      }
+
+      /* 「圖層」那欄按鈕多（邊界線、格線、看實際尺寸、同步圖層大小）：比左邊「選擇 Resize 樣板」寬一些 */
+      .picker-col.layer-col {
+        flex: 1.6;
       }
 
       .generate-all-label {
@@ -969,6 +1009,21 @@
           </div>
         </dialog>
 
+        <!-- 匯入的模組沒有樣板 PSD：上傳一份含這些 $ 圖層的 PSD 當母版 -->
+        <dialog id="import-master-dialog">
+          <div class="dialog-body" style="min-width: 360px">
+            <p class="dialog-text" id="import-master-text"></p>
+            <div class="settings-row">
+              <sp-button id="btn-import-master-pick" variant="secondary"
+                >上傳 PSD</sp-button
+              >
+              <sp-button id="btn-import-master-build" variant="cta"
+                >依 JSON 產生 PSD</sp-button
+              >
+            </div>
+          </div>
+        </dialog>
+
         <div class="real-material-row">
           <span id="real-material-label" class="real-material-label"></span>
           <button
@@ -1079,10 +1134,17 @@
                 <sp-menu slot="options"></sp-menu>
               </sp-picker>
             </div>
-            <div class="picker-col">
+            <div class="picker-col layer-col">
               <div class="picker-title-row">
                 <span class="picker-title">圖層</span>
                 <div class="title-buttons">
+                  <label
+                    class="grid-check-label outline-check-label"
+                    title="在每個圖層外圍畫黑框、左上角標名稱（只在預覽，不會產出）"
+                  >
+                    <input type="checkbox" data-role="outline-check" />
+                    <span class="outline-check-text" style="color: #ffffff; font-size: 11px; margin-left: 3px; margin-right: 6px">邊界線</span>
+                  </label>
                   <label class="grid-check-label" title="顯示格線">
                     <input type="checkbox" data-role="grid-check" />
                   </label>
@@ -1773,10 +1835,17 @@
                 <sp-menu slot="options"></sp-menu>
               </sp-picker>
             </div>
-            <div class="picker-col">
+            <div class="picker-col layer-col">
               <div class="picker-title-row">
                 <span class="picker-title">圖層</span>
                 <div class="title-buttons">
+                  <label
+                    class="grid-check-label outline-check-label"
+                    title="在每個圖層外圍畫黑框、左上角標名稱（只在預覽，不會產出）"
+                  >
+                    <input type="checkbox" data-role="outline-check" />
+                    <span class="outline-check-text" style="color: #ffffff; font-size: 11px; margin-left: 3px; margin-right: 6px">邊界線</span>
+                  </label>
                   <label class="grid-check-label" title="顯示格線">
                     <input type="checkbox" data-role="grid-check" />
                   </label>

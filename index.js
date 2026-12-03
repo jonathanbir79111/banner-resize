@@ -588,20 +588,63 @@ function canSearchChildren(layer) {
   return Boolean(kids && kids.length);
 }
 
-function findLayerByName(container, name) {
+// 上傳的 PSD 圖層名稱改成模組裡既有的寫法（只差大小寫時，例如 PSD 的 $LOGO → 模組的 $Logo），
+// 免得同一個圖層變成兩個名稱：一個新增、一個被當成缺少而隱藏。
+// 模組裡同時有兩種寫法時，用「不是自動補上的隱藏固定名稱」的那一個
+function canonicalizeLayerKeys(elements, template) {
+  const preferred = [];
+  const fallback = [];
+  ((template && template.values && template.values.variants) || []).forEach((variant) => {
+    Object.keys(variant.elements || {}).forEach((name) => {
+      const spec = variant.elements[name];
+      const list = spec && spec.hidden && !(Number(spec.heightPercent) > 0) ? fallback : preferred;
+      if (!list.includes(name)) {
+        list.push(name);
+      }
+    });
+  });
+  const out = {};
+  Object.keys(elements).forEach((name) => {
+    const target = matchLayerName(preferred, name) || matchLayerName(fallback, name) || name;
+    out[target] = elements[name];
+  });
+  return out;
+}
+
+// 圖層名稱不分大小寫（$Logo 和 $LOGO 視為同一個）
+function sameLayerName(a, b) {
+  return String(a || "").toLowerCase() === String(b || "").toLowerCase();
+}
+
+// 名稱清單裡跟 name 同名（先找完全相同，再找只差大小寫）的那一個；沒有回傳 null
+function matchLayerName(names, name) {
+  if (names.includes(name)) {
+    return name;
+  }
+  return names.find((item) => sameLayerName(item, name)) || null;
+}
+
+function findLayerByNameExact(container, name, same) {
   for (const layer of listLayers(container)) {
-    if (layer.name === name) {
+    if (same(layer.name, name)) {
       return layer;
     }
     if (canSearchChildren(layer)) {
-      const nested = findLayerByName(layer, name);
+      const nested = findLayerByNameExact(layer, name, same);
       if (nested) {
         return nested;
       }
     }
   }
-
   return null;
+}
+
+// 先找名稱完全相同的圖層，找不到再不分大小寫找（PSD 的 $LOGO 對得上樣板的 $Logo）
+function findLayerByName(container, name) {
+  return (
+    findLayerByNameExact(container, name, (a, b) => a === b) ||
+    findLayerByNameExact(container, name, sameLayerName)
+  );
 }
 
 async function selectOnlyLayer(layer) {
@@ -1352,6 +1395,15 @@ function normalizeFrameOptions(src, out) {
 function normalizeElements(raw) {
   const out = {};
   for (const name of MCD_POSITION_ELEMENT_NAMES) {
+    // 已有只差大小寫的同名圖層（例如 $Logo）而沒有這個固定名稱（$LOGO）：補成隱藏，
+    // 不能補成預設位置（會變成畫面上多一個顯示中的 Logo）
+    if (
+      !(raw && raw[name]) &&
+      Object.keys(raw || {}).some((key) => key !== name && sameLayerName(key, name))
+    ) {
+      out[name] = { leftPercent: 0, topPercent: 0, widthPercent: 10, hidden: true };
+      continue;
+    }
     const src = raw && raw[name] ? raw[name] : {};
     out[name] = {};
     for (const key of SPEC_KEYS) {
@@ -1652,6 +1704,32 @@ function stripJsonComments(text) {
  * 不帶 source（沒有樣板 PSD，預覽與產出用「上傳真實素材」），也不匯入內建「預設」。
  * JSON 沒寫到的舊固定圖層（$HEAD、$PROD、$CTA…）一律隱藏，避免出現不在設計裡的圖層。
  */
+/**
+ * 匯入的圖層也可以直接寫像素：{ "x", "y", "width", "height" }（相對於這個版型的畫布寬高），
+ * 匯入時換算成 leftPercent／topPercent／widthPercent／heightPercent。同時寫了百分比的以百分比為準
+ */
+function pxSpecToPercent(spec, canvasW, canvasH) {
+  if (!spec || typeof spec !== "object" || !(canvasW > 0) || !(canvasH > 0)) {
+    return spec;
+  }
+  const { x, y, width, height, ...rest } = spec;
+  const out = { ...rest };
+  const pct = (value, total) => Math.round((Number(value) / total) * 10000) / 100;
+  if (out.leftPercent == null && Number.isFinite(Number(x))) {
+    out.leftPercent = pct(x, canvasW);
+  }
+  if (out.topPercent == null && Number.isFinite(Number(y))) {
+    out.topPercent = pct(y, canvasH);
+  }
+  if (out.widthPercent == null && Number(width) > 0) {
+    out.widthPercent = pct(width, canvasW);
+  }
+  if (out.heightPercent == null && Number(height) > 0) {
+    out.heightPercent = pct(height, canvasH);
+  }
+  return out;
+}
+
 function templatesFromImportedJson(data) {
   let list;
   if (Array.isArray(data)) {
@@ -1676,13 +1754,39 @@ function templatesFromImportedJson(data) {
     const variants = values.variants
       .filter((variant) => variant && variant.elements && typeof variant.elements === "object")
       .map((variant) => {
-        const elements = { ...variant.elements };
+        const canvasW = Number(variant.width) || Number(values.width) || 0;
+        const canvasH = Number(variant.height) || Number(values.height) || 0;
+        const elements = {};
+        Object.keys(variant.elements).forEach((layerName) => {
+          const spec = pxSpecToPercent(variant.elements[layerName], canvasW, canvasH);
+          // 匯入時依圖層名稱決定填滿方式（不管 JSON 寫什麼 fit），需要時再到面板改：
+          //   名稱含 KV（$KV、$KV2…照片／主視覺）→ 裁切填滿：不變形、吃滿框，邊緣裁一點看不出來
+          //   其他（文字、Logo、標章、按鈕）→ 等比放入：不變形、不會被切掉
+          //   $BG 不設定，本來就自動滿版
+          if (spec && typeof spec === "object" && layerName !== "$BG") {
+            if (/KV/i.test(layerName) && Number(spec.heightPercent) > 0) {
+              spec.fit = "cover";
+            } else {
+              delete spec.fit;
+            }
+          }
+          elements[layerName] = spec;
+        });
         for (const fixed of MCD_POSITION_ELEMENT_NAMES) {
-          if (!elements[fixed]) {
+          // 已有只差大小寫的同名圖層（例如 JSON 寫 $Logo）就不補 $LOGO，免得兩個名稱對到同一個 PSD 圖層
+          if (!Object.keys(elements).some((name) => sameLayerName(name, fixed))) {
             elements[fixed] = { leftPercent: 0, topPercent: 0, widthPercent: 10, hidden: true };
           }
         }
-        return { ...variant, elements };
+        // 匯入的數值就是這個樣板的預設值：「還原預設值」回到 JSON 的位置，
+        // 不會改用真實素材或母版 PSD 裡的圖層位置（已經有存過的就保留）
+        const savedDefault = variant.savedDefault || {
+          elements: deepClone(elements),
+          ...(Number(variant.width) > 0 && Number(variant.height) > 0
+            ? { width: Number(variant.width), height: Number(variant.height) }
+            : {}),
+        };
+        return { ...variant, elements, savedDefault };
       });
     if (!variants.length) {
       continue;
@@ -2599,6 +2703,308 @@ function dollarMasterProblem(doc) {
   }
 }
 
+// ---------- 依 JSON 產生 PSD：匯入的模組沒有樣板 PSD 時，照 JSON 的位置大小畫出色塊＋名稱 ----------
+
+const BUILD_BG_HEX = "D9D9D9";
+
+// 匯入時自動補上的固定名稱（$LOGO、$HEAD…：隱藏、0/0/10、沒有高度）不畫
+function isAutoFilledSpec(spec) {
+  return (
+    spec &&
+    spec.hidden === true &&
+    !(Number(spec.heightPercent) > 0) &&
+    Number(spec.leftPercent) === 0 &&
+    Number(spec.topPercent) === 0 &&
+    Number(spec.widthPercent) === 10
+  );
+}
+
+// 要畫的圖層：名稱 → 位置（取第一個「顯示」它的樣板，通常就是 _1；都隱藏就取第一個有它的）
+function buildLayerSpecs(template) {
+  const picked = {};
+  for (const variant of template.values.variants) {
+    for (const name of Object.keys(variant.elements || {})) {
+      const spec = variant.elements[name];
+      if (name === "$BG" || !spec || isAutoFilledSpec(spec)) {
+        continue;
+      }
+      if (!picked[name] || (picked[name].hidden && !spec.hidden)) {
+        picked[name] = spec;
+      }
+    }
+  }
+  return picked;
+}
+
+function playSync(descriptors) {
+  return action.batchPlay(descriptors, { synchronousExecution: true });
+}
+
+function batchPlayFailed(results) {
+  return (results || []).some((item) => item && item._obj === "error");
+}
+
+// 淺色（飽和 60%、亮度 72%）：黑字看得清楚
+function pastelHex(hue) {
+  const h = ((hue % 360) + 360) % 360;
+  const s = 0.6;
+  const l = 0.72;
+  const c = (1 - Math.abs(2 * l - 1)) * s;
+  const x = c * (1 - Math.abs(((h / 60) % 2) - 1));
+  const m = l - c / 2;
+  const [r, g, b] =
+    h < 60 ? [c, x, 0] : h < 120 ? [x, c, 0] : h < 180 ? [0, c, x] : h < 240 ? [0, x, c] : h < 300 ? [x, 0, c] : [c, 0, x];
+  return [r, g, b]
+    .map((v) => Math.round((v + m) * 255).toString(16).padStart(2, "0"))
+    .join("")
+    .toUpperCase();
+}
+
+// 常用圖層固定色相：KV 藍、SM 黃、Subtext 綠、Logo 紫（其餘圖層補上離它們最遠的色相）
+const BUILD_HUES = { $KV: 205, $SM: 50, $Subtext: 120, $Logo: 280, $Headline: 20, $CTA: 340, $discount: 0 };
+
+function buildColorsFor(names) {
+  const used = [];
+  const hues = {};
+  names.forEach((name) => {
+    if (Object.prototype.hasOwnProperty.call(BUILD_HUES, name)) {
+      hues[name] = BUILD_HUES[name];
+      used.push(hues[name]);
+    }
+  });
+  const gap = (h) =>
+    used.length ? Math.min(...used.map((u) => Math.min(Math.abs(h - u), 360 - Math.abs(h - u)))) : 360;
+  names.forEach((name) => {
+    if (hues[name] != null) {
+      return;
+    }
+    // 每 5° 試一次，挑離已用顏色最遠的色相
+    let best = 0;
+    for (let h = 0; h < 360; h += 5) {
+      if (gap(h) > gap(best)) {
+        best = h;
+      }
+    }
+    hues[name] = best;
+    used.push(best);
+  });
+  return names.map((name) => pastelHex(hues[name]));
+}
+
+// 在目前作用中的圖層填一塊矩形：先選取範圍，設前景色後用前景色填滿（失敗再改用直接指定顏色）
+async function fillSelectionRect(rect, hex) {
+  const px = (value) => ({ _unit: "pixelsUnit", _value: value });
+  const { r, g, b } = hexToRgbChannels(hex);
+  const rgb = { _obj: "RGBColor", red: r, grain: g, blue: b };
+  const select = {
+    _obj: "set",
+    _target: [{ _ref: "channel", _property: "selection" }],
+    to: {
+      _obj: "rectangle",
+      top: px(rect.top),
+      left: px(rect.left),
+      bottom: px(rect.top + rect.height),
+      right: px(rect.left + rect.width),
+    },
+  };
+  const deselect = {
+    _obj: "set",
+    _target: [{ _ref: "channel", _property: "selection" }],
+    to: { _enum: "ordinal", _value: "none" },
+  };
+  const common = {
+    opacity: { _unit: "percentUnit", _value: 100 },
+    mode: { _enum: "blendMode", _value: "normal" },
+  };
+  const first = await playSync([
+    select,
+    { _obj: "set", _target: [{ _ref: "color", _property: "foregroundColor" }], to: rgb },
+    { _obj: "fill", using: { _enum: "fillContents", _value: "foregroundColor" }, ...common },
+  ]);
+  if (batchPlayFailed(first)) {
+    await playSync([
+      select,
+      { _obj: "fill", using: { _enum: "fillContents", _value: "color" }, color: rgb, ...common },
+    ]);
+  }
+  await playSync([deselect]);
+}
+
+async function makeNamedPixelLayer(name) {
+  await playSync([{ _obj: "make", _target: [{ _ref: "layer" }], using: { _obj: "layer", name } }]);
+}
+
+// 新文件：createDocument 沒回傳時（部分版本）改用 batchPlay 建立，再拿作用中的文件
+async function createBlankDocument(width, height, name) {
+  let doc = null;
+  try {
+    doc = await app.createDocument({
+      width,
+      height,
+      resolution: 72,
+      mode: constants.NewDocumentMode.RGB,
+      fill: constants.DocumentFill.WHITE,
+      name,
+    });
+  } catch (_error) {
+    doc = null;
+  }
+  if (!doc) {
+    await playSync([
+      {
+        _obj: "make",
+        new: {
+          _obj: "document",
+          name,
+          mode: { _class: "RGBColorMode" },
+          width: { _unit: "pixelsUnit", _value: width },
+          height: { _unit: "pixelsUnit", _value: height },
+          resolution: { _unit: "densityUnit", _value: 72 },
+          fill: { _enum: "fill", _value: "white" },
+          depth: 8,
+        },
+      },
+    ]);
+    doc = app.activeDocument;
+  }
+  if (!doc) {
+    throw new Error("無法建立 PSD 文件。");
+  }
+  return doc;
+}
+
+// 在色塊中間加名稱文字，點陣化後向下合併進色塊（同一個圖層）。
+// 建立文字圖層之後 batchPlay 指令會失敗，所以這裡全部用 DOM 指令。
+// 合併不了就把文字圖層刪掉（或至少隱藏）：多出來的文字圖層會被一起擷取進預覽，色塊反而看不到
+async function labelRectLayer(doc, rectLayer, rect, name) {
+  const label = name.replace(/^\$/, "");
+  const rectId = rectLayer.id;
+  let text = null;
+  const before = allLayerIdsIn(doc);
+  try {
+    const fontSize = Math.max(Math.min(rect.height * 0.35, rect.width / (label.length * 0.7), 72), 4);
+    text = await doc.createTextLayer({
+      contents: label,
+      fontSize,
+      position: { x: rect.left, y: rect.top + rect.height / 2 },
+    });
+  } catch (_error) {
+    text = null;
+  }
+  // createTextLayer 有時候圖層建好了卻沒回傳（或丟錯）：改用「新出現的圖層」找回來，後面才能搬移、合併
+  if (!text) {
+    text = findLayerWhere(doc, (item) => !before.has(item.id));
+  }
+  let merged = false;
+  if (text) {
+    const textId = text.id;
+    try {
+      await text.move(rectLayer, constants.ElementPlacement.PLACEBEFORE);
+    } catch (_error) {
+      // 搬不動：合併可能會合到別的圖層，下面會檢查
+    }
+    try {
+      const b = text.bounds;
+      const cx = (unitNumber(b.left) + unitNumber(b.right)) / 2;
+      const cy = (unitNumber(b.top) + unitNumber(b.bottom)) / 2;
+      await text.translate(rect.left + rect.width / 2 - cx, rect.top + rect.height / 2 - cy);
+    } catch (_error) {
+      // 置中失敗就留在原位
+    }
+    try {
+      await text.rasterize(constants.RasterizeType.ENTIRELAYER);
+    } catch (_error) {
+      // 點陣化失敗：merge 可能還是能用
+    }
+    try {
+      const below = findLayerWhere(doc, (item) => item.id === textId);
+      if (below) {
+        await below.merge();
+      }
+    } catch (_error) {
+      // 合併失敗
+    }
+    const left = findLayerWhere(doc, (item) => item.id === textId);
+    merged = !left && Boolean(findLayerWhere(doc, (item) => item.id === rectId));
+    if (left) {
+      try {
+        await left.delete();
+      } catch (_error) {
+        try {
+          left.visible = false;
+        } catch (_ignored) {
+          // 刪不掉也藏不了
+        }
+      }
+    }
+  }
+  // 色塊（或合併後的圖層）改成 $ 名稱
+  const target =
+    findLayerWhere(doc, (item) => item.id === rectId) || (doc.activeLayers && doc.activeLayers[0]);
+  if (target && target.name !== name) {
+    target.name = name;
+  }
+  return merged;
+}
+
+// 在 file 建立 PSD（尺寸＝模組寬高）：$BG 灰底滿版，其他每個 $ 圖層是一塊色塊、中間寫名稱；回傳開著的文件
+async function buildMasterPsdFromJson(template, file) {
+  const W = Math.max(Math.round(template.values.width), 1);
+  const H = Math.max(Math.round(template.values.height), 1);
+  const specs = buildLayerSpecs(template);
+  let doc = null;
+  await runModal(async () => {
+    doc = await createBlankDocument(W, H, stripExtension(file.name));
+    app.activeDocument = doc;
+    await makeNamedPixelLayer("$BG");
+    await fillSelectionRect({ left: 0, top: 0, width: W, height: H }, BUILD_BG_HEX);
+    // 第一輪：每個圖層一塊色塊（名稱先不帶 $，免得群組前就被當成 $ 圖層）
+    const rects = {};
+    Object.keys(specs).forEach((name) => {
+      const spec = specs[name];
+      const width = Math.max(Math.round((Number(spec.widthPercent) / 100) * W), 4);
+      const height =
+        Number(spec.heightPercent) > 0
+          ? Math.max(Math.round((Number(spec.heightPercent) / 100) * H), 4)
+          : Math.max(Math.round(width * 0.5), 4);
+      rects[name] = {
+        left: Math.round((Number(spec.leftPercent) / 100) * W),
+        top: Math.round((Number(spec.topPercent) / 100) * H),
+        width,
+        height,
+      };
+    });
+    // 圖層上下順序：面積大的在下面（主視覺 $KV 最底），小的（Logo、文字、標章）疊在上面，才不會被大色塊蓋住
+    const names = Object.keys(specs).sort(
+      (a, b) => rects[b].width * rects[b].height - rects[a].width * rects[a].height,
+    );
+    const colors = buildColorsFor(names);
+    const rectLayers = {};
+    for (let i = 0; i < names.length; i += 1) {
+      const name = names[i];
+      await makeNamedPixelLayer(`${name.replace(/^\$/, "")} 底色`);
+      await fillSelectionRect(rects[name], colors[i]);
+      rectLayers[name] = doc.activeLayers && doc.activeLayers[0];
+    }
+    const unlabeled = [];
+    // 第二輪：每塊加上名稱文字並合併進色塊（全部色塊畫完才加字：建字之後 batchPlay 會失敗）
+    for (const name of names) {
+      const rectLayer = rectLayers[name];
+      if (!rectLayer) {
+        continue;
+      }
+      if (!(await labelRectLayer(doc, rectLayer, rects[name], name))) {
+        unlabeled.push(name);
+      }
+    }
+    if (unlabeled.length) {
+      console.warn(`依 JSON 產生 PSD：這些圖層沒寫上名稱 ${unlabeled.join("、")}`);
+    }
+    await doc.saveAs.psd(file);
+  }, "依 JSON 產生 PSD");
+  return doc;
+}
+
 // ---------- Photoshop modal 佇列 ----------
 //
 // executeAsModal 同一時間只能有一個；切換文件、擷取預覽、產圖若同時發生，
@@ -2673,8 +3079,10 @@ async function measurePsdLayout(file, master, masterNames) {
       if (master && isDocumentOpen(master) && !isMaster) {
         // 以母版 PSD 裡「真的有」的圖層判斷。不能用 masterNames：它含內建預設名稱
         // （$LOGO、$CTA…），母版沒有 $CTA 時會被當成已存在而沒複製，預覽就看不到
-        const present = new Set(dollarLayerNames(master));
-        const missing = Object.keys(layout.elements).filter((name) => !present.has(name));
+        const present = dollarLayerNames(master);
+        const missing = Object.keys(layout.elements).filter(
+          (name) => !matchLayerName(present, name),
+        );
         const container = getMcdSourceContainer(master, [], masterNames);
         for (const name of missing) {
           const layer = sources[name] || findLayerByName(doc, name);
@@ -3441,10 +3849,14 @@ function renderRealMaterialLabel() {
 
 // 樣板要顯示、但真實素材沒有（也沒有去掉編號的圖層可代替）的圖層
 // → { 名稱: { count: 用到它的樣板數, width, height: 用到的最大尺寸（px，量不到高度時為 0） } }
-function missingRealLayers(names) {
-  const have = new Set(names);
+// Resize 分頁目前選的模組（由 Resize 工作面板設定）
+let currentResizeTemplate = null;
+
+// only：只看這個模組（目前選的）；沒給就看全部模組。隱藏（hidden: true）的圖層不算
+function missingRealLayers(names, only) {
+  const have = new Set(names.map((name) => String(name).toLowerCase()));
   const missing = {};
-  moduleStore.templates
+  (only ? [only] : moduleStore.templates)
     .filter((template) => !template.builtin && template.values)
     .forEach((template) => {
       template.values.variants.forEach((variant) => {
@@ -3455,8 +3867,8 @@ function missingRealLayers(names) {
           if (
             !spec ||
             spec.hidden ||
-            have.has(name) ||
-            have.has(name.replace(/\d+$/, ""))
+            have.has(name.toLowerCase()) ||
+            have.has(name.replace(/\d+$/, "").toLowerCase())
           ) {
             return;
           }
@@ -3614,20 +4026,24 @@ async function uploadRealMaterial() {
     realMaterial.doc = doc;
     realMaterial.fileName = doc.name;
     realMaterial.names = names;
-    notifyRealMaterialChanged();
-    const missing = missingRealLayers(names);
+    // 先問缺少的圖層、再重新擷取預覽：對話框開著時 Photoshop 不能擷取，
+    // 兩個同時進行會讓擷取卡住（留下 preview-temp、預覽一片空白）
+    const template = currentResizeTemplate ? currentResizeTemplate() : null;
+    const missing = missingRealLayers(names, template);
     if (!Object.keys(missing).length) {
+      notifyRealMaterialChanged();
       await showToast("已套用真實素材");
       return;
     }
     const files = await askMissingLayerFiles(missing);
     if (!files) {
+      notifyRealMaterialChanged();
       return; // 略過：照舊，缺的圖層產出時少這一塊
     }
     const { placed, failed } = await placeMissingLayers(doc, files, missing);
     realMaterial.names = dollarLayerNames(doc);
     notifyRealMaterialChanged(); // 重新擷取預覽
-    const still = Object.keys(missingRealLayers(realMaterial.names));
+    const still = Object.keys(missingRealLayers(realMaterial.names, template));
     const lines = [];
     if (placed.length) {
       lines.push(`已放入：${placed.join("、")}（真實素材尚未存檔，需要保留請在 Photoshop 存檔）`);
@@ -3962,14 +4378,28 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
               realMaterial.names.includes(sourceLayerName(name)),
           )
         : [];
-      names = withExtraNames(realMaterial.names.slice(), aliases);
+      const used = templateLayerSet();
+      const keys = variant ? Object.keys(variant.elements) : [];
+      names = withExtraNames(
+        // 模組有設定的才列；模組用另一種大小寫（$Logo）時，只列模組的名稱
+        realMaterial.names.filter(
+          (name) => used.has(name) && !keys.some((key) => key !== name && sameLayerName(key, name)),
+        ),
+        aliases,
+      );
     }
     state.extraNames = names;
   }
 
   // 要找的圖層：模式的清單 + PSD 裡其他 $ 圖層
   function layerNames() {
-    return withExtraNames(mode.layerNames(), state.extraNames || []);
+    const extras = state.extraNames || [];
+    // PSD 裡的名稱只差大小寫時（PSD 是 $Logo、內建固定名稱是 $LOGO）用 PSD 的名稱，
+    // 不然兩個名稱會對到同一個圖層，圖片被記在（隱藏的）$LOGO 底下，$Logo 反而沒有圖
+    const base = mode
+      .layerNames()
+      .filter((name) => !extras.some((extra) => extra !== name && sameLayerName(extra, name)));
+    return withExtraNames(base, extras);
   }
 
   function positionNames() {
@@ -4026,12 +4456,29 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
   }
 
   // 來源 PSD 裡要找的圖層名稱：真實素材沒有的編號圖層（$KV2）改用去掉編號的（$KV）
+  // 樣板的圖層名稱 → 真實素材裡對應的圖層名稱（不分大小寫；沒有就用去掉編號的，例如 $KV2 → $KV）
   function sourceLayerName(name) {
-    if (!usingRealMaterial() || realMaterial.names.includes(name)) {
+    if (!usingRealMaterial()) {
       return name;
     }
-    const base = name.replace(/\d+$/, "");
-    return realMaterial.names.includes(base) ? base : name;
+    const same = matchLayerName(realMaterial.names, name);
+    if (same) {
+      return same;
+    }
+    const base = matchLayerName(realMaterial.names, name.replace(/\d+$/, ""));
+    return base || name;
+  }
+
+  // 這個模組會用到的圖層名稱：所有樣板有設定的圖層（含隱藏），加上內建的固定名稱
+  function templateLayerSet() {
+    const template = currentTemplate();
+    const names = new Set(mode.layerNames());
+    if (template && template.values) {
+      template.values.variants.forEach((variant) => {
+        Object.keys(variant.elements || {}).forEach((name) => names.add(name));
+      });
+    }
+    return names;
   }
 
   function sourceLayerNames() {
@@ -4060,6 +4507,18 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
       out.images[name] = out.images[base];
       out.order.splice(out.order.indexOf(base) + 1, 0, name);
       out.aliases.add(name);
+    });
+    // 真實素材裡有、但這個模組沒有設定的圖層（例如多出來的 $Title）：不畫。
+    // 模組用另一種大小寫（$Logo）時，真實素材原名（$LOGO）也不畫，只畫模組的名稱
+    const used = templateLayerSet();
+    const variantKeys = variant ? Object.keys(variant.elements) : [];
+    out.order = out.order.filter((name) => {
+      if (!used.has(name)) {
+        return false;
+      }
+      const spec = variant && variant.elements[name];
+      const otherCase = variantKeys.some((key) => key !== name && sameLayerName(key, name));
+      return !(otherCase && (!spec || spec.hidden));
     });
     return out;
   }
@@ -4194,6 +4653,15 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
   }
 
   // 拉伸的群組裡有文字：色塊與文字分開的預覽圖（第一次需要時請 Photoshop 產生）
+  // 拉伸用的底色／文字分開檢查已經做完（不論有沒有分出文字）
+  function stretchPartsSettled(name) {
+    if (!isDocumentOpen(sourceDoc())) {
+      return false;
+    }
+    const hit = state.stretchParts[`${sourceDoc().id}|${name}`];
+    return Boolean(hit && !hit.pending);
+  }
+
   function stretchPartsFor(name) {
     if (!isDocumentOpen(sourceDoc()) || (isApply && applyExtras && applyExtras.replacementFor(name))) {
       return null;
@@ -4770,7 +5238,51 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
   }
 
   // 每個圖層的上方標寬度、右方標高度（版面像素），拖拉、縮放時跟著變
+  // 每個圖層外圍的黑框＋名稱：用版面數值畫，不靠 PSD 內容（色塊沒填上、或真實素材時也看得出每塊位置）
+  function updateOutline(name, spec) {
+    state.outlines = state.outlines || {};
+    let box = state.outlines[name];
+    const ratio = heightRatio(name);
+    const shown =
+      readOutlinesVisible() && name !== "$BG" && !spec.hidden && state.images[name];
+    if (!shown) {
+      if (box) {
+        box.style.display = "none";
+      }
+      return;
+    }
+    if (!box || box.parentNode !== stage) {
+      box = document.createElement("div");
+      box.className = "preview-outline";
+      box.style.zIndex = String(SIZE_LABEL_Z_INDEX - 1);
+      const label = document.createElement("span");
+      label.className = "preview-outline-name";
+      box.appendChild(label);
+      box._label = label;
+      const anchor = state.selection ? state.selection.box : null;
+      if (anchor) {
+        stage.insertBefore(box, anchor);
+      } else {
+        stage.appendChild(box);
+      }
+      state.outlines[name] = box;
+    }
+    // 框的位置：有框高就畫框（裁切、拉伸）；等比放入畫實際看得到的範圍
+    const rect = hasFrameHeight(spec) && fitModeOf(name, spec) !== "contain"
+      ? frameRectOf(spec)
+      : ratio > 0
+        ? fitInFrame(name, spec, ratio)
+        : frameRectOf({ ...spec, heightPercent: frameHeightPercent(name, spec) });
+    box._label.textContent = name;
+    box.style.display = "block";
+    box.style.left = `${rect.left}%`;
+    box.style.top = `${rect.top}%`;
+    box.style.width = `${rect.width}%`;
+    box.style.height = `${rect.height}%`;
+  }
+
   function updateSizeLabels(name, spec) {
+    updateOutline(name, spec);
     state.sizeLabels = state.sizeLabels || {};
     let labels = state.sizeLabels[name];
     const ratio = heightRatio(name);
@@ -4844,9 +5356,11 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
     const stretched = isStretched(name, spec);
     let parts = stretched ? stretchPartsFor(name) : null;
     let textOnly = false;
-    if (stretched && (!parts || parts.textOnly)) {
+    // 已經檢查完、確定沒有文字（一般圖片）：parts 是 null，整張照框拉伸，不要退回等比放入
+    const plainImage = stretched && !parts && stretchPartsSettled(name);
+    if (stretched && !plainImage && (!parts || parts.textOnly)) {
       // 只有文字的圖層：跟產出一樣改成等比放入，字不變形。
-      // 底色／文字分開的圖還沒準備好（或分不開）時也先等比放入——不能先把整張圖拉伸，字會變形
+      // 底色／文字分開的圖還沒準備好時也先等比放入——不能先把整張圖拉伸，字會變形
       rect = fitInFrame(name, { ...spec, fit: "contain" }, heightRatio(name));
       parts = null;
       textOnly = true;
@@ -6444,13 +6958,17 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
       writeFields(coveredBackgroundSpec(next));
     } else if (drag.mode === "move") {
       const snap = snapMove(drag, dxPercent, dyPercent, event);
-      // 吸附時保留兩位小數，置中／對齊才會剛好；沒吸附維持原本的一位小數
-      const place = (value) =>
-        snap.snapped
-          ? Math.min(100, Math.max(0, roundTo(value, 2)))
-          : roundPercent(value);
-      fields.leftPercent.value = place(drag.start.leftPercent + snap.dx);
-      fields.topPercent.value = place(drag.start.topPercent + snap.dy);
+      // 圖層可以拖出畫布（例如放大後只露出一部分，跟設計稿一樣被畫布切掉），
+      // 只要求至少留 1% 在畫面內，免得整個拖不見、選不回來。
+      // 吸附時保留兩位小數，置中／對齊才會剛好；沒吸附維持一位小數
+      const width = Number(drag.start.widthPercent) || 0;
+      const height = frameHeightPercent(state.elementName, drag.start) || 0;
+      const place = (value, size) => {
+        const kept = Math.min(99, Math.max(1 - size, value));
+        return snap.snapped ? roundTo(kept, 2) : Math.round(kept * 10) / 10;
+      };
+      fields.leftPercent.value = place(drag.start.leftPercent + snap.dx, width);
+      fields.topPercent.value = place(drag.start.topPercent + snap.dy, height);
     } else {
       writeFields(resizeSpecFromDrag(drag, dxPercent, dyPercent));
       guidesForResize(drag);
@@ -7074,6 +7592,16 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
       }
       if (template.values.variants.length) {
         setStatus("這個模組沒有樣板 PSD，請按「上傳真實素材」預覽與產出。");
+        // 之前匯入、還沒設樣板 PSD 的模組：這次開面板第一次選到時問一次
+        state.offeredMaster = state.offeredMaster || new WeakSet();
+        if (!state.offeredMaster.has(template)) {
+          state.offeredMaster.add(template);
+          setTimeout(() => {
+            if (currentTemplate() === template && !template.source) {
+              offerImportMaster(template);
+            }
+          }, 0);
+        }
       }
       // 還沒上傳樣板的空模組：沒有母版，預覽清空
       state.master = null;
@@ -7261,6 +7789,9 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
     state.master = null;
     state.previewCache = null;
     renderAll();
+    // 匯入完會直接問樣板 PSD，選到時不用再問一次
+    state.offeredMaster = state.offeredMaster || new WeakSet();
+    imported.forEach((template) => state.offeredMaster.add(template));
     loadTemplateSource(currentTemplate());
     const names = imported.map((template) => `「${template.name}」`).join("、");
     const note = skipped.length
@@ -7270,7 +7801,94 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
       `已新增模組 ${names}${note}。這個模組沒有樣板 PSD，請按「上傳真實素材」預覽與產出`,
       `成功新增 ${imported.length} 個模組`,
     );
+    await offerImportMaster(currentTemplate());
   }
+
+  // 匯入的模組沒有樣板 PSD：問要選現有 PSD 當母版、自動產生色塊示意 PSD，或略過
+  async function offerImportMaster(template) {
+    if (isApply || !template || template.source || template.builtin) {
+      return;
+    }
+    const dialog = document.getElementById("import-master-dialog");
+    if (!dialog) {
+      return;
+    }
+    document.getElementById("import-master-text").textContent =
+      `「${template.name}」沒有樣板 PSD，預覽會是空白的。\n` +
+      `請上傳一份含這些 $ 圖層的 PSD 當母版，或依 JSON 的位置大小自動產生色塊 PSD（存在 module.json 同一個資料夾）。`;
+    const result = await (dialog.uxpShowModal
+      ? dialog.uxpShowModal({ title: "樣板 PSD", resize: "none" })
+      : dialog.showModal());
+    try {
+      if (result === "pick") {
+        await attachPickedMaster(template);
+      } else if (result === "build") {
+        await attachBuiltMaster(template);
+      }
+    } catch (error) {
+      await app.showAlert(`設定樣板 PSD 失敗：${describeModalError(error)}`);
+    }
+  }
+
+  async function bindTemplateMaster(template, doc, path) {
+    const problem = mode.masterProblem(doc);
+    if (problem) {
+      throw new Error(problem);
+    }
+    template.source = { fileName: doc.name, path };
+    // PSD 裡有、但 JSON 沒寫到的 $ 圖層（例如借來的 PSD 多了 $Headline、$discount）：每個樣板都先隱藏
+    const psdNames = dollarLayerNames(doc).filter((name) => name !== "$BG");
+    template.values.variants.forEach((variant) => {
+      psdNames.forEach((name) => {
+        if (!Object.keys(variant.elements).some((key) => sameLayerName(key, name))) {
+          variant.elements[name] = { leftPercent: 0, topPercent: 0, widthPercent: 10, hidden: true };
+        }
+      });
+    });
+    state.master = null;
+    state.previewCache = null;
+    refreshExtraNames();
+    if (template === currentTemplate()) {
+      await useTemplateMaster(doc, template);
+    }
+    await persist(`「${template.name}」的樣板 PSD：${doc.name}`, "已設定樣板 PSD");
+  }
+
+  async function attachBuiltMaster(template) {
+    let folder = moduleStore.folder;
+    if (!folder) {
+      folder = await localFileSystem.getFolder();
+      if (!folder) {
+        return;
+      }
+    }
+    const safe = String(template.name).replace(/[\\/:*?"<>|]/g, "_").trim() || "module";
+    const file = await folder.createFile(`${safe}.psd`, { overwrite: true });
+    try {
+      rememberSrcFolder(file.nativePath, await localFileSystem.createPersistentToken(file));
+    } catch (_error) {
+      // 記不住授權就等下次再選
+    }
+    setStatus("依 JSON 產生 PSD 中…");
+    const doc = await whilePhotoshopBusy(() => buildMasterPsdFromJson(template, file));
+    await bindTemplateMaster(template, doc, file.nativePath);
+  }
+
+  async function attachPickedMaster(template) {
+    const file = await localFileSystem.getFileForOpening({ types: ["psd", "psb"] });
+    if (!file) {
+      return;
+    }
+    try {
+      rememberSrcFolder(file.nativePath, await localFileSystem.createPersistentToken(file));
+    } catch (_error) {
+      // 記不住授權就等下次再選
+    }
+    const doc = await openPsdAsMaster(file);
+    await bindTemplateMaster(template, doc, readDocumentPath(doc) || file.nativePath);
+  }
+
+
 
   async function addTemplate() {
     const name = templateNameInput.value.trim();
@@ -7636,14 +8254,7 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
           template.values.width = layout.width;
           template.values.height = layout.height;
         }
-        const elements = layout.elements;
-        // 上傳的樣板 PSD：圖層框就是設計師要的滿版位置，「填滿」預設用拉伸（之後可在面板改）
-        Object.keys(elements).forEach((layerName) => {
-          const spec = elements[layerName];
-          if (layerName !== "$BG" && spec && Number(spec.heightPercent) > 0) {
-            spec.fit = "stretch";
-          }
-        });
+        const elements = canonicalizeLayerKeys(layout.elements, template);
         if (layout.renamed.length) {
           warnings.push(`${name}：同名圖層自動編號 ${layout.renamed.join("、")}`);
         }
@@ -8001,6 +8612,13 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
     el("grid-dialog").close("confirm"),
   );
   // 「寬高」勾選：顯示／隱藏每個圖層上方、右方的尺寸標籤（兩個分頁共用，記在本機）
+  if (el("outline-check")) {
+    el("outline-check").checked = readOutlinesVisible();
+    el("outline-check").addEventListener("change", () => {
+      writeOutlinesVisible(el("outline-check").checked);
+      layoutPreview();
+    });
+  }
   el("size-label-check").checked = readSizeLabelsVisible();
   el("size-label-check").addEventListener("change", () => {
     writeSizeLabelsVisible(el("size-label-check").checked);
@@ -8360,6 +8978,9 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
   });
 
   // 上傳／取消真實素材：Resize 的預覽改用真圖（或改回母版）
+  if (!isApply) {
+    currentResizeTemplate = () => currentTemplate();
+  }
   onRealMaterialChanged(() => {
     if (!isApply) {
       state.previewCache = null;
@@ -10939,6 +11560,25 @@ function readGridSettings() {
 
 const SIZE_LABELS_KEY = "bannerResizer.sizeLabels";
 
+// 預覽「邊界線」：預設關，手動勾選才顯示（這台電腦記住）
+const OUTLINES_KEY = "bannerResizer.outlines";
+
+function readOutlinesVisible() {
+  try {
+    return localStorage.getItem(OUTLINES_KEY) === "1";
+  } catch (_error) {
+    return false;
+  }
+}
+
+function writeOutlinesVisible(visible) {
+  try {
+    localStorage.setItem(OUTLINES_KEY, visible ? "1" : "0");
+  } catch (_error) {
+    // 記不住就下次再勾
+  }
+}
+
 function readSizeLabelsVisible() {
   try {
     return localStorage.getItem(SIZE_LABELS_KEY) === "1";
@@ -11242,6 +11882,18 @@ document
 document
   .getElementById("btn-clear-real-material")
   .addEventListener("click", clearRealMaterial);
+(() => {
+  const dialog = document.getElementById("import-master-dialog");
+  [
+    ["btn-import-master-pick", "pick"],
+    ["btn-import-master-build", "build"],
+  ].forEach(([id, value]) => {
+    const button = document.getElementById(id);
+    if (dialog && button) {
+      button.addEventListener("click", () => dialog.close(value));
+    }
+  });
+})();
 (() => {
   const dialog = document.getElementById("missing-layers-dialog");
   const skip = document.getElementById("btn-missing-layers-skip");
