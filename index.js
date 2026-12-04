@@ -611,9 +611,27 @@ function canonicalizeLayerKeys(elements, template) {
   return out;
 }
 
-// 圖層名稱不分大小寫（$Logo 和 $LOGO 視為同一個）
+// 舊圖層名稱 → 新命名規範（見 README「圖層命名規定」），比對時視為同一個圖層。
+// 只寫去掉 $ 與編號後的小寫本名；編號會保留（$SM2 對得上 $Thumb2）
+const LEGACY_LAYER_ALIASES = {
+  sm: "thumb",
+  subtext: "subhead",
+  discount: "badge",
+  head: "headline",
+  product: "prod",
+};
+
+// 比對用的名稱：小寫、舊名換成新名（$SM2 → $thumb2、$LOGO → $logo）
+function layerNameKey(name) {
+  const lower = String(name || "").toLowerCase();
+  const m = /^(\$?)(.*?)(\d*)$/.exec(lower);
+  const base = LEGACY_LAYER_ALIASES[m[2]] || m[2];
+  return `${m[1]}${base}${m[3]}`;
+}
+
+// 圖層名稱不分大小寫（$Logo 和 $LOGO 視為同一個），舊名與新名也視為同一個（$SM 和 $Thumb）
 function sameLayerName(a, b) {
-  return String(a || "").toLowerCase() === String(b || "").toLowerCase();
+  return layerNameKey(a) === layerNameKey(b);
 }
 
 // 名稱清單裡跟 name 同名（先找完全相同，再找只差大小寫）的那一個；沒有回傳 null
@@ -1185,8 +1203,8 @@ async function createBannerCanvasFromMaster(
   return newDoc;
 }
 
-const MCD_SMART_LAYER_NAMES = ["$BG", "$PROD", "$HEAD", "$LOGO", "$SM", "$CTA"];
-const MCD_POSITION_ELEMENT_NAMES = ["$LOGO", "$HEAD", "$PROD", "$SM", "$CTA"];
+const MCD_SMART_LAYER_NAMES = ["$BG", "$Prod", "$Headline", "$Logo", "$Thumb", "$CTA"];
+const MCD_POSITION_ELEMENT_NAMES = ["$Logo", "$Headline", "$Prod", "$Thumb", "$CTA"];
 // 面板可選取的圖層；$BG 沒有設定值時自動 cover 鋪滿，拖拉或縮放後才記錄數值
 const EDITABLE_ELEMENT_NAMES = [...MCD_POSITION_ELEMENT_NAMES, "$BG"];
 const SPEC_KEYS = ["leftPercent", "topPercent", "widthPercent"];
@@ -1218,22 +1236,22 @@ const BUILTIN_RESIZE_VALUES = {
     {
       outputDocument: "左字右圖.psd",
       elements: {
-        $LOGO: {
+        $Logo: {
           leftPercent: 4.0,
           topPercent: 4.45,
           widthPercent: 18.33,
         },
-        $HEAD: {
+        $Headline: {
           leftPercent: 3.33,
           topPercent: 16.69,
           widthPercent: 50.83,
         },
-        $PROD: {
+        $Prod: {
           leftPercent: 48.75,
           topPercent: 13.51,
           widthPercent: 49.17,
         },
-        $SM: {
+        $Thumb: {
           leftPercent: 3.75,
           topPercent: 69.95,
           widthPercent: 35.83,
@@ -1248,22 +1266,22 @@ const BUILTIN_RESIZE_VALUES = {
     {
       outputDocument: "全部置中.psd",
       elements: {
-        $LOGO: {
+        $Logo: {
           leftPercent: 3.33,
           topPercent: 4.45,
           widthPercent: 17.5,
         },
-        $HEAD: {
+        $Headline: {
           leftPercent: 21.67,
           topPercent: 11.13,
           widthPercent: 56.67,
         },
-        $PROD: {
+        $Prod: {
           leftPercent: 22.5,
           topPercent: 41.34,
           widthPercent: 54.92,
         },
-        $SM: {
+        $Thumb: {
           leftPercent: 2.92,
           topPercent: 79.49,
           widthPercent: 25.0,
@@ -1278,22 +1296,22 @@ const BUILTIN_RESIZE_VALUES = {
     {
       outputDocument: "左圖右字.psd",
       elements: {
-        $LOGO: {
+        $Logo: {
           leftPercent: 76.67,
           topPercent: 4.45,
           widthPercent: 18.33,
         },
-        $HEAD: {
+        $Headline: {
           leftPercent: 48.75,
           topPercent: 15.1,
           widthPercent: 48.75,
         },
-        $PROD: {
+        $Prod: {
           leftPercent: 0.83,
           topPercent: 21.46,
           widthPercent: 54.17,
         },
-        $SM: {
+        $Thumb: {
           leftPercent: 57.5,
           topPercent: 62.0,
           widthPercent: 37.08,
@@ -1310,10 +1328,10 @@ const BUILTIN_RESIZE_VALUES = {
 
 // 新增版型時各圖層的預設值（全部置中）
 const DEFAULT_VARIANT_ELEMENTS = {
-  $LOGO: { leftPercent: 3.33, topPercent: 4.45, widthPercent: 17.5 },
-  $HEAD: { leftPercent: 21.67, topPercent: 11.13, widthPercent: 56.67 },
-  $PROD: { leftPercent: 22.5, topPercent: 41.34, widthPercent: 54.92 },
-  $SM: { leftPercent: 2.92, topPercent: 79.49, widthPercent: 25.0 },
+  $Logo: { leftPercent: 3.33, topPercent: 4.45, widthPercent: 17.5 },
+  $Headline: { leftPercent: 21.67, topPercent: 11.13, widthPercent: 56.67 },
+  $Prod: { leftPercent: 22.5, topPercent: 41.34, widthPercent: 54.92 },
+  $Thumb: { leftPercent: 2.92, topPercent: 79.49, widthPercent: 25.0 },
   $CTA: { leftPercent: 60.83, topPercent: 87.44, widthPercent: 37.5 },
 };
 
@@ -1361,7 +1379,7 @@ function isSameVariantName(a, b) {
 //       "source": { "fileName": "mcd-coupon.psd", "path": "..." },
 //       "values": {
 //         "width": 1200, "height": 629,
-//         "variants": [{ "outputDocument": "上圖下字", "elements": { "$LOGO": {...}, ... } }]
+//         "variants": [{ "outputDocument": "上圖下字", "elements": { "$Logo": {...}, ... } }]
 //       }
 //     }
 //   ]
@@ -1579,7 +1597,7 @@ function normalizeLayerOrder(raw) {
   const names = new Set(raw);
   const valid =
     names.size === raw.length &&
-    MCD_POSITION_ELEMENT_NAMES.every((name) => names.has(name));
+    MCD_POSITION_ELEMENT_NAMES.every((name) => raw.some((item) => sameLayerName(item, name)));
   return valid ? raw.slice() : null;
 }
 
@@ -1802,7 +1820,7 @@ function templatesFromImportedJson(data) {
 
 /**
  * 獨立樣板自己的文字（不改 PSD、不影響其他樣板）：
- *   textOverrides: { "$SM": { texts: ["第一個文字圖層", …], style: { font, size, color, align } } }
+ *   textOverrides: { "$Body": { texts: ["第一個文字圖層", …], style: { font, size, color, align } } }
  * texts 依圖層裡文字圖層由上往下的順序；style 套到該圖層所有文字圖層。
  */
 function normalizeTextOverrides(raw) {
@@ -2093,13 +2111,16 @@ function normalizeReference(raw) {
   }
   const out = { fileName: String(raw.fileName || DEFAULT_REFERENCE_FILE) };
   const widths = raw.widths;
+  // 舊資料用舊名稱（$LOGO、$SM…）存的寬度，對到新名稱
+  const widthOf = (name) =>
+    widths ? Number(widths[matchLayerName(Object.keys(widths), name)]) : NaN;
   if (
     widths &&
-    MCD_POSITION_ELEMENT_NAMES.every((name) => Number(widths[name]) > 0)
+    MCD_POSITION_ELEMENT_NAMES.every((name) => widthOf(name) > 0)
   ) {
     out.widths = {};
     MCD_POSITION_ELEMENT_NAMES.forEach((name) => {
-      out.widths[name] = Number(widths[name]);
+      out.widths[name] = widthOf(name);
     });
   }
   return out;
@@ -2760,16 +2781,31 @@ function pastelHex(hue) {
     .toUpperCase();
 }
 
-// 常用圖層固定色相：KV 藍、SM 黃、Subtext 綠、Logo 紫（其餘圖層補上離它們最遠的色相）
-const BUILD_HUES = { $KV: 205, $SM: 50, $Subtext: 120, $Logo: 280, $Headline: 20, $CTA: 340, $discount: 0 };
+// 常用圖層固定色相（其餘圖層補上離它們最遠的色相）；舊名稱（$SM、$Subtext…）用對應新名稱的顏色
+const BUILD_HUES = {
+  $KV: 205,
+  $Prod: 165,
+  $Thumb: 50,
+  $Subhead: 120,
+  $Logo: 280,
+  $Headline: 20,
+  $CTA: 340,
+  $Badge: 0,
+};
+
+function buildHueFor(name) {
+  const key = Object.keys(BUILD_HUES).find((item) => sameLayerName(item, name));
+  return key ? BUILD_HUES[key] : null;
+}
 
 function buildColorsFor(names) {
   const used = [];
   const hues = {};
   names.forEach((name) => {
-    if (Object.prototype.hasOwnProperty.call(BUILD_HUES, name)) {
-      hues[name] = BUILD_HUES[name];
-      used.push(hues[name]);
+    const fixed = buildHueFor(name);
+    if (fixed != null && !used.includes(fixed)) {
+      hues[name] = fixed;
+      used.push(fixed);
     }
   });
   const gap = (h) =>
@@ -3226,7 +3262,7 @@ async function openPsdAsMaster(file) {
 
 /**
  * 依模組的各版型，從母版複製六個智慧物件，各另存一份 PSD。
- * 母版須含 $BG $PROD $HEAD $LOGO $SM $CTA；不修改母版、不使用工作區域。
+ * 母版須含 $BG $Prod $Headline $Logo $Thumb $CTA；不修改母版、不使用工作區域。
  * 尚未命名的版型（outputDocument 為空）會略過。
  */
 // 六個元件 + 「新增文字」加的 $TEXT1…
@@ -3854,7 +3890,7 @@ let currentResizeTemplate = null;
 
 // only：只看這個模組（目前選的）；沒給就看全部模組。隱藏（hidden: true）的圖層不算
 function missingRealLayers(names, only) {
-  const have = new Set(names.map((name) => String(name).toLowerCase()));
+  const have = new Set(names.map(layerNameKey));
   const missing = {};
   (only ? [only] : moduleStore.templates)
     .filter((template) => !template.builtin && template.values)
@@ -3867,8 +3903,8 @@ function missingRealLayers(names, only) {
           if (
             !spec ||
             spec.hidden ||
-            have.has(name.toLowerCase()) ||
-            have.has(name.replace(/\d+$/, "").toLowerCase())
+            have.has(layerNameKey(name)) ||
+            have.has(layerNameKey(name.replace(/\d+$/, "")))
           ) {
             return;
           }
@@ -7257,7 +7293,7 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
       await loading.done();
       setStatus(`${name} 沒有文字`);
       await app.showAlert(
-        `${name} 不是文字，請在「圖層」選擇文字圖層（例如 $SM、$TEXT1）。`,
+        `${name} 不是文字，請在「圖層」選擇文字圖層（例如 $Body、$TEXT1）。`,
       );
       return;
     }
@@ -9658,11 +9694,11 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
 // ---------- 套圖：依 PSD 原稿位置，把勾選的圖層換成資料夾裡的圖 ----------
 //
 // 套圖模組（module.json 的 image-set，與 Resize 分開）：
-//   { name, source: { fileName, path }, layers: ["$PROD", "$CTA"], srcPath: "…/MCD" }
-// 圖檔資料夾結構：srcPath/PROD/01.jpg、02.jpg…；srcPath/CTA/01.jpg…（資料夾名稱＝圖層名去掉 $）
+//   { name, source: { fileName, path }, layers: ["$Prod", "$CTA"], srcPath: "…/MCD" }
+// 圖檔資料夾結構：srcPath/Prod/01.jpg、02.jpg…；srcPath/CTA/01.jpg…（資料夾名稱＝圖層名去掉 $）
 // 第 n 組＝各圖層資料夾排序後的第 n 張，產出「套圖0n.psd」；某圖層沒有第 n 張時保留原圖。
 
-const APPLY_LAYER_NAMES = ["$LOGO", "$PROD", "$HEAD", "$CTA", "$SM", "$BG"];
+const APPLY_LAYER_NAMES = ["$Logo", "$Prod", "$Headline", "$CTA", "$Thumb", "$BG"];
 const APPLY_IMAGE_PATTERN = /\.(jpe?g|png|psd|psb|tiff?|webp|gif|bmp)$/i;
 const SRC_FOLDER_TOKENS_KEY = "bannerResizer.srcFolderTokens";
 
@@ -9853,9 +9889,9 @@ async function collectApplySets(folder, layerNames) {
   const entries = await folder.getEntries();
   const perLayer = {};
   for (const name of layerNames) {
-    const key = name.replace("$", "").toLowerCase();
+    // 資料夾名稱＝圖層名去掉 $（不分大小寫；舊名資料夾 SM、PROD 也對得上 $Thumb、$Prod）
     const sub = entries.find(
-      (entry) => entry.isFolder && entry.name.toLowerCase() === key,
+      (entry) => entry.isFolder && sameLayerName(`$${entry.name}`, name),
     );
     const files = sub
       ? (await sub.getEntries())
