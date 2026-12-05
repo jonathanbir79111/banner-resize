@@ -1504,13 +1504,56 @@ function resolveAlign(name, spec) {
 //   stretch 拉伸（底色照框拉伸，文字等比；適合色塊／按鈕）
 const FIT_MODES = ["contain", "cover", "stretch"];
 
-// 有在面板選過（spec.fit）就照選的；沒選過一律等比放入——圖和字都不能變形是第一原則。
+// 各圖層名稱的預設填滿方式（見 README「圖層命名規定」）；編號不影響（$KV2 同 $KV），舊名稱（$Subtext、$SM…）同新名稱
+//   cover   裁切填滿：照片、商品圖，吃滿框不變形
+//   stretch 拉伸：色帶、框（文字圖層在預覽裡是一張圖，拉伸會變形，所以文字類不用）
+//   contain 等比放入：不能變形、不能被切的（文字類、Logo、按鈕、標章、QR）
+// 沒列到的圖層一律等比放入
+const DEFAULT_FIT_BY_NAME = {
+  // 視覺類
+  $KV: "cover",
+  $Prod: "cover",
+  $Model: "cover",
+  $Thumb: "cover",
+  $Deco: "contain",
+  $Frame: "stretch",
+  // 品牌類
+  $Logo: "contain",
+  $Tagline: "contain",
+  // 文字類
+  $Headline: "contain",
+  $Subhead: "contain",
+  $Body: "contain",
+  $Feature: "contain",
+  $Date: "contain",
+  $Legal: "contain",
+  // 價格與促銷類
+  $Price: "contain",
+  $PriceOld: "contain",
+  $Badge: "contain",
+  $Promo: "contain",
+  $Code: "contain",
+  $Countdown: "contain",
+  // 行動類
+  $CTA: "contain",
+  $QR: "contain",
+  $URL: "contain",
+  $AppBadge: "contain",
+};
+
+function defaultFitFor(name) {
+  const base = String(name || "").replace(/\d+$/, "");
+  const key = Object.keys(DEFAULT_FIT_BY_NAME).find((item) => sameLayerName(item, base));
+  return key ? DEFAULT_FIT_BY_NAME[key] : "contain";
+}
+
+// 有在面板選過（spec.fit）就照選的；沒選過依圖層名稱的預設（DEFAULT_FIT_BY_NAME）。
 // 舊資料的「拉伸填滿框」勾選（spec.stretch）不再當成拉伸。要有框高才能裁切或拉伸
 function fitModeOf(name, spec) {
   if (name === "$BG" || !hasFrameHeight(spec)) {
     return "contain";
   }
-  return FIT_MODES.includes(spec.fit) ? spec.fit : "contain";
+  return FIT_MODES.includes(spec.fit) ? spec.fit : defaultFitFor(name);
 }
 
 function isStretched(name, spec) {
@@ -1777,16 +1820,10 @@ function templatesFromImportedJson(data) {
         const elements = {};
         Object.keys(variant.elements).forEach((layerName) => {
           const spec = pxSpecToPercent(variant.elements[layerName], canvasW, canvasH);
-          // 匯入時依圖層名稱決定填滿方式（不管 JSON 寫什麼 fit），需要時再到面板改：
-          //   名稱含 KV（$KV、$KV2…照片／主視覺）→ 裁切填滿：不變形、吃滿框，邊緣裁一點看不出來
-          //   其他（文字、Logo、標章、按鈕）→ 等比放入：不變形、不會被切掉
-          //   $BG 不設定，本來就自動滿版
-          if (spec && typeof spec === "object" && layerName !== "$BG") {
-            if (/KV/i.test(layerName) && Number(spec.heightPercent) > 0) {
-              spec.fit = "cover";
-            } else {
-              delete spec.fit;
-            }
+          // 匯入時不管 JSON 寫什麼 fit，一律依圖層名稱的預設（DEFAULT_FIT_BY_NAME），需要時再到面板改；
+          // $BG 本來就自動滿版
+          if (spec && typeof spec === "object") {
+            delete spec.fit;
           }
           elements[layerName] = spec;
         });
@@ -4167,6 +4204,24 @@ function createListManager(config, ctx) {
     ui.confirmView.style.display = confirm ? "block" : "none";
   }
 
+  // 確認視窗裡要刪除的名稱：每個一行，固定高度可捲動，放在問句和按鈕之間
+  const confirmNames = document.createElement("div");
+  confirmNames.className = "confirm-names";
+  confirmNames.style.display = "none";
+  const confirmActions = ui.confirmView.querySelector(".manager-actions");
+  ui.confirmView.insertBefore(confirmNames, confirmActions || null);
+
+  function renderConfirmNames(list) {
+    confirmNames.innerHTML = "";
+    list.forEach((row) => {
+      const line = document.createElement("div");
+      line.className = "confirm-name";
+      line.textContent = `・${row.name || config.emptyLabel}`;
+      confirmNames.appendChild(line);
+    });
+    confirmNames.style.display = list.length ? "block" : "none";
+  }
+
   function makeButton(label, disabled, onClick) {
     const button = document.createElement("button");
     button.type = "button";
@@ -4229,14 +4284,15 @@ function createListManager(config, ctx) {
               other.checked && (!config.canDelete || config.canDelete(other.item)),
           );
           pendingDelete = checked.length > 1 ? checked : [row];
+          // 多個時：問句保持短短一行，名稱另外列在可捲動的清單裡。
+          // 名稱全塞進同一段文字時，UXP 算錯文字高度，文字框會蓋住「確認」「取消」按鈕而按不到
           if (confirmText) {
             confirmText.textContent =
               pendingDelete.length > 1
-                ? `請問是否刪除全部勾選的${itemLabel}？（共 ${pendingDelete.length} 個：${pendingDelete
-                    .map((item) => `「${item.name || config.emptyLabel}」`)
-                    .join("、")}）`
+                ? `請問是否刪除全部勾選的${itemLabel}？（共 ${pendingDelete.length} 個）`
                 : singleConfirmText;
           }
+          renderConfirmNames(pendingDelete.length > 1 ? pendingDelete : []);
           showView(true);
         }),
       );
@@ -4285,10 +4341,15 @@ function createListManager(config, ctx) {
     if (!targets.length) {
       return;
     }
-    targets.forEach((row) => config.remove(row.item));
-    rows = rows.filter((item) => !targets.includes(item));
-    config.afterChange();
-    renderList();
+    try {
+      targets.forEach((row) => config.remove(row.item));
+      rows = rows.filter((item) => !targets.includes(item));
+      config.afterChange();
+      renderList();
+    } catch (error) {
+      await app.showAlert(`刪除時發生錯誤：${error.message || error}`);
+      return;
+    }
     const message =
       targets.length === 1
         ? config.deletedMessage(targets[0].item)

@@ -147,14 +147,18 @@ Photoshop UXP 外掛，用來把一張母版 Banner 依「模組 JSON」的版�
 
 ## 五、填滿方式（fit）預設
 
+上傳 PSD、匯入 JSON、新增圖層時，沒在面板手動選過的圖層，依名稱套用以下預設（編號不影響，`$KV2` 同 `$KV`）：
+
 | 模式 | 說明 | 預設套用 |
 |---|---|---|
-| 裁切填滿（`cover`） | 填滿框，超出部分裁切 | `$KV` |
-| 等比放入（`contain`，JSON 不寫 fit） | 完整放入框內，不變形 | 文字類、`$Logo`、`$CTA`、其他圖層 |
-| 拉伸（`stretch`） | 拉到與框同尺寸，會變形 | 不預設使用 |
-| — | `$BG` 依原設定，不自動改動 | `$BG` |
+| 裁切填滿（`cover`） | 等比放大蓋滿框，框外裁掉；適合照片 | `$KV`、`$Prod`、`$Model`、`$Thumb` |
+| 拉伸（`stretch`） | 照框拉伸，會變形；只適合色帶、框 | `$Frame` |
+| 等比放入（`contain`） | 整個看得到，不變形、不裁切 | 文字類（`$Headline`、`$Subhead`、`$Body`、`$Feature`、`$Date`、`$Legal`、`$Tagline`、`$Price`、`$PriceOld`、`$Promo`、`$Code`、`$Countdown`、`$URL`）、`$Logo`、`$CTA`、`$Badge`、`$QR`、`$AppBadge`、`$Deco`、未列出的圖層 |
+| — | 永遠自動滿版 | `$BG` |
 
-> 建議：`$Prod`（去背商品）使用 **等比放入**，避免商品被裁切。
+- 在面板手動選過的填滿方式會存進 JSON（`fit`），以手動選的為準。
+- 匯入 JSON 時會忽略 JSON 裡寫的 `fit`，一律用上表預設。
+- 預設表在 `index.js` 的 `DEFAULT_FIT_BY_NAME`。
 
 ---
 
@@ -187,6 +191,6 @@ Photoshop UXP 外掛，用來把一張母版 Banner 依「模組 JSON」的版�
 |---|---|
 | `leftPercent` / `topPercent` | 圖層左上角位置，佔畫布寬 / 高的百分比 |
 | `widthPercent` / `heightPercent` | 圖層寬 / 高，佔畫布寬 / 高的百分比（`heightPercent` 可省略，依比例計算） |
-| `fit` | `cover` / `stretch`；不寫即為等比放入 |
+| `fit` | `contain` / `cover` / `stretch`；不寫即依圖層名稱的預設（見「填滿方式」） |
 | `hidden` | `true` 表示此排版中隱藏該圖層 |
 | `rotation` | 旋轉角度（選填） |
