@@ -1505,13 +1505,13 @@ function resolveAlign(name, spec) {
 const FIT_MODES = ["contain", "cover", "stretch"];
 
 // 各圖層名稱的預設填滿方式（見 README「圖層命名規定」）；編號不影響（$KV2 同 $KV），舊名稱（$Subtext、$SM…）同新名稱
-//   cover   裁切填滿：照片、商品圖，吃滿框不變形
+//   cover   裁切填滿：商品圖、人物、小圖，吃滿框不變形（$KV 主視覺常整張含文案，裁掉會少內容，所以用等比放入）
 //   stretch 拉伸：色帶、框（文字圖層在預覽裡是一張圖，拉伸會變形，所以文字類不用）
 //   contain 等比放入：不能變形、不能被切的（文字類、Logo、按鈕、標章、QR）
 // 沒列到的圖層一律等比放入
 const DEFAULT_FIT_BY_NAME = {
   // 視覺類
-  $KV: "cover",
+  $KV: "contain",
   $Prod: "cover",
   $Model: "cover",
   $Thumb: "cover",
@@ -3085,9 +3085,18 @@ async function buildMasterPsdFromJson(template, file) {
 let photoshopBusy = 0;
 let modalQueue = Promise.resolve();
 
+// 目前開著的外掛跳窗數；關到 0 時叫醒在等的 modal 工作
+let openDialogCount = 0;
+let dialogWaiters = [];
+
 function runModal(task, commandName) {
   photoshopBusy += 1;
-  const run = () => core.executeAsModal(task, { commandName });
+  // 外掛的跳窗開著時 Photoshop 不能執行 modal 工作，硬跑會卡住（留下 preview-temp、後面排隊的工作都不會執行）：
+  // 等跳窗都關了再開始
+  const run = async () => {
+    await whenDialogsClosed();
+    return core.executeAsModal(task, { commandName });
+  };
   const result = modalQueue.then(run, run);
   modalQueue = result.catch(() => {});
   return result.finally(() => {
@@ -3621,6 +3630,32 @@ async function closeDocumentQuietly(doc) {
   }
 }
 
+// 有殘留的 preview-temp 就排一個 modal 工作把它們關掉（不存檔）。
+// 擷取被打斷時暫存文件可能關不掉，每次擷取完、上傳素材後都會呼叫，Photoshop 裡不會一直累積
+let previewCleanupPending = false;
+function scheduleCloseLeftoverPreviewDocuments() {
+  if (previewCleanupPending) {
+    return;
+  }
+  const hasLeftover = () => {
+    for (let i = 0; i < app.documents.length; i++) {
+      if (String(app.documents[i].name).startsWith(PREVIEW_TEMP_NAME)) {
+        return true;
+      }
+    }
+    return false;
+  };
+  if (!hasLeftover()) {
+    return;
+  }
+  previewCleanupPending = true;
+  runModal(() => closeLeftoverPreviewDocuments(), "關閉預覽暫存文件")
+    .catch(() => {})
+    .finally(() => {
+      previewCleanupPending = false;
+    });
+}
+
 // 之前被中斷而殘留的暫存文件一併關掉
 function closeLeftoverPreviewDocuments() {
   const leftovers = [];
@@ -3675,6 +3710,8 @@ async function buildPreviewCache(
         failed.push(`${name}：${error.message || error}`);
       }
     }
+    // 某一層匯出失敗時暫存文件可能沒關掉，擷取完再全部關一次
+    await closeLeftoverPreviewDocuments();
     app.activeDocument = master;
   }, "擷取預覽圖層");
 
@@ -3800,6 +3837,8 @@ const TOAST_DURATION_MS = 1000;
 async function showToast(message) {
   const dialog = document.getElementById("toast-dialog");
   document.getElementById("toast-text").textContent = message;
+  // 提示開著時也不能跑 Photoshop 的 modal 工作（例如擷取預覽），算進開著的跳窗數，見 runModal
+  openDialogCount += 1;
   const shown = dialog.uxpShowModal
     ? dialog.uxpShowModal({ title: "", resize: "none" })
     : dialog.showModal();
@@ -3814,6 +3853,8 @@ async function showToast(message) {
     await shown;
   } catch (_error) {
     // 關閉時的 reject 略過
+  } finally {
+    releaseDialog();
   }
 }
 
@@ -3876,11 +3917,30 @@ function startLoading(message, title = "讀取中") {
   };
 }
 
+function whenDialogsClosed() {
+  if (openDialogCount <= 0) {
+    return Promise.resolve();
+  }
+  return new Promise((resolve) => dialogWaiters.push(resolve));
+}
+
 function showDialog(dialog, title, options = {}) {
+  openDialogCount += 1;
   const show = dialog.uxpShowModal
     ? dialog.uxpShowModal({ title, resize: "none", ...options })
     : dialog.showModal();
-  return Promise.resolve(show).then((result) => result === "confirm");
+  return Promise.resolve(show)
+    .finally(releaseDialog)
+    .then((result) => result === "confirm");
+}
+
+function releaseDialog() {
+  openDialogCount = Math.max(openDialogCount - 1, 0);
+  if (!openDialogCount) {
+    const waiters = dialogWaiters;
+    dialogWaiters = [];
+    waiters.forEach((resolve) => resolve());
+  }
 }
 
 // ---------- 真實素材：上傳一份圖層名稱一樣的真圖 PSD，Resize 的預覽和產出都改用它 ----------
@@ -3905,9 +3965,10 @@ function onRealMaterialChanged(listener) {
   realMaterialListeners.add(listener);
 }
 
-function notifyRealMaterialChanged() {
+// force：重新擷取（不用快取），例如真實素材裡的圖層被換掉
+function notifyRealMaterialChanged(force = false) {
   renderRealMaterialLabel();
-  realMaterialListeners.forEach((listener) => listener());
+  realMaterialListeners.forEach((listener) => listener(force));
 }
 
 function renderRealMaterialLabel() {
@@ -3968,11 +4029,24 @@ function describeMissingSize(info) {
 
 // 跳窗列出缺少的圖層，每個可以選一個檔案（png／jpg／psd…）；按「套用」回傳 { 名稱: 檔案 }，略過回傳 null。
 // 注意：對話框開著時不能執行 Photoshop 指令，所以只在這裡選檔，關掉後才放進文件
-async function askMissingLayerFiles(missing) {
+// options：title 視窗標題、text 說明文字、skip／apply 兩個按鈕的字（沒給就用「上傳缺少的圖層」的預設）
+async function askMissingLayerFiles(missing, options = {}) {
   const dialog = document.getElementById("missing-layers-dialog");
   const listNode = document.getElementById("missing-layers-list");
   if (!dialog || !listNode) {
     return null;
+  }
+  const textNode = dialog.querySelector(".dialog-text");
+  const skipButton = document.getElementById("btn-missing-layers-skip");
+  const applyButton = document.getElementById("btn-missing-layers-apply");
+  if (textNode) {
+    textNode.textContent = options.text || "真實素材缺少以下圖層，請上傳缺少的圖層";
+  }
+  if (skipButton) {
+    skipButton.textContent = options.skip || "略過";
+  }
+  if (applyButton) {
+    applyButton.textContent = options.apply || "套用";
   }
   const chosen = {};
   listNode.innerHTML = "";
@@ -3983,13 +4057,16 @@ async function askMissingLayerFiles(missing) {
     row.style.justifyContent = "space-between";
     const label = document.createElement("span");
     const size = describeMissingSize(info);
-    label.textContent = `${name}${size ? `（${size}）` : ""}・${info.count} 個樣板`;
-    const fileLabel = document.createElement("span");
-    fileLabel.className = "hint";
-    fileLabel.textContent = "未選擇";
+    label.textContent = `${name}${size ? `（${size}）` : ""}${info.count ? `・${info.count} 個樣板` : ""}`;
     const button = document.createElement("button");
     button.type = "button";
     button.textContent = "上傳";
+    // 選了哪個檔案：獨立一行顯示在名稱下面（放在同一行會被擠掉看不到）
+    const fileLabel = document.createElement("div");
+    fileLabel.style.fontSize = "12px";
+    fileLabel.style.margin = "0 0 10px";
+    fileLabel.style.color = "#aaaaaa";
+    fileLabel.textContent = "尚未選擇檔案";
     button.addEventListener("click", async () => {
       try {
         const file = await localFileSystem.getFileForOpening({
@@ -3997,54 +4074,101 @@ async function askMissingLayerFiles(missing) {
         });
         if (file) {
           chosen[name] = file;
-          fileLabel.textContent = file.name;
+          fileLabel.textContent = `✓ 已選擇：${file.name}`;
+          fileLabel.style.color = "#6fdc8c";
+          button.textContent = "重新選擇";
         }
       } catch (error) {
         fileLabel.textContent = `無法選擇：${error.message || error}`;
+        fileLabel.style.color = "#ff8080";
       }
     });
     row.appendChild(label);
-    row.appendChild(fileLabel);
     row.appendChild(button);
     listNode.appendChild(row);
+    listNode.appendChild(fileLabel);
   });
-  const ok = await showDialog(dialog, "上傳缺少的圖層");
+  const ok = await showDialog(dialog, options.title || "上傳缺少的圖層");
   return ok && Object.keys(chosen).length ? chosen : null;
 }
 
+// 把檔案放進 doc 成為一個智慧型物件圖層，回傳新圖層
+async function placeFileAsLayer(doc, file) {
+  const before = allLayerIdsIn(doc);
+  const findNew = () =>
+    findLayerWhere(doc, (item) => !before.has(item.id)) ||
+    (doc.activeLayers || []).find((item) => item && !before.has(item.id)) ||
+    null;
+  // 不用「置入」：有些文件（例如真實素材）不能置入，Photoshop 會自己跳出
+  // 「此文件無法使用置入指令」的警告（擋不掉），所以直接用開檔複製的方式
+  let reason = "";
+  let layer = null;
+  // 開啟檔案 → 所有圖層包成一個智慧型物件 → 複製到 doc → 關閉來源（不存檔）
+  let src = null;
+  try {
+    src = await app.open(file);
+    app.activeDocument = src;
+    const tops = listLayers(src);
+    if (!tops.length) {
+      throw new Error("檔案裡沒有圖層");
+    }
+    await action.batchPlay(
+      [
+        {
+          _obj: "select",
+          _target: tops.map((item) => ({ _ref: "layer", _id: item.id })),
+          makeVisible: false,
+          layerID: tops.map((item) => item.id),
+        },
+      ],
+      { synchronousExecution: true },
+    );
+    if (tops.length > 1 || !isSmartObject(tops[0])) {
+      await action.batchPlay(
+        [{ _obj: "newPlacedLayer", _options: { dialogOptions: "dontDisplay" } }],
+        { synchronousExecution: true },
+      );
+    }
+    const packed = (src.activeLayers && src.activeLayers[0]) || listLayers(src)[0];
+    await packed.duplicate(doc);
+  } catch (error) {
+    reason = reason || describeModalError(error);
+  } finally {
+    if (src) {
+      try {
+        src.closeWithoutSaving();
+      } catch (_error) {
+        // 關不掉就留著，使用者可自行關閉
+      }
+    }
+    app.activeDocument = doc;
+  }
+  layer = findNew();
+  if (!layer) {
+    throw new Error(`放入後找不到新圖層${reason ? `（${reason}）` : ""}`);
+  }
+  return layer;
+}
+
 // 把選的檔案以智慧型物件放進真實素材，圖層改名成缺少的名稱，放在其他 $ 圖層所在的工作區域；
-// 大小等比縮到樣板用到的最大尺寸，置中。只改開著的文件，不自動存檔
-async function placeMissingLayers(doc, files, missing) {
+// 大小等比縮到樣板用到的最大尺寸，置中。只改開著的文件，不自動存檔。
+// replace：文件裡已經有同名圖層時先刪掉舊的（「上傳圖層psd」換圖）
+async function placeMissingLayers(doc, files, missing, replace = false) {
   const placed = [];
   const failed = [];
   await runModal(async () => {
     app.activeDocument = doc;
     for (const name of Object.keys(files)) {
       try {
-        const container = getMcdSourceContainer(doc, [], dollarLayerNames(doc));
-        const before = allLayerIdsIn(doc);
-        const token = localFileSystem.createSessionToken(files[name]);
-        await action.batchPlay(
-          [
-            {
-              _obj: "placeEvent",
-              null: { _path: token, _kind: "local" },
-              freeTransformCenterState: { _enum: "quadCenterState", _value: "QCSAverage" },
-              offset: {
-                _obj: "offset",
-                horizontal: { _unit: "pixelsUnit", _value: 0 },
-                vertical: { _unit: "pixelsUnit", _value: 0 },
-              },
-            },
-          ],
-          { synchronousExecution: true },
-        );
-        const layer =
-          findLayerWhere(doc, (item) => !before.has(item.id)) ||
-          (doc.activeLayers && doc.activeLayers[0]);
-        if (!layer) {
-          throw new Error("放入後找不到新圖層");
+        if (replace) {
+          let old = findLayerByName(doc, name);
+          while (old) {
+            await old.delete();
+            old = findLayerByName(doc, name);
+          }
         }
+        const container = getMcdSourceContainer(doc, [], dollarLayerNames(doc));
+        const layer = await placeFileAsLayer(doc, files[name]);
         layer.name = name;
         if (container !== doc && typeof layer.move === "function") {
           await layer.move(container, constants.ElementPlacement.PLACEINSIDE);
@@ -4079,6 +4203,32 @@ async function placeMissingLayers(doc, files, missing) {
   return { placed, failed };
 }
 
+// 真實素材一律用複本：開啟（已開著就直接用）→ 複製成一份新文件 → 原檔是外掛開的就關掉（不存檔）。
+// 之後「上傳圖層psd」、上傳缺少的圖層都只加在複本裡，原本的素材檔不會被改到
+async function openRealMaterialCopy(file) {
+  const opened = findOpenDocumentByPath(file.nativePath);
+  let copy = null;
+  await runModal(async () => {
+    const src = opened || (await app.open(file));
+    app.activeDocument = src;
+    copy = await src.duplicate(`${stripExtension(src.name)}_真實素材複本`);
+    if (!opened) {
+      try {
+        await src.closeWithoutSaving();
+      } catch (_error) {
+        // 關不掉就留著
+      }
+    }
+    if (copy) {
+      app.activeDocument = copy;
+    }
+  }, "開啟真實素材（複本）");
+  if (!copy) {
+    throw new Error("無法建立真實素材的複本");
+  }
+  return copy;
+}
+
 async function uploadRealMaterial() {
   let file;
   try {
@@ -4091,21 +4241,27 @@ async function uploadRealMaterial() {
     return;
   }
   try {
-    const doc = await openPsdAsMaster(file);
+    const doc = await openRealMaterialCopy(file);
     const names = dollarLayerNames(doc);
     if (!names.length) {
+      try {
+        await runModal(() => doc.closeWithoutSaving(), "關閉真實素材複本");
+      } catch (_error) {
+        // 關不掉就留著
+      }
       throw new Error("這份 PSD 找不到 $ 開頭的圖層");
     }
     realMaterial.doc = doc;
-    realMaterial.fileName = doc.name;
+    realMaterial.fileName = `${file.name}（複本）`;
     realMaterial.names = names;
     // 先問缺少的圖層、再重新擷取預覽：對話框開著時 Photoshop 不能擷取，
     // 兩個同時進行會讓擷取卡住（留下 preview-temp、預覽一片空白）
     const template = currentResizeTemplate ? currentResizeTemplate() : null;
     const missing = missingRealLayers(names, template);
     if (!Object.keys(missing).length) {
-      notifyRealMaterialChanged();
+      // 先顯示提示、關掉後才重新擷取預覽：提示開著時擷取會被打斷（少圖層、留下 preview-temp）
       await showToast("已套用真實素材");
+      notifyRealMaterialChanged();
       return;
     }
     const files = await askMissingLayerFiles(missing);
@@ -4115,23 +4271,71 @@ async function uploadRealMaterial() {
     }
     const { placed, failed } = await placeMissingLayers(doc, files, missing);
     realMaterial.names = dollarLayerNames(doc);
-    notifyRealMaterialChanged(); // 重新擷取預覽
     const still = Object.keys(missingRealLayers(realMaterial.names, template));
     const lines = [];
     if (placed.length) {
-      lines.push(`已放入：${placed.join("、")}（真實素材尚未存檔，需要保留請在 Photoshop 存檔）`);
+      lines.push(`已放入：${placed.join("、")}（只加在真實素材的複本裡，原本的素材檔不會改到）`);
     }
     if (failed.length) {
       lines.push(`放入失敗：\n${failed.join("\n")}`);
     }
     if (still.length) {
-      lines.push(`仍缺少：${still.join("、")}，用到的樣板產出時會少這一塊`);
+      lines.push(`仍缺少：${still.join("、")}，預覽先用母版的假色圖代替，產出時會少這一塊`);
     }
     if (failed.length || still.length) {
       await app.showAlert(lines.join("\n\n"));
     } else {
       await showToast(lines.join(""));
     }
+    notifyRealMaterialChanged(); // 提示關掉後才重新擷取預覽
+  } catch (error) {
+    await app.showAlert(error.message || String(error));
+    if (activeRealMaterial()) {
+      notifyRealMaterialChanged();
+    }
+  }
+}
+
+// 「上傳圖層psd」：選一個檔案放進真實素材，當成這個圖層（已經有就換掉）。
+// 大小等比縮到這個模組各樣板用到的最大尺寸
+async function uploadRealLayer(name, template) {
+  const doc = activeRealMaterial();
+  if (!doc) {
+    await app.showAlert("請先按「上傳真實素材」，再上傳圖層。");
+    return;
+  }
+  if (!name) {
+    await app.showAlert("請先在「圖層」選擇要上傳的圖層。");
+    return;
+  }
+  // 量尺寸：當作真實素材沒有這個圖層，看樣板要多大
+  const others = realMaterial.names.filter((item) => !sameLayerName(item, name));
+  const info = missingRealLayers(others, template)[name] || { count: 0, width: 0, height: 0 };
+  const exists = Boolean(matchLayerName(realMaterial.names, name));
+  const files = await askMissingLayerFiles(
+    { [name]: info },
+    {
+      title: "上傳圖層psd",
+      text: exists
+        ? `選擇檔案後按「確認」，會取代真實素材裡的 ${name}`
+        : `選擇檔案後按「確認」，會放進真實素材當成 ${name}`,
+      skip: "取消",
+      apply: "確認",
+    },
+  );
+  if (!files) {
+    return;
+  }
+  try {
+    const { placed, failed } = await placeMissingLayers(doc, files, { [name]: info }, true);
+    realMaterial.names = dollarLayerNames(doc);
+    if (failed.length) {
+      await app.showAlert(`放入失敗：\n${failed.join("\n")}`);
+    } else if (placed.length) {
+      await showToast(`已${exists ? "取代" : "放入"} ${name}（只加在真實素材的複本裡，原本的素材檔不會改到）`);
+    }
+    // 提示關掉後才重新擷取預覽（強制重抓，換掉的圖層才會更新）
+    notifyRealMaterialChanged(true);
   } catch (error) {
     await app.showAlert(error.message || String(error));
   }
@@ -4435,6 +4639,7 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
     variantIndex: 0,
     elementName: mode.editableNames()[0],
     previewCache: null,
+    fallbackCache: null, // 用真實素材預覽時，母版的假色圖（代替真實素材缺的圖層）
     // 獨立樣板自己的文字預覽圖（key：母版 id + 圖層 + 設定）
     overrideImages: {},
     rotatedImages: {},
@@ -4468,11 +4673,19 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
       // 預覽的是真實素材：圖層清單＝真實素材的圖層，加上這個樣板有設定、
       // 由去掉編號的圖層代替的（例如 $KV2 用 $KV 的圖）；母版裡其他的圖層不列
       const variant = currentVariant();
+      // 真實素材沒有、改用母版假色圖的圖層也列出來（才能選取、調整）
+      const fallbackNames =
+        state.fallbackCache && state.fallbackCache.images
+          ? Object.keys(state.fallbackCache.images)
+          : [];
       const aliases = variant
         ? Object.keys(variant.elements).filter(
             (name) =>
               !realMaterial.names.includes(name) &&
-              realMaterial.names.includes(sourceLayerName(name)),
+              (realMaterial.names.includes(sourceLayerName(name)) ||
+                (name !== "$BG" &&
+                  !matchLayerName(realMaterial.names, name) &&
+                  Boolean(matchLayerName(fallbackNames, name)))),
           )
         : [];
       const used = templateLayerSet();
@@ -4605,6 +4818,29 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
       out.order.splice(out.order.indexOf(base) + 1, 0, name);
       out.aliases.add(name);
     });
+    // 真實素材沒提供的圖層（上傳缺少圖層時按「略過」的）：沿用母版的假色圖，
+    // 依母版的上下順序插在它下面那層之後
+    const fallback = state.fallbackCache;
+    if (fallback && fallback.images) {
+      const fallbackNames = Object.keys(fallback.images);
+      wanted.forEach((name) => {
+        if (out.images[name] || name === "$BG") {
+          return;
+        }
+        const from = matchLayerName(fallbackNames, name);
+        if (!from) {
+          return;
+        }
+        out.images[name] = fallback.images[from];
+        const below = fallback.order
+          .slice(0, fallback.order.indexOf(from))
+          .reverse()
+          .map((item) => out.order.find((have) => sameLayerName(have, item)))
+          .find(Boolean);
+        out.order.splice(below ? out.order.indexOf(below) + 1 : 0, 0, name);
+        out.aliases.add(name);
+      });
+    }
     // 真實素材裡有、但這個模組沒有設定的圖層（例如多出來的 $Title）：不畫。
     // 模組用另一種大小寫（$Logo）時，真實素材原名（$LOGO）也不畫，只畫模組的名稱
     const used = templateLayerSet();
@@ -6102,7 +6338,16 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
       if (!(ratio > 0)) {
         continue; // 這張圖還沒擷取到，不知道比例
       }
-      const rect = fitInFrame(name, spec, ratio);
+      // 已經貼齊過、之後沒被改過：從原本存的框重新算，不要拿貼齊後的框再貼一次
+      // （換預覽來源時，例如上傳／取消真實素材，圖片比例不同，框會越縮越小）
+      const record = SNAPPED_FRAMES.get(spec);
+      const untouched =
+        record &&
+        Object.keys(record.after).every(
+          (key) => Math.abs((Number(spec[key]) || 0) - record.after[key]) <= 0.01,
+        );
+      const base = untouched ? { ...spec, ...record.before } : spec;
+      const rect = fitInFrame(name, base, ratio);
       const next = {
         leftPercent: roundTo(rect.left, 2),
         topPercent: roundTo(rect.top, 2),
@@ -6116,10 +6361,10 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
         continue;
       }
       // 只是畫面上貼齊：記住原本的數值，存檔時寫回原值（見 serializeModuleFile），
-      // 否則按任何會存檔的按鈕（例如匯入模組）都會把其他樣板被貼齊的框一起寫進 module.json
-      const record = SNAPPED_FRAMES.get(spec);
-      const before = record ? record.before : {};
-      if (!record) {
+      // 否則按任何會存檔的按鈕（例如匯入模組）都會把其他樣板被貼齊的框一起寫進 module.json。
+      // 貼齊後被改過（拖拉、輸入數值）的，以改過的數值當原值
+      const before = untouched ? record.before : {};
+      if (!untouched) {
         Object.keys(next).forEach((key) => {
           before[key] = spec[key];
         });
@@ -6719,9 +6964,26 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
         real ? [] : mode.required(),
         sourceLayerNames(),
       );
+      // 真實素材缺的圖層用母版的假色圖代替：母版有開著就一起擷取（失敗就不代替）
+      state.fallbackCache = null;
+      if (real && isDocumentOpen(state.master) && state.master.id !== master.id) {
+        try {
+          state.fallbackCache = await getPreviewCache(
+            state.master,
+            force,
+            [],
+            withExtraNames(mode.layerNames(), dollarLayerNames(state.master)),
+          );
+        } catch (_error) {
+          state.fallbackCache = null;
+        }
+      }
       // UXP 每次取得的文件物件不一定是同一個，用 id 判斷是否已切換母版
       if (!sourceDoc() || sourceDoc().id !== master.id) {
         return; // 擷取期間已切換母版或真實素材
+      }
+      if (real) {
+        refreshExtraNames(); // 加上用假色圖代替的圖層
       }
       state.previewCache = real ? withAliasImages(cache) : cache;
       renderElementPicker(); // 圖層清單跟著預覽來源更新
@@ -6731,6 +6993,8 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
       state.previewCache = null;
       renderPreview();
       setStatus(`預覽擷取失敗：${describeModalError(error)}`);
+    } finally {
+      scheduleCloseLeftoverPreviewDocuments(); // 不留 preview-temp 在 Photoshop
     }
   }
 
@@ -8665,13 +8929,25 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
     renderGrid();
   });
   el("btn-grid").addEventListener("click", openGridSettings);
-  el("btn-preview-scale").addEventListener("click", () => {
-    if (state.drag) {
-      return;
-    }
-    state.previewActualSize = !state.previewActualSize;
-    layoutPreview();
-  });
+  if (el("btn-preview-scale")) {
+    el("btn-preview-scale").addEventListener("click", () => {
+      if (state.drag) {
+        return;
+      }
+      state.previewActualSize = !state.previewActualSize;
+      layoutPreview();
+    });
+  }
+  // Resize：把選的圖層換成上傳的檔案（放進真實素材）
+  if (el("btn-upload-layer")) {
+    el("btn-upload-layer").addEventListener("click", async () => {
+      if (state.drag) {
+        return;
+      }
+      commitFields();
+      await uploadRealLayer(state.elementName, currentTemplate());
+    });
+  }
   root.querySelectorAll("[data-grid-step]").forEach((button) => {
     button.addEventListener("click", () => {
       const input = el(`grid-${button.getAttribute("data-grid-step")}`);
@@ -9078,10 +9354,10 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
   if (!isApply) {
     currentResizeTemplate = () => currentTemplate();
   }
-  onRealMaterialChanged(() => {
+  onRealMaterialChanged((force) => {
     if (!isApply) {
       state.previewCache = null;
-      refreshPreview(false);
+      refreshPreview(Boolean(force));
     }
   });
 

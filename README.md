@@ -151,9 +151,9 @@ Photoshop UXP 外掛，用來把一張母版 Banner 依「模組 JSON」的版�
 
 | 模式 | 說明 | 預設套用 |
 |---|---|---|
-| 裁切填滿（`cover`） | 等比放大蓋滿框，框外裁掉；適合照片 | `$KV`、`$Prod`、`$Model`、`$Thumb` |
+| 裁切填滿（`cover`） | 等比放大蓋滿框，框外裁掉；適合照片 | `$Prod`、`$Model`、`$Thumb` |
 | 拉伸（`stretch`） | 照框拉伸，會變形；只適合色帶、框 | `$Frame` |
-| 等比放入（`contain`） | 整個看得到，不變形、不裁切 | 文字類（`$Headline`、`$Subhead`、`$Body`、`$Feature`、`$Date`、`$Legal`、`$Tagline`、`$Price`、`$PriceOld`、`$Promo`、`$Code`、`$Countdown`、`$URL`）、`$Logo`、`$CTA`、`$Badge`、`$QR`、`$AppBadge`、`$Deco`、未列出的圖層 |
+| 等比放入（`contain`） | 整個看得到，不變形、不裁切 | `$KV`、文字類（`$Headline`、`$Subhead`、`$Body`、`$Feature`、`$Date`、`$Legal`、`$Tagline`、`$Price`、`$PriceOld`、`$Promo`、`$Code`、`$Countdown`、`$URL`）、`$Logo`、`$CTA`、`$Badge`、`$QR`、`$AppBadge`、`$Deco`、未列出的圖層 |
 | — | 永遠自動滿版 | `$BG` |
 
 - 在面板手動選過的填滿方式會存進 JSON（`fit`），以手動選的為準。
