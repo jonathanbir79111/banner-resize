@@ -867,9 +867,9 @@
       }
 
       /* 狀態列：錯誤訊息要看得到，不用 .hint 的深灰字 */
-      /* 狀態文字已隱藏：按鈕靠右排 */
+      /* 狀態文字已隱藏：按鈕靠左排，跟上面「邊界線、格線、寬高、獨立」那列對齊 */
       .preview-bar:not(.module-folder-bar) {
-        justify-content: flex-end;
+        justify-content: flex-start;
       }
 
       .preview-bar .hint {
@@ -1946,13 +1946,18 @@
                 全選
               </label>
               <span data-role="export-count"></span>
-              <label title="PSD 之外另存 JPG">
-                <input type="checkbox" data-role="export-jpg-check" />
-                JPG
+              <!-- 要存的格式（可複選，至少一個） -->
+              <label title="存成 PSD（保留圖層）">
+                <input type="checkbox" data-role="export-psd-check" checked />
+                PSD
               </label>
-              <label title="PSD 之外另存 PNG">
+              <label title="存成 PNG">
                 <input type="checkbox" data-role="export-png-check" />
                 PNG
+              </label>
+              <label title="存成 JPG">
+                <input type="checkbox" data-role="export-jpg-check" />
+                JPG
               </label>
             </div>
             <div class="export-modules-list" data-role="export-modules-list"></div>

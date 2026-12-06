@@ -1458,6 +1458,54 @@ function normalizeElements(raw) {
   return out;
 }
 
+// ---------- 預設的圖層前後順序（沒在面板調過「層級」時用） ----------
+// 數字越大越上面：$Logo > $Headline > $Subhead > 價格／標章／網址／按鈕／小圖… > $KV、$Prod > $BG（固定最底）
+// 編號不影響（$Headline2 同 $Headline）；同一級照母版 PSD 原本的上下順序；沒列到的圖層放在中間那一級
+const LAYER_STACK_RANK = {
+  $KV: 1,
+  $Prod: 1,
+  $Model: 1,
+  $Deco: 2,
+  $Frame: 2,
+  $Thumb: 3,
+  $CTA: 3,
+  $URL: 3,
+  $Badge: 3,
+  $Price: 3,
+  $PriceOld: 3,
+  $Promo: 3,
+  $Code: 3,
+  $Countdown: 3,
+  $QR: 3,
+  $AppBadge: 3,
+  $Body: 3,
+  $Feature: 3,
+  $Date: 3,
+  $Legal: 3,
+  $Subhead: 4,
+  $Tagline: 4,
+  $Headline: 5,
+  $Logo: 6,
+};
+const DEFAULT_STACK_RANK = 3;
+
+function layerStackRank(name) {
+  const base = String(name || "").replace(/\d+$/, "");
+  const key = Object.keys(LAYER_STACK_RANK).find((item) => sameLayerName(item, base));
+  return key ? LAYER_STACK_RANK[key] : DEFAULT_STACK_RANK;
+}
+
+// names 由下往上排；masterOrder（母版由下往上的名稱）決定同一級的先後
+function defaultLayerOrder(names, masterOrder = []) {
+  const position = (name) => {
+    const i = masterOrder.findIndex((item) => sameLayerName(item, name));
+    return i >= 0 ? i : masterOrder.length + names.indexOf(name);
+  };
+  return names
+    .slice()
+    .sort((a, b) => layerStackRank(a) - layerStackRank(b) || position(a) - position(b));
+}
+
 // 同一類只會出現一個的圖層：編號的（$Headline2…）跟沒編號的（$Headline）同時顯示時一定在不同位置、不會碰到。
 // 兩個框重疊＝多餘的（例如上傳 PSD 時忘了刪的 $Headline2）：把編號的那個設成隱藏
 const NO_OVERLAP_FAMILIES = ["$Headline"];
@@ -2387,14 +2435,25 @@ async function createMcdDocumentFromMaster(
     (layerName) =>
       layerName !== "$BG" && !(layerOrder || []).includes(layerName),
   );
-  const bottomToTop = layerOrder
-    ? ["$BG", ...layerOrder, ...others]
-        .map((layerName) => sourceLayers[layerName])
-        .filter(Boolean)
-    : listMcdLayersBottomToTop(
-        getMcdSourceContainer(master, [], Object.keys(sourceLayers)),
-        sourceLayers,
-      );
+  let bottomToTop;
+  if (layerOrder) {
+    bottomToTop = ["$BG", ...layerOrder, ...others]
+      .map((layerName) => sourceLayers[layerName])
+      .filter(Boolean);
+  } else {
+    // 沒調過層級：依圖層類型的預設前後順序（跟預覽一樣），同一級照母版順序；$BG 固定最底
+    const fromMaster = listMcdLayersBottomToTop(
+      getMcdSourceContainer(master, [], Object.keys(sourceLayers)),
+      sourceLayers,
+    );
+    const masterNames = fromMaster
+      .map((layer) => Object.keys(sourceLayers).find((key) => sourceLayers[key].id === layer.id))
+      .filter(Boolean);
+    const names = Object.keys(sourceLayers).filter((key) => key !== "$BG");
+    bottomToTop = ["$BG", ...defaultLayerOrder(names, masterNames)]
+      .map((layerName) => sourceLayers[layerName])
+      .filter(Boolean);
+  }
   for (const layer of bottomToTop) {
     await master.duplicateLayers([layer], newDoc);
   }
@@ -3479,7 +3538,7 @@ async function addAliasLayers(doc, variant) {
   }
 }
 
-// 另存 JPG／PNG（PSD 存好之後）
+// 另存 JPG／PNG（有勾才存）
 async function saveDocumentAsImages(doc, folder, docName, formats) {
   if (formats.jpg && doc.saveAs && typeof doc.saveAs.jpg === "function") {
     const file = await folder.createFile(`${docName}.jpg`, { overwrite: true });
@@ -3496,7 +3555,7 @@ async function saveDocumentAsImages(doc, folder, docName, formats) {
  *   master  圖層來源（模組的母版，或上傳的真實素材）
  *   only    只產出這一個樣板；沒給就產出 values 裡全部的樣板
  *   options.folder    存到這個資料夾（沒給就請使用者選）
- *   options.formats   { jpg, png } 另存的格式（PSD 一定會存）
+ *   options.formats   { psd, png, jpg } 要存的格式（psd 沒指定時照舊會存）
  *   options.close     存完就關閉產出的文件（一次產很多個時用）
  *   options.progress(name) 每開始一個樣板呼叫一次；回傳 false 表示使用者取消
  * 回傳 { done, errors }；取消選資料夾回傳 null
@@ -3533,7 +3592,9 @@ async function generateResizeDocuments(master, values, only, options = {}) {
       variant,
     );
     try {
-      const file = await folder.createFile(fileName, { overwrite: true });
+      const formats = options.formats || {};
+      const savePsd = formats.psd !== false; // 沒指定時照舊存 PSD
+      const file = savePsd ? await folder.createFile(fileName, { overwrite: true }) : null;
       await runModal(async () => {
         const newDoc = await buildResizeVariantDocument(
           master,
@@ -3544,8 +3605,10 @@ async function generateResizeDocuments(master, values, only, options = {}) {
           variant,
         );
         try {
-          await saveDocumentAsPsd(newDoc, file);
-          await saveDocumentAsImages(newDoc, folder, docName, options.formats || {});
+          if (file) {
+            await saveDocumentAsPsd(newDoc, file);
+          }
+          await saveDocumentAsImages(newDoc, folder, docName, formats);
         } finally {
           if (options.close) {
             await closeDocumentQuietly(newDoc);
@@ -6529,11 +6592,9 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
       const kept = variant.order.filter((name) => names.includes(name));
       return [...kept, ...names.filter((name) => !kept.includes(name))];
     }
-    // 未設定時沿用母版的堆疊順序
-    const fromMaster = state.previewCache
-      ? state.previewCache.order.filter((name) => names.includes(name))
-      : [];
-    return fromMaster.length === names.length ? fromMaster : names.slice();
+    // 未設定時：依圖層類型的預設前後順序（LAYER_STACK_RANK），同一級照母版的堆疊順序
+    const fromMaster = state.previewCache ? state.previewCache.order : [];
+    return defaultLayerOrder(names, fromMaster);
   }
 
   function zIndexFor(name, fallbackIndex) {
@@ -9594,6 +9655,10 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
       await app.showAlert("請點選新增模組");
       return;
     }
+    if (!isApply && !FORMAT_KEYS.some((key) => exportFormats()[key])) {
+      await app.showAlert("請至少勾選一種要存的格式（PSD／PNG／JPG）。");
+      return;
+    }
     if (!(await persist("設定已儲存"))) {
       return;
     }
@@ -9659,12 +9724,44 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
     return exportableTemplates().filter((template) => names.has(template.name));
   }
 
+  // 要存的格式（PSD／PNG／JPG 可複選）；勾選記在這台電腦
+  const EXPORT_FORMATS_KEY = "bannerResizer.exportFormats";
+  const FORMAT_KEYS = ["psd", "png", "jpg"];
+
   function exportFormats() {
-    return {
-      jpg: Boolean(el("export-jpg-check") && el("export-jpg-check").checked),
-      png: Boolean(el("export-png-check") && el("export-png-check").checked),
-    };
+    const out = {};
+    FORMAT_KEYS.forEach((key) => {
+      const check = el(`export-${key}-check`);
+      // 套圖分頁沒有 PSD 勾選框：照舊一定存 PSD
+      out[key] = check ? Boolean(check.checked) : key === "psd";
+    });
+    return out;
   }
+
+  (function restoreExportFormats() {
+    let saved = null;
+    try {
+      saved = JSON.parse(localStorage.getItem(EXPORT_FORMATS_KEY) || "null");
+    } catch (_error) {
+      saved = null;
+    }
+    FORMAT_KEYS.forEach((key) => {
+      const check = el(`export-${key}-check`);
+      if (!check) {
+        return;
+      }
+      if (saved && typeof saved[key] === "boolean") {
+        check.checked = saved[key];
+      }
+      check.addEventListener("change", () => {
+        try {
+          localStorage.setItem(EXPORT_FORMATS_KEY, JSON.stringify(exportFormats()));
+        } catch (_error) {
+          // 存不了就算了
+        }
+      });
+    });
+  })();
 
   function namedVariantCount(list) {
     return list.reduce(
