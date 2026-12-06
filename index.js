@@ -3396,7 +3396,67 @@ async function buildResizeVariantDocument(
     app.activeDocument = newDoc;
   }
   await applyResizeVariantLayout(newDoc, variant, canvasW, canvasH);
+  await rasterizeBlackedOutLayers(newDoc, master);
   return newDoc;
+}
+
+// 產出的文件裡，「psd調黑」的圖層點陣化（含圖層樣式）：只剩黑色像素，打開 PSD 也看不到原圖
+// （真實素材複本維持可以「psd原色」還原，只有產出的檔案是永久全黑）。需在 modal 內
+async function rasterizeBlackedOutLayers(newDoc, source) {
+  if (typeof activeRealMaterial !== "function" || source !== activeRealMaterial()) {
+    return;
+  }
+  const blackedNames = [];
+  realMaterial.blackout.forEach((_original, id) => {
+    const layer = findLayerWhere(source, (item) => item.id === id);
+    if (layer) {
+      blackedNames.push(String(layer.name));
+    }
+  });
+  if (!blackedNames.length) {
+    return;
+  }
+  app.activeDocument = newDoc;
+  const isBlacked = (name) => {
+    const base = String(name).replace(/ copy( \d+)?$/, "");
+    return blackedNames.some(
+      (blacked) => sameLayerName(base, blacked) || sameLayerName(base.replace(/\d+$/, ""), blacked),
+    );
+  };
+  const targets = [];
+  (function walk(node) {
+    for (const layer of listLayers(node)) {
+      if (isBlacked(layer.name)) {
+        targets.push(layer);
+      } else if (canSearchChildren(layer)) {
+        walk(layer);
+      }
+    }
+  })(newDoc);
+  for (const layer of targets) {
+    await selectOnlyLayer(layer);
+    const rasterize = (what) =>
+      action.batchPlay(
+        [
+          {
+            _obj: "rasterizeLayer",
+            _target: [{ _ref: "layer", _enum: "ordinal", _value: "targetEnum" }],
+            what: { _enum: "rasterizeItem", _value: what },
+            _options: { dialogOptions: "dontDisplay" },
+          },
+        ],
+        { synchronousExecution: true },
+      );
+    try {
+      // 智慧型物件先轉成像素，再把「顏色覆蓋」合進像素
+      if (isSmartObject(layer)) {
+        await rasterize("placed");
+      }
+      await rasterize("layerStyle");
+    } catch (_error) {
+      // 這一層點陣化失敗就保留圖層樣式（看起來一樣是黑的）
+    }
+  }
 }
 
 // 樣板要顯示、但來源 PSD 沒有的編號圖層（例如真實素材只有 $KV，樣板要 $KV2）：
@@ -3793,10 +3853,18 @@ function getPreviewCache(
   }
   const pending = whilePhotoshopBusy(() =>
     buildPreviewCache(master, required, names),
-  ).catch((error) => {
-    previewCacheByMaster.delete(key);
-    throw error;
-  });
+  )
+    .then((cache) => {
+      // 有圖層沒擷取到（例如擷取途中被跳窗打斷）：這次的結果不留快取，下次重新擷取，不會一直沿用缺圖的預覽
+      if (cache && cache.failed && cache.failed.length && previewCacheByMaster.get(key) === pending) {
+        previewCacheByMaster.delete(key);
+      }
+      return cache;
+    })
+    .catch((error) => {
+      previewCacheByMaster.delete(key);
+      throw error;
+    });
   previewCacheByMaster.set(key, pending);
   return pending;
 }
@@ -3992,8 +4060,17 @@ function releaseDialog() {
 // 「產出Resize圖」上方勾選的模組（記在這台電腦）
 const EXPORT_MODULES_KEY = "bannerResizer.exportModules";
 
-// blackout：「圖層調黑」中，originals＝各圖層原本的圖層樣式（layer id → 樣式；原本沒有＝null），還原時放回去
-const realMaterial = { doc: null, fileName: "", names: [], blackout: null };
+// blackout：已調黑的圖層（layer id → 原本的圖層樣式；原本沒有＝null），還原時放回去
+// blackoutAll：按了「psd調黑」（整份調黑中，之後上傳的新圖層也會蓋黑）
+// blocks：「圖層調黑」換成黑色方塊的圖層（小寫名稱 → { blockId, originalId, name }）
+const realMaterial = {
+  doc: null,
+  fileName: "",
+  names: [],
+  blackout: new Map(),
+  blackoutAll: false,
+  blocks: new Map(),
+};
 const realMaterialListeners = new Set();
 
 // 已上傳且還開著才算數（使用者關掉那份 PSD 就回到用假圖）
@@ -4024,7 +4101,7 @@ function renderRealMaterialLabel() {
   const blackout = document.getElementById("btn-blackout-real-material");
   if (blackout) {
     blackout.style.display = active ? "" : "none";
-    blackout.textContent = realMaterial.blackout ? "圖層原色" : "圖層調黑";
+    blackout.textContent = realMaterial.blackoutAll ? "psd原色" : "psd調黑";
   }
 }
 
@@ -4303,7 +4380,9 @@ async function uploadRealMaterial(picked) {
     }
     realMaterial.doc = doc;
     realMaterial.fileName = `${file.name}（複本）`;
-    realMaterial.blackout = null; // 新的複本是原色
+    realMaterial.blackout = new Map(); // 新的複本是原色
+    realMaterial.blackoutAll = false;
+    realMaterial.blocks = new Map();
     realMaterial.names = names;
     // 先問缺少的圖層、再重新擷取預覽：對話框開著時 Photoshop 不能擷取，
     // 兩個同時進行會讓擷取卡住（留下 preview-temp、預覽一片空白）
@@ -4378,9 +4457,12 @@ async function uploadRealLayer(name, template) {
     return;
   }
   try {
+    if (realMaterial.blocks.has(String(name).toLowerCase())) {
+      await unblockLayer(doc, name); // 圖層調黑中：先換回原圖層，換圖時一起取代
+    }
     const { placed, failed } = await placeMissingLayers(doc, files, { [name]: info }, true);
-    if (realMaterial.blackout) {
-      await applyBlackout(doc); // 調黑中換上的新圖層也蓋黑
+    if (realMaterial.blackoutAll) {
+      await applyBlackout(doc); // psd調黑中換上的新圖層也蓋黑
     }
     realMaterial.names = dollarLayerNames(doc);
     if (failed.length) {
@@ -4399,8 +4481,10 @@ function clearRealMaterial() {
   realMaterial.doc = null;
   realMaterial.fileName = "";
   realMaterial.names = [];
-  realMaterial.blackout = null;
-  notifyRealMaterialChanged();
+  realMaterial.blackout = new Map();
+  realMaterial.blackoutAll = false;
+  realMaterial.blocks = new Map();
+  notifyRealMaterialChanged(true); // 回到樣板：重新擷取，不沿用可能不完整的舊預覽
 }
 
 // ---------- 圖層調黑：真實素材的 $ 圖層（$BG 除外）加上「顏色覆蓋：黑色 100%」 ----------
@@ -4492,13 +4576,13 @@ const BLACK_FILL_EFFECTS = {
   },
 };
 
-// 還沒調黑的圖層才處理（之後上傳的新圖層，調黑中也會補上）
-async function applyBlackout(doc) {
-  const originals = realMaterial.blackout || new Map();
+// 還沒調黑的圖層才處理。only：只處理這個圖層（圖層調黑）；沒給＝所有 $ 圖層（psd調黑）
+async function applyBlackout(doc, only) {
+  const originals = realMaterial.blackout;
   const failed = [];
   await runModal(async () => {
     app.activeDocument = doc;
-    for (const layer of blackoutTargets(doc)) {
+    for (const layer of only ? [only] : blackoutTargets(doc)) {
       if (originals.has(layer.id)) {
         continue;
       }
@@ -4511,16 +4595,16 @@ async function applyBlackout(doc) {
       }
     }
   }, "圖層調黑");
-  realMaterial.blackout = originals;
   return failed;
 }
 
-async function restoreBlackout(doc) {
-  const originals = realMaterial.blackout || new Map();
+// only：只還原這個圖層；沒給＝還原所有調黑的圖層
+async function restoreBlackout(doc, only) {
+  const originals = realMaterial.blackout;
   const failed = [];
   await runModal(async () => {
     app.activeDocument = doc;
-    for (const layer of blackoutTargets(doc)) {
+    for (const layer of only ? [only] : blackoutTargets(doc)) {
       if (!originals.has(layer.id)) {
         continue;
       }
@@ -4531,13 +4615,94 @@ async function restoreBlackout(doc) {
         } else {
           await clearLayerEffects(doc, layer);
         }
+        originals.delete(layer.id);
       } catch (error) {
         failed.push(`${layer.name}：${describeModalError(error)}`);
       }
     }
   }, "圖層原色");
-  realMaterial.blackout = null;
   return failed;
+}
+
+// ---------- 圖層調黑：選的圖層整個範圍（外框方形）換成實心黑色方塊 ----------
+// 在原圖層正上方建一個同名（例如 $Headline）的黑色方塊圖層，原圖層改名「原色_…」並隱藏；
+// 外掛找圖層靠名稱，預覽和產出就會用黑色方塊。「圖層原色」刪掉方塊、原圖層改回原名並顯示
+
+function isLayerBlackedOut(layer) {
+  return Boolean(layer && realMaterial.blocks.has(String(layer.name).toLowerCase()));
+}
+
+function findLayerById(doc, id) {
+  return findLayerWhere(doc, (item) => item.id === id);
+}
+
+async function blockOutLayer(doc, layer) {
+  const name = String(layer.name);
+  await runModal(async () => {
+    app.activeDocument = doc;
+    const b = readLayerBounds(layer);
+    const left = Math.floor(b.left);
+    const top = Math.floor(b.top);
+    const width = Math.ceil(b.right) - left;
+    const height = Math.ceil(b.bottom) - top;
+    if (!(width >= 1 && height >= 1)) {
+      throw new Error(`${name} 讀不到圖層範圍`);
+    }
+    await selectOnlyLayer(layer); // 新圖層會建在它正上方、同一個群組裡
+    const before = allLayerIdsIn(doc);
+    await makeNamedPixelLayer(name);
+    const block =
+      findLayerWhere(doc, (item) => !before.has(item.id)) ||
+      (doc.activeLayers || []).find((item) => item && !before.has(item.id));
+    if (!block) {
+      throw new Error(`${name} 建立黑色方塊失敗`);
+    }
+    await fillSelectionRect({ left, top, width, height }, "#000000");
+    block.name = name;
+    layer.name = `原色_${name.replace(/^\$/, "")}`;
+    layer.visible = false;
+    realMaterial.blocks.set(name.toLowerCase(), { blockId: block.id, originalId: layer.id, name });
+  }, "圖層調黑");
+}
+
+async function unblockLayer(doc, name) {
+  const key = String(name).toLowerCase();
+  const record = realMaterial.blocks.get(key);
+  if (!record) {
+    return;
+  }
+  await runModal(async () => {
+    app.activeDocument = doc;
+    const block = findLayerById(doc, record.blockId);
+    if (block) {
+      await block.delete();
+    }
+    const original = findLayerById(doc, record.originalId);
+    if (original) {
+      original.name = record.name;
+      original.visible = true;
+    }
+  }, "圖層原色");
+  realMaterial.blocks.delete(key);
+}
+
+// 「圖層調黑／圖層原色」：只處理一個圖層（真實素材裡的）
+async function toggleLayerBlackout(layer) {
+  const doc = activeRealMaterial();
+  if (!doc || !layer) {
+    return;
+  }
+  try {
+    if (isLayerBlackedOut(layer)) {
+      await unblockLayer(doc, layer.name);
+    } else {
+      await blockOutLayer(doc, layer);
+    }
+  } catch (error) {
+    await app.showAlert(`${isLayerBlackedOut(layer) ? "圖層原色" : "圖層調黑"}失敗：${describeModalError(error)}`);
+  }
+  realMaterial.names = dollarLayerNames(doc);
+  notifyRealMaterialChanged(true); // 重新擷取預覽
 }
 
 async function toggleRealMaterialBlackout() {
@@ -4550,7 +4715,9 @@ async function toggleRealMaterialBlackout() {
     button.disabled = true;
   }
   try {
-    const failed = realMaterial.blackout ? await restoreBlackout(doc) : await applyBlackout(doc);
+    const restoring = realMaterial.blackoutAll;
+    const failed = restoring ? await restoreBlackout(doc) : await applyBlackout(doc);
+    realMaterial.blackoutAll = !restoring;
     if (failed.length) {
       await app.showAlert(`有些圖層沒處理到：\n${failed.join("\n")}`);
     }
@@ -5611,6 +5778,7 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
 
   function loadFields() {
     updateIndependentCheck();
+    updateLayerBlackoutButton(); // 換了選取的圖層：按鈕文字跟著這個圖層（調黑／原色）
     const rawSpec = currentSpec();
     const spec =
       rawSpec && state.elementName === "$BG"
@@ -6634,7 +6802,28 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
     }
   }
 
+  // 「圖層調黑／圖層原色」：有真實素材、選的圖層在真實素材裡才顯示
+  function realLayerForSelection() {
+    const doc = usingRealMaterial() ? activeRealMaterial() : null;
+    if (!doc || !state.elementName || state.elementName === "$BG") {
+      return null;
+    }
+    const source = sourceLayerName(state.elementName);
+    return matchLayerName(realMaterial.names, source) ? findLayerByName(doc, source) : null;
+  }
+
+  function updateLayerBlackoutButton() {
+    const button = el("btn-layer-blackout");
+    if (!button) {
+      return;
+    }
+    const layer = realLayerForSelection();
+    button.style.display = layer ? "" : "none";
+    button.textContent = isLayerBlackedOut(layer) ? "圖層原色" : "圖層調黑";
+  }
+
   function renderPreview() {
+    updateLayerBlackoutButton();
     stage.innerHTML = "";
     state.images = {};
     state.sizeLabels = {};
@@ -7212,12 +7401,16 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
     setStatus("擷取圖層中，請稍候…");
     try {
       const real = usingRealMaterial();
-      const cache = await getPreviewCache(
+      let cache = await getPreviewCache(
         master,
         force,
         real ? [] : mode.required(),
         sourceLayerNames(),
       );
+      if (cache && cache.failed && cache.failed.length && sourceDoc() && sourceDoc().id === master.id) {
+        // 有圖層沒擷取到：再重新擷取一次（常見是擷取途中被跳窗打斷）
+        cache = await getPreviewCache(master, true, real ? [] : mode.required(), sourceLayerNames());
+      }
       // 真實素材缺的圖層用母版的假色圖代替：母版有開著就一起擷取（失敗就不代替）
       state.fallbackCache = null;
       if (real && isDocumentOpen(state.master) && state.master.id !== master.id) {
@@ -7242,7 +7435,11 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
       state.previewCache = real ? withAliasImages(cache) : cache;
       renderElementPicker(); // 圖層清單跟著預覽來源更新
       renderPreview();
-      setStatus(`預覽來源：${master.name}`);
+      setStatus(
+        cache.failed && cache.failed.length
+          ? `預覽來源：${master.name}（有 ${cache.failed.length} 個圖層沒擷取到，可切換樣板再試）`
+          : `預覽來源：${master.name}`,
+      );
     } catch (error) {
       state.previewCache = null;
       renderPreview();
@@ -9202,6 +9399,21 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
       }
       state.previewActualSize = !state.previewActualSize;
       layoutPreview();
+    });
+  }
+  if (el("btn-layer-blackout")) {
+    el("btn-layer-blackout").addEventListener("click", async () => {
+      if (state.drag) {
+        return;
+      }
+      const button = el("btn-layer-blackout");
+      button.disabled = true;
+      try {
+        await toggleLayerBlackout(realLayerForSelection());
+      } finally {
+        button.disabled = false;
+        updateLayerBlackoutButton();
+      }
     });
   }
   // Resize：把選的圖層換成上傳的檔案（放進真實素材）

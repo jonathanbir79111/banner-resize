@@ -251,6 +251,24 @@
         border-top-width: 1px;
       }
 
+      .preview-tools-row {
+        display: flex;
+        flex-direction: row;
+        align-items: center;
+        gap: 10px;
+        width: 100%;
+        margin: 6px 0 2px;
+      }
+
+      .preview-tools-row .independent-label {
+        display: flex;
+        flex-direction: row;
+        align-items: center;
+        gap: 3px;
+        font-size: 11px;
+        color: #ffffff;
+      }
+
       .grid-check-label {
         display: flex;
         align-items: center;
@@ -1226,7 +1244,7 @@
             style="display: none"
             title="把真實素材所有圖層（$BG 除外）蓋成黑色剪影，給 AI 看不會洩漏機密圖案；再按一次還原"
           >
-            圖層調黑
+            psd調黑
           </button>
         </div>
 
@@ -1331,18 +1349,14 @@
               <div class="picker-title-row">
                 <span class="picker-title">圖層</span>
                 <div class="title-buttons">
-                  <label
-                    class="grid-check-label outline-check-label"
-                    title="在每個圖層外圍畫黑框、左上角標名稱（只在預覽，不會產出）"
+                  <button
+                    type="button"
+                    class="small-btn"
+                    data-role="btn-layer-blackout"
+                    style="display: none"
+                    title="把目前選的圖層（真實素材）蓋成黑色剪影；再按一次還原"
                   >
-                    <input type="checkbox" data-role="outline-check" />
-                    <span class="outline-check-text" style="color: #ffffff; font-size: 11px; margin-left: 3px; margin-right: 6px">邊界線</span>
-                  </label>
-                  <label class="grid-check-label" title="顯示格線">
-                    <input type="checkbox" data-role="grid-check" />
-                  </label>
-                  <button type="button" class="small-btn" data-role="btn-grid">
-                    格線
+                    圖層調黑
                   </button>
                   <button
                     type="button"
@@ -1370,8 +1384,21 @@
           <div class="preview-viewport" data-role="preview-viewport">
             <div class="preview-stage" data-role="preview-stage"></div>
           </div>
-          <div class="preview-bar">
-            <span data-role="preview-status" class="hint" style="display: none"></span>
+          <!-- 預覽下方一列：邊界線、格線、寬高、獨立 -->
+          <div class="preview-tools-row">
+            <label
+              class="grid-check-label outline-check-label"
+              title="在每個圖層外圍畫黑框、左上角標名稱（只在預覽，不會產出）"
+            >
+              <input type="checkbox" data-role="outline-check" />
+              <span class="outline-check-text" style="color: #ffffff; font-size: 11px; margin-left: 3px; margin-right: 6px">邊界線</span>
+            </label>
+            <label class="grid-check-label" title="顯示格線">
+              <input type="checkbox" data-role="grid-check" />
+            </label>
+            <button type="button" class="small-btn" data-role="btn-grid">
+              格線
+            </button>
             <label class="independent-label" title="在每個圖層上方顯示寬度、右方顯示長度（px）">
               <input type="checkbox" data-role="size-label-check" />
               寬高
@@ -1383,6 +1410,9 @@
               <input type="checkbox" data-role="independent-check" />
               獨立
             </label>
+          </div>
+          <div class="preview-bar">
+            <span data-role="preview-status" class="hint" style="display: none"></span>
             <button type="button" data-role="btn-canvas-size">
               調整版面尺寸
             </button>
