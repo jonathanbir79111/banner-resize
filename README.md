@@ -4,7 +4,7 @@ Photoshop UXP 外掛，用來把一張母版 Banner 依「模組 JSON」的版�
 
 - 面板分頁：**Resize**、**套圖**
 - 外掛 ID：`com.justin.bannerresizer`
-- 最低版本：Photoshop 22.0（建議 2023 以上）
+- 最低版本：Photoshop 23.3（manifest 第 5 版；「複製Prompt」需要剪貼簿權限）
 
 ---
 

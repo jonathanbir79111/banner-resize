@@ -1454,7 +1454,47 @@ function normalizeElements(raw) {
       normalizeFrameOptions(src, out[name]);
     }
   }
+  hideOverlappingDuplicates(out);
   return out;
+}
+
+// 同一類只會出現一個的圖層：編號的（$Headline2…）跟沒編號的（$Headline）同時顯示時一定在不同位置、不會碰到。
+// 兩個框重疊＝多餘的（例如上傳 PSD 時忘了刪的 $Headline2）：把編號的那個設成隱藏
+const NO_OVERLAP_FAMILIES = ["$Headline"];
+
+function framesOverlap(a, b) {
+  if (!(Number(a.heightPercent) > 0) || !(Number(b.heightPercent) > 0)) {
+    return false; // 沒有高度量不出範圍，不判斷
+  }
+  const overlapX =
+    Math.min(a.leftPercent + a.widthPercent, b.leftPercent + b.widthPercent) -
+    Math.max(a.leftPercent, b.leftPercent);
+  const overlapY =
+    Math.min(a.topPercent + a.heightPercent, b.topPercent + b.heightPercent) -
+    Math.max(a.topPercent, b.topPercent);
+  return overlapX > 0 && overlapY > 0;
+}
+
+function hideOverlappingDuplicates(elements) {
+  NO_OVERLAP_FAMILIES.forEach((family) => {
+    const names = Object.keys(elements).filter((name) =>
+      sameLayerName(name.replace(/\d+$/, ""), family),
+    );
+    const main = names.find((name) => !/\d$/.test(name));
+    const mainSpec = main && elements[main];
+    if (!mainSpec || mainSpec.hidden) {
+      return;
+    }
+    names
+      .filter((name) => name !== main)
+      .forEach((name) => {
+        const spec = elements[name];
+        if (spec && !spec.hidden && framesOverlap(mainSpec, spec)) {
+          spec.hidden = true;
+        }
+      });
+  });
+  return elements;
 }
 
 // 沒有設定值的圖層（例如新增的套圖圖層）用的預設框
@@ -1827,6 +1867,7 @@ function templatesFromImportedJson(data) {
           }
           elements[layerName] = spec;
         });
+        hideOverlappingDuplicates(elements); // 例如 AI 把 $Headline2 疊在 $Headline 上
         for (const fixed of MCD_POSITION_ELEMENT_NAMES) {
           // 已有只差大小寫的同名圖層（例如 JSON 寫 $Logo）就不補 $LOGO，免得兩個名稱對到同一個 PSD 圖層
           if (!Object.keys(elements).some((name) => sameLayerName(name, fixed))) {
@@ -3951,7 +3992,8 @@ function releaseDialog() {
 // 「產出Resize圖」上方勾選的模組（記在這台電腦）
 const EXPORT_MODULES_KEY = "bannerResizer.exportModules";
 
-const realMaterial = { doc: null, fileName: "", names: [] };
+// blackout：「圖層調黑」中，originals＝各圖層原本的圖層樣式（layer id → 樣式；原本沒有＝null），還原時放回去
+const realMaterial = { doc: null, fileName: "", names: [], blackout: null };
 const realMaterialListeners = new Set();
 
 // 已上傳且還開著才算數（使用者關掉那份 PSD 就回到用假圖）
@@ -3979,6 +4021,11 @@ function renderRealMaterialLabel() {
   document.getElementById("btn-clear-real-material").style.display = active
     ? ""
     : "none";
+  const blackout = document.getElementById("btn-blackout-real-material");
+  if (blackout) {
+    blackout.style.display = active ? "" : "none";
+    blackout.textContent = realMaterial.blackout ? "圖層原色" : "圖層調黑";
+  }
 }
 
 // 樣板要顯示、但真實素材沒有（也沒有去掉編號的圖層可代替）的圖層
@@ -4229,13 +4276,16 @@ async function openRealMaterialCopy(file) {
   return copy;
 }
 
-async function uploadRealMaterial() {
-  let file;
-  try {
-    file = await localFileSystem.getFileForOpening({ types: ["psd", "psb"] });
-  } catch (error) {
-    await app.showAlert(`無法選擇檔案：${error.message || error}`);
-    return;
+// picked：已經選好的檔案（例如匯入模組時選「上傳 PSD」）；沒給就跳選檔視窗
+async function uploadRealMaterial(picked) {
+  let file = picked && picked.nativePath ? picked : null;
+  if (!file) {
+    try {
+      file = await localFileSystem.getFileForOpening({ types: ["psd", "psb"] });
+    } catch (error) {
+      await app.showAlert(`無法選擇檔案：${error.message || error}`);
+      return;
+    }
   }
   if (!file) {
     return;
@@ -4253,6 +4303,7 @@ async function uploadRealMaterial() {
     }
     realMaterial.doc = doc;
     realMaterial.fileName = `${file.name}（複本）`;
+    realMaterial.blackout = null; // 新的複本是原色
     realMaterial.names = names;
     // 先問缺少的圖層、再重新擷取預覽：對話框開著時 Photoshop 不能擷取，
     // 兩個同時進行會讓擷取卡住（留下 preview-temp、預覽一片空白）
@@ -4328,6 +4379,9 @@ async function uploadRealLayer(name, template) {
   }
   try {
     const { placed, failed } = await placeMissingLayers(doc, files, { [name]: info }, true);
+    if (realMaterial.blackout) {
+      await applyBlackout(doc); // 調黑中換上的新圖層也蓋黑
+    }
     realMaterial.names = dollarLayerNames(doc);
     if (failed.length) {
       await app.showAlert(`放入失敗：\n${failed.join("\n")}`);
@@ -4345,7 +4399,169 @@ function clearRealMaterial() {
   realMaterial.doc = null;
   realMaterial.fileName = "";
   realMaterial.names = [];
+  realMaterial.blackout = null;
   notifyRealMaterialChanged();
+}
+
+// ---------- 圖層調黑：真實素材的 $ 圖層（$BG 除外）加上「顏色覆蓋：黑色 100%」 ----------
+// 用圖層樣式而不是色相/飽和度：智慧型物件也能套、不改圖層本身、預覽和產出（複製圖層）都會跟著變黑，
+// 拿掉樣式就是原色。圖層原本就有樣式的，先記下來，還原時放回去
+
+function blackoutTargets(doc) {
+  const out = [];
+  (function walk(node) {
+    for (const layer of listLayers(node)) {
+      const name = String(layer.name || "").trim();
+      if (name.startsWith("$") && name.length > 1) {
+        if (!sameLayerName(name, "$BG")) {
+          out.push(layer);
+        }
+      } else if (canSearchChildren(layer)) {
+        walk(layer);
+      }
+    }
+  })(doc);
+  return out;
+}
+
+async function readLayerEffects(doc, layer) {
+  try {
+    const result = await action.batchPlay(
+      [
+        {
+          _obj: "get",
+          _target: [
+            { _property: "layerEffects" },
+            { _ref: "layer", _id: layer.id },
+            { _ref: "document", _id: doc.id },
+          ],
+        },
+      ],
+      { synchronousExecution: true },
+    );
+    return (result && result[0] && result[0].layerEffects) || null;
+  } catch (_error) {
+    return null;
+  }
+}
+
+// Photoshop 只能對「目前選取的圖層」改樣式（用 id 指定別的圖層會跳「此指令目前無法使用」）：先選取再改
+async function setLayerEffects(doc, layer, effects) {
+  await selectOnlyLayer(layer);
+  await action.batchPlay(
+    [
+      {
+        _obj: "set",
+        _target: [
+          { _ref: "property", _property: "layerEffects" },
+          { _ref: "layer", _enum: "ordinal", _value: "targetEnum" },
+        ],
+        to: effects,
+        _options: { dialogOptions: "dontDisplay" },
+      },
+    ],
+    { synchronousExecution: true },
+  );
+}
+
+async function clearLayerEffects(doc, layer) {
+  await selectOnlyLayer(layer);
+  await action.batchPlay(
+    [
+      {
+        _obj: "disableLayerStyle",
+        _target: [{ _ref: "layer", _enum: "ordinal", _value: "targetEnum" }],
+        _options: { dialogOptions: "dontDisplay" },
+      },
+    ],
+    { synchronousExecution: true },
+  );
+}
+
+const BLACK_FILL_EFFECTS = {
+  _obj: "layerEffects",
+  scale: { _unit: "percentUnit", _value: 100 },
+  solidFill: {
+    _obj: "solidFill",
+    enabled: true,
+    present: true,
+    showInDialog: true,
+    mode: { _enum: "blendMode", _value: "normal" },
+    color: { _obj: "RGBColor", red: 0, grain: 0, blue: 0 },
+    opacity: { _unit: "percentUnit", _value: 100 },
+  },
+};
+
+// 還沒調黑的圖層才處理（之後上傳的新圖層，調黑中也會補上）
+async function applyBlackout(doc) {
+  const originals = realMaterial.blackout || new Map();
+  const failed = [];
+  await runModal(async () => {
+    app.activeDocument = doc;
+    for (const layer of blackoutTargets(doc)) {
+      if (originals.has(layer.id)) {
+        continue;
+      }
+      try {
+        originals.set(layer.id, await readLayerEffects(doc, layer));
+        await setLayerEffects(doc, layer, BLACK_FILL_EFFECTS);
+      } catch (error) {
+        originals.delete(layer.id);
+        failed.push(`${layer.name}：${describeModalError(error)}`);
+      }
+    }
+  }, "圖層調黑");
+  realMaterial.blackout = originals;
+  return failed;
+}
+
+async function restoreBlackout(doc) {
+  const originals = realMaterial.blackout || new Map();
+  const failed = [];
+  await runModal(async () => {
+    app.activeDocument = doc;
+    for (const layer of blackoutTargets(doc)) {
+      if (!originals.has(layer.id)) {
+        continue;
+      }
+      const original = originals.get(layer.id);
+      try {
+        if (original) {
+          await setLayerEffects(doc, layer, original);
+        } else {
+          await clearLayerEffects(doc, layer);
+        }
+      } catch (error) {
+        failed.push(`${layer.name}：${describeModalError(error)}`);
+      }
+    }
+  }, "圖層原色");
+  realMaterial.blackout = null;
+  return failed;
+}
+
+async function toggleRealMaterialBlackout() {
+  const doc = activeRealMaterial();
+  if (!doc) {
+    return;
+  }
+  const button = document.getElementById("btn-blackout-real-material");
+  if (button) {
+    button.disabled = true;
+  }
+  try {
+    const failed = realMaterial.blackout ? await restoreBlackout(doc) : await applyBlackout(doc);
+    if (failed.length) {
+      await app.showAlert(`有些圖層沒處理到：\n${failed.join("\n")}`);
+    }
+  } catch (error) {
+    await app.showAlert(error.message || String(error));
+  } finally {
+    if (button) {
+      button.disabled = false;
+    }
+  }
+  notifyRealMaterialChanged(true); // 重新擷取預覽（變黑／變回原色）
 }
 
 // ---------- 工作面板：Resize／套圖 兩個分頁各一份，各自保存選取狀態 ----------
@@ -4414,6 +4630,34 @@ function createListManager(config, ctx) {
   confirmNames.style.display = "none";
   const confirmActions = ui.confirmView.querySelector(".manager-actions");
   ui.confirmView.insertBefore(confirmNames, confirmActions || null);
+
+  // 按「確認」後：按鈕換成轉圈的「刪除中…」，刪完自動關閉視窗
+  const deleting = document.createElement("div");
+  deleting.className = "manager-deleting";
+  deleting.style.display = "none";
+  deleting.style.textAlign = "center";
+  deleting.style.fontSize = "14px";
+  deleting.style.margin = "12px 0";
+  ui.confirmView.appendChild(deleting);
+  let deletingTimer = null;
+
+  function showDeleting(on) {
+    if (confirmActions) {
+      confirmActions.style.display = on ? "none" : "";
+    }
+    deleting.style.display = on ? "block" : "none";
+    clearInterval(deletingTimer);
+    deletingTimer = null;
+    if (on) {
+      const frames = ["◐", "◓", "◑", "◒"];
+      let i = 0;
+      deleting.textContent = `${frames[0]} 刪除中，請稍候…`;
+      deletingTimer = setInterval(() => {
+        i = (i + 1) % frames.length;
+        deleting.textContent = `${frames[i]} 刪除中，請稍候…`;
+      }, 150);
+    }
+  }
 
   function renderConfirmNames(list) {
     confirmNames.innerHTML = "";
@@ -4530,6 +4774,7 @@ function createListManager(config, ctx) {
       invalid: false,
     }));
     pendingDelete = [];
+    showDeleting(false);
     renderList();
     showView(false);
     showDialog(ui.dialog, config.title, {
@@ -4541,16 +4786,21 @@ function createListManager(config, ctx) {
   async function confirmDelete() {
     const targets = pendingDelete;
     pendingDelete = [];
-    showView(false);
     if (!targets.length) {
+      showView(false);
       return;
     }
+    // 重畫面板、存檔要一點時間：先顯示「刪除中…」（讓畫面先更新再開始做），做完自動關閉視窗
+    showDeleting(true);
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    rows = rows.filter((item) => !targets.includes(item));
     try {
       targets.forEach((row) => config.remove(row.item));
-      rows = rows.filter((item) => !targets.includes(item));
       config.afterChange();
-      renderList();
     } catch (error) {
+      showDeleting(false);
+      showView(false);
+      renderList();
       await app.showAlert(`刪除時發生錯誤：${error.message || error}`);
       return;
     }
@@ -4561,6 +4811,10 @@ function createListManager(config, ctx) {
             .map((row) => `「${config.getName(row.item) || config.emptyLabel}」`)
             .join("、")}`;
     await ctx.persist(message);
+    showDeleting(false);
+    showView(false);
+    renderList();
+    ui.dialog.close("cancel");
   }
 
   async function save() {
@@ -8174,12 +8428,24 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
     if (!dialog) {
       return;
     }
+    // 別的跳窗（例如「編輯模組」）還開著時先等它關掉：兩個跳窗同時開會卡住，按鈕都沒反應
+    await whenDialogsClosed();
+    if (template.source || !templates().includes(template)) {
+      return; // 等待期間已設定樣板或模組被刪掉
+    }
     document.getElementById("import-master-text").textContent =
       `「${template.name}」沒有樣板 PSD，預覽會是空白的。\n` +
-      `請上傳一份含這些 $ 圖層的 PSD 當母版，或依 JSON 的位置大小自動產生色塊 PSD（存在 module.json 同一個資料夾）。`;
-    const result = await (dialog.uxpShowModal
-      ? dialog.uxpShowModal({ title: "樣板 PSD", resize: "none" })
-      : dialog.showModal());
+      `「上傳 PSD」：依 JSON 自動產生色塊樣板，並把你選的 PSD 當成真實素材（可隨時「取消真實素材」回到色塊樣板）。\n` +
+      `「依 JSON 產生 PSD」：只產生色塊樣板（存在 module.json 同一個資料夾）。`;
+    openDialogCount += 1;
+    let result;
+    try {
+      result = await (dialog.uxpShowModal
+        ? dialog.uxpShowModal({ title: "樣板 PSD", resize: "none" })
+        : dialog.showModal());
+    } finally {
+      releaseDialog();
+    }
     try {
       if (result === "pick") {
         await attachPickedMaster(template);
@@ -8235,18 +8501,18 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
     await bindTemplateMaster(template, doc, file.nativePath);
   }
 
+  // 「上傳 PSD」：模組的樣板一律是依 JSON 產生的色塊 PSD；選的 PSD 當成真實素材（有「取消真實素材」，
+  // 取消後回到色塊樣板），跟按「上傳真實素材」一樣
   async function attachPickedMaster(template) {
     const file = await localFileSystem.getFileForOpening({ types: ["psd", "psb"] });
     if (!file) {
       return;
     }
-    try {
-      rememberSrcFolder(file.nativePath, await localFileSystem.createPersistentToken(file));
-    } catch (_error) {
-      // 記不住授權就等下次再選
+    await attachBuiltMaster(template);
+    if (!template.source) {
+      return; // 色塊樣板沒產生（例如沒選資料夾）
     }
-    const doc = await openPsdAsMaster(file);
-    await bindTemplateMaster(template, doc, readDocumentPath(doc) || file.nativePath);
+    await uploadRealMaterial(file);
   }
 
 
@@ -12251,10 +12517,13 @@ document
 
 document
   .getElementById("btn-upload-real-material")
-  .addEventListener("click", uploadRealMaterial);
+  .addEventListener("click", () => uploadRealMaterial());
 document
   .getElementById("btn-clear-real-material")
   .addEventListener("click", clearRealMaterial);
+document
+  .getElementById("btn-blackout-real-material")
+  .addEventListener("click", toggleRealMaterialBlackout);
 (() => {
   const dialog = document.getElementById("import-master-dialog");
   [

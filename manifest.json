@@ -5,15 +5,16 @@
   "main": "index.html",
   "host": {
     "app": "PS",
-    "minVersion": "22.0.0",
+    "minVersion": "23.3.0",
     "data": {
       "apiVersion": 2
     }
   },
-    "manifestVersion": 4,
-    "requiredPermissions": {
-      "localFileSystem": "request"
-    },
+  "manifestVersion": 5,
+  "requiredPermissions": {
+    "localFileSystem": "request",
+    "clipboard": "readAndWrite"
+  },
   "entrypoints": [
     {
       "type": "panel",

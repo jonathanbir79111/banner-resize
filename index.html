@@ -984,11 +984,178 @@
         width: auto;
         min-width: 120px;
       }
+
+      /* ===== 最上方導覽：Resize面板／Prompt／工具 ===== */
+      .main-nav {
+        display: flex;
+        flex-direction: row;
+        gap: 6px;
+        width: 100%;
+        margin-bottom: 12px;
+        padding: 4px;
+        border-radius: 8px;
+        background: #2b2b2b;
+        box-sizing: border-box;
+      }
+
+      .main-nav-btn {
+        flex: 1;
+        padding: 7px 0;
+        text-align: center;
+        border-radius: 6px;
+        font-size: 13px;
+        color: #bbbbbb;
+        cursor: pointer;
+      }
+
+      .main-nav-btn.is-active {
+        color: #ffffff;
+        background: #0d66d0;
+        font-weight: bold;
+      }
+
+      .prompt-view {
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+        width: 100%;
+      }
+
+      .prompt-label {
+        font-size: 12px;
+        color: #dddddd;
+      }
+
+      .prompt-field {
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+        width: 100%;
+      }
+
+      .prompt-inline {
+        display: flex;
+        flex-direction: row;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 6px;
+      }
+
+      .prompt-input {
+        background: #ffffff;
+        color: #222222;
+        border: 1px solid #777777;
+        border-radius: 4px;
+        padding: 4px 6px;
+        font-size: 12px;
+        box-sizing: border-box;
+      }
+
+      .prompt-input-wide {
+        width: 100%;
+      }
+
+      .prompt-input-size {
+        width: 80px;
+      }
+
+      .prompt-input.is-invalid,
+      .prompt-textarea.is-invalid {
+        border: 2px solid #e34850;
+      }
+
+      .prompt-unit {
+        font-size: 12px;
+        color: #dddddd;
+      }
+
+      .prompt-step-btns {
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+      }
+
+      .prompt-step-btns .small-btn {
+        padding: 0 8px;
+        min-width: 0;
+        line-height: 12px;
+        font-size: 9px;
+      }
+
+      .prompt-size-list {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+        padding-left: 8px;
+      }
+
+      .prompt-size-row {
+        display: flex;
+        flex-direction: row;
+        align-items: center;
+        gap: 6px;
+      }
+
+      .prompt-size-label {
+        width: 28px;
+        font-size: 12px;
+        font-weight: bold;
+        color: #ffffff;
+      }
+
+      .prompt-textarea {
+        width: 100%;
+        box-sizing: border-box;
+        background: #1e1e1e;
+        color: #e8e8e8;
+        border: 1px solid #555555;
+        border-radius: 6px;
+        padding: 8px;
+        font-family: Menlo, Monaco, Consolas, monospace;
+        font-size: 11px;
+        line-height: 1.5;
+      }
+
+      .prompt-error {
+        font-size: 12px;
+        color: #ff8080;
+        white-space: pre-line;
+      }
+
+      .prompt-error:empty {
+        display: none;
+      }
+
+      .prompt-hint {
+        font-size: 11px;
+        color: #aaaaaa;
+      }
+
+      .prompt-divider {
+        width: 100%;
+        border-bottom: 1px solid #0d66d0;
+        margin: 4px 0;
+      }
+
+      .tools-empty {
+        width: 100%;
+        padding: 40px 0;
+        text-align: center;
+        font-size: 12px;
+        color: #888888;
+      }
     </style>
   </head>
 
   <body>
-    <div class="field">
+    <!-- 最上方導覽：Resize面板／Prompt／工具（切換見 prompt.js） -->
+    <div class="main-nav">
+      <div class="main-nav-btn is-active" data-main-tab="resize">Resize面板</div>
+      <div class="main-nav-btn" data-main-tab="prompt">Prompt</div>
+      <div class="main-nav-btn" data-main-tab="tools">工具</div>
+    </div>
+
+    <div class="field" id="main-view-resize">
       <div id="start-screen" class="start-screen">
         <span class="picker-title">選擇功能</span>
         <sp-picker id="start-mode-picker" size="m">
@@ -1051,6 +1218,15 @@
             title="不用真實素材，預覽和產出改回模組的母版"
           >
             取消真實素材
+          </button>
+          <button
+            type="button"
+            id="btn-blackout-real-material"
+            class="small-btn"
+            style="display: none"
+            title="把真實素材所有圖層（$BG 除外）蓋成黑色剪影，給 AI 看不會洩漏機密圖案；再按一次還原"
+          >
+            圖層調黑
           </button>
         </div>
 
@@ -2534,6 +2710,68 @@
       >
       <div class="divider"></div> -->
     </div>
+
+    <!-- ===== Prompt 分頁：填單產生 AI prompt（見 prompt.js） ===== -->
+    <div id="main-view-prompt" class="prompt-view" style="display: none">
+      <div class="prompt-field">
+        <span class="prompt-label">選擇方案</span>
+        <sp-picker id="prompt-plan" size="m" style="width: 100%">
+          <sp-menu slot="options"></sp-menu>
+        </sp-picker>
+        <span class="prompt-hint" id="prompt-attach-hint" style="margin-bottom: 6px"></span>
+      </div>
+
+      <div class="prompt-field">
+        <span class="prompt-label">模組名稱</span>
+        <input id="prompt-module-name" class="prompt-input prompt-input-wide" type="text" placeholder="例：samsung矩形450x375" />
+      </div>
+
+      <div class="prompt-field">
+        <span class="prompt-label" id="prompt-size-title">Demo 圖尺寸</span>
+        <div class="prompt-inline">
+          <span class="prompt-unit">寬</span>
+          <input id="prompt-size-w" class="prompt-input prompt-input-size" type="number" min="1" />
+          <span class="prompt-unit">px　高</span>
+          <input id="prompt-size-h" class="prompt-input prompt-input-size" type="number" min="1" />
+          <span class="prompt-unit">px</span>
+        </div>
+      </div>
+
+      <!-- 延伸Demo尺寸：要產出幾組新尺寸（下面各填寬高）；無Demo：要產出幾個版型（只填數字） -->
+      <div class="prompt-field" id="prompt-extend-fields" style="display: none">
+        <span class="prompt-label" id="prompt-count-title">要產出的版型（新尺寸組數，_1 固定是 Demo 原版）</span>
+        <div class="prompt-inline">
+          <input id="prompt-variant-count" class="prompt-input prompt-input-size" type="text" value="0" />
+          <div class="prompt-step-btns">
+            <button type="button" class="small-btn" id="prompt-count-up">▲</button>
+            <button type="button" class="small-btn" id="prompt-count-down">▼</button>
+          </div>
+        </div>
+        <div class="prompt-size-list" id="prompt-size-list"></div>
+      </div>
+
+      <!-- 方案一、二：圖層對照（方案三沒有 Demo 圖，不用） -->
+      <div class="prompt-field" id="prompt-layer-fields">
+        <span class="prompt-label">圖層對照（每行一個；把【】換成 Demo 圖裡對應的那一塊，沒有就寫「無」）</span>
+        <textarea id="prompt-layer-map" class="prompt-textarea" rows="9" style="height: 190px; min-height: 190px"></textarea>
+      </div>
+
+      <div class="prompt-error" id="prompt-error"></div>
+      <sp-button id="btn-generate-prompt" variant="cta">產生prompt指令</sp-button>
+
+      <div id="prompt-output-section" class="prompt-field" style="display: none">
+        <div class="prompt-divider"></div>
+        <span class="prompt-label">Prompt（可以直接修改；整段複製貼給 AI）</span>
+        <textarea id="prompt-output" class="prompt-textarea" rows="22" style="height: 420px; min-height: 420px"></textarea>
+        <sp-button id="btn-copy-prompt" variant="secondary">複製Prompt</sp-button>
+        <span class="prompt-hint" id="prompt-copy-status"></span>
+      </div>
+    </div>
+
+    <!-- ===== 工具分頁：之後再加功能 ===== -->
+    <div id="main-view-tools" style="display: none; width: 100%">
+      <div class="tools-empty">（工具尚未加入）</div>
+    </div>
     <dialog id="json-editor-dialog">
       <div class="dialog-body manager-body json-editor-body">
         <div id="json-editor-edit-view">
@@ -2579,5 +2817,6 @@
       </div>
     </dialog>
     <script src="index.js"></script>
+    <script src="prompt.js"></script>
   </body>
 </html>
