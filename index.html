@@ -1149,6 +1149,38 @@
         color: #aaaaaa;
       }
 
+      .prompt-attach-row {
+        display: flex;
+        flex-direction: row;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        margin-top: 6px;
+        margin-bottom: 6px;
+      }
+
+      .prompt-attach-row .prompt-hint {
+        flex-shrink: 0;
+      }
+
+      /* 提示右邊剩下的空白區域；按鈕佔一半寬、靠右（對齊上面下拉選單的右邊） */
+      .prompt-attach-side {
+        flex: 1;
+        display: flex;
+        flex-direction: row;
+        justify-content: flex-end;
+      }
+
+      .prompt-attach-side sp-button {
+        width: 50%;
+        min-width: 0;
+        margin: 0;
+      }
+
+      #prompt-reference-status:empty {
+        display: none;
+      }
+
       .prompt-divider {
         width: 100%;
         border-bottom: 1px solid #0d66d0;
@@ -1168,7 +1200,9 @@
   <body>
     <!-- 最上方導覽：Resize面板／Prompt／工具（切換見 prompt.js） -->
     <div class="main-nav">
-      <div class="main-nav-btn is-active" data-main-tab="resize">Resize面板</div>
+      <div class="main-nav-btn is-active" data-main-tab="resize">
+        Resize面板
+      </div>
       <div class="main-nav-btn" data-main-tab="prompt">Prompt</div>
       <div class="main-nav-btn" data-main-tab="tools">工具</div>
     </div>
@@ -1189,7 +1223,9 @@
           <button type="button" id="btn-upload-real-material">
             上傳真實素材
           </button>
-          <button type="button" id="btn-edit-module-json">編輯module.json</button>
+          <button type="button" id="btn-edit-module-json">
+            編輯module.json
+          </button>
           <button
             type="button"
             id="btn-change-module-folder"
@@ -1314,7 +1350,11 @@
               placeholder="版型名稱（例：上圖下字）"
             />
             <!-- 新樣板以這裡選的 Resize 樣板為母體複製 -->
-            <sp-picker data-role="variant-base-picker" size="m" label="母體樣板">
+            <sp-picker
+              data-role="variant-base-picker"
+              size="m"
+              label="母體樣板"
+            >
               <sp-menu slot="options"></sp-menu>
             </sp-picker>
             <button type="button" class="small-btn" data-role="btn-add-variant">
@@ -1395,7 +1435,16 @@
               title="在每個圖層外圍畫黑框、左上角標名稱（只在預覽，不會產出）"
             >
               <input type="checkbox" data-role="outline-check" />
-              <span class="outline-check-text" style="color: #ffffff; font-size: 11px; margin-left: 3px; margin-right: 6px">邊界線</span>
+              <span
+                class="outline-check-text"
+                style="
+                  color: #ffffff;
+                  font-size: 11px;
+                  margin-left: 3px;
+                  margin-right: 6px;
+                "
+                >邊界線</span
+              >
             </label>
             <label class="grid-check-label" title="顯示格線">
               <input type="checkbox" data-role="grid-check" />
@@ -1403,7 +1452,10 @@
             <button type="button" class="small-btn" data-role="btn-grid">
               格線
             </button>
-            <label class="independent-label" title="在每個圖層上方顯示寬度、右方顯示長度（px）">
+            <label
+              class="independent-label"
+              title="在每個圖層上方顯示寬度、右方顯示長度（px）"
+            >
               <input type="checkbox" data-role="size-label-check" />
               寬高
             </label>
@@ -1416,7 +1468,11 @@
             </label>
           </div>
           <div class="preview-bar">
-            <span data-role="preview-status" class="hint" style="display: none"></span>
+            <span
+              data-role="preview-status"
+              class="hint"
+              style="display: none"
+            ></span>
             <button type="button" data-role="btn-canvas-size">
               調整版面尺寸
             </button>
@@ -1876,9 +1932,15 @@
               <!-- 圖層放進框的方式；沒選過時依名稱：$KV 裁切填滿、$Logo 等比放入 -->
               <sp-picker data-role="field-fit" size="m" label="填滿方式">
                 <sp-menu slot="options">
-                  <sp-menu-item value="contain">等比放入（整個看得到，可能留白）</sp-menu-item>
-                  <sp-menu-item value="cover">裁切填滿（蓋滿框，多的裁掉，適合照片）</sp-menu-item>
-                  <sp-menu-item value="stretch">拉伸（底色拉伸、文字等比，適合按鈕／色塊）</sp-menu-item>
+                  <sp-menu-item value="contain"
+                    >等比放入（整個看得到，可能留白）</sp-menu-item
+                  >
+                  <sp-menu-item value="cover"
+                    >裁切填滿（蓋滿框，多的裁掉，適合照片）</sp-menu-item
+                  >
+                  <sp-menu-item value="stretch"
+                    >拉伸（底色拉伸、文字等比，適合按鈕／色塊）</sp-menu-item
+                  >
                 </sp-menu>
               </sp-picker>
             </div>
@@ -1964,12 +2026,22 @@
                 JPG
               </label>
             </div>
-            <div class="export-modules-list" data-role="export-modules-list"></div>
+            <div
+              class="export-modules-list"
+              data-role="export-modules-list"
+            ></div>
             <!-- 進度直接顯示在面板上（強制回應視窗開著時 Photoshop 不能建立／存檔文件，會卡住） -->
-            <div class="export-progress" data-role="export-progress" style="display: none">
+            <div
+              class="export-progress"
+              data-role="export-progress"
+              style="display: none"
+            >
               <span data-role="export-progress-text"></span>
               <div class="export-progress-track">
-                <div class="export-progress-bar" data-role="export-progress-bar"></div>
+                <div
+                  class="export-progress-bar"
+                  data-role="export-progress-bar"
+                ></div>
               </div>
             </div>
           </div>
@@ -2076,7 +2148,16 @@
                     title="在每個圖層外圍畫黑框、左上角標名稱（只在預覽，不會產出）"
                   >
                     <input type="checkbox" data-role="outline-check" />
-                    <span class="outline-check-text" style="color: #ffffff; font-size: 11px; margin-left: 3px; margin-right: 6px">邊界線</span>
+                    <span
+                      class="outline-check-text"
+                      style="
+                        color: #ffffff;
+                        font-size: 11px;
+                        margin-left: 3px;
+                        margin-right: 6px;
+                      "
+                      >邊界線</span
+                    >
                   </label>
                   <label class="grid-check-label" title="顯示格線">
                     <input type="checkbox" data-role="grid-check" />
@@ -2183,8 +2264,15 @@
             <div class="preview-stage" data-role="preview-stage"></div>
           </div>
           <div class="preview-bar">
-            <span data-role="preview-status" class="hint" style="display: none"></span>
-            <label class="independent-label" title="在每個圖層上方顯示寬度、右方顯示長度（px）">
+            <span
+              data-role="preview-status"
+              class="hint"
+              style="display: none"
+            ></span>
+            <label
+              class="independent-label"
+              title="在每個圖層上方顯示寬度、右方顯示長度（px）"
+            >
               <input type="checkbox" data-role="size-label-check" />
               寬高
             </label>
@@ -2647,9 +2735,15 @@
               <!-- 圖層放進框的方式；沒選過時依名稱：$KV 裁切填滿、$Logo 等比放入 -->
               <sp-picker data-role="field-fit" size="m" label="填滿方式">
                 <sp-menu slot="options">
-                  <sp-menu-item value="contain">等比放入（整個看得到，可能留白）</sp-menu-item>
-                  <sp-menu-item value="cover">裁切填滿（蓋滿框，多的裁掉，適合照片）</sp-menu-item>
-                  <sp-menu-item value="stretch">拉伸（底色拉伸、文字等比，適合按鈕／色塊）</sp-menu-item>
+                  <sp-menu-item value="contain"
+                    >等比放入（整個看得到，可能留白）</sp-menu-item
+                  >
+                  <sp-menu-item value="cover"
+                    >裁切填滿（蓋滿框，多的裁掉，適合照片）</sp-menu-item
+                  >
+                  <sp-menu-item value="stretch"
+                    >拉伸（底色拉伸、文字等比，適合按鈕／色塊）</sp-menu-item
+                  >
                 </sp-menu>
               </sp-picker>
             </div>
@@ -2757,33 +2851,71 @@
         <sp-picker id="prompt-plan" size="m" style="width: 100%">
           <sp-menu slot="options"></sp-menu>
         </sp-picker>
-        <span class="prompt-hint" id="prompt-attach-hint" style="margin-bottom: 6px"></span>
+        <div class="prompt-attach-row">
+          <span class="prompt-hint" id="prompt-attach-hint"></span>
+          <div
+            class="prompt-attach-side"
+            id="download-reference-box"
+            style="display: none"
+          >
+            <sp-button id="btn-download-reference" size="s" variant="secondary"
+              >下載 template_reference.json</sp-button
+            >
+          </div>
+        </div>
+        <span class="prompt-hint" id="prompt-reference-status"></span>
       </div>
 
       <div class="prompt-field">
         <span class="prompt-label">模組名稱</span>
-        <input id="prompt-module-name" class="prompt-input prompt-input-wide" type="text" placeholder="例：samsung矩形450x375" />
+        <input
+          id="prompt-module-name"
+          class="prompt-input prompt-input-wide"
+          type="text"
+          placeholder="例：samsung矩形450x375"
+        />
       </div>
 
       <div class="prompt-field">
         <span class="prompt-label" id="prompt-size-title">Demo 圖尺寸</span>
         <div class="prompt-inline">
           <span class="prompt-unit">寬</span>
-          <input id="prompt-size-w" class="prompt-input prompt-input-size" type="number" min="1" />
+          <input
+            id="prompt-size-w"
+            class="prompt-input prompt-input-size"
+            type="number"
+            min="1"
+          />
           <span class="prompt-unit">px　高</span>
-          <input id="prompt-size-h" class="prompt-input prompt-input-size" type="number" min="1" />
+          <input
+            id="prompt-size-h"
+            class="prompt-input prompt-input-size"
+            type="number"
+            min="1"
+          />
           <span class="prompt-unit">px</span>
         </div>
       </div>
 
       <!-- 延伸Demo尺寸：要產出幾組新尺寸（下面各填寬高）；無Demo：要產出幾個版型（只填數字） -->
       <div class="prompt-field" id="prompt-extend-fields" style="display: none">
-        <span class="prompt-label" id="prompt-count-title">要產出的版型（新尺寸組數，_1 固定是 Demo 原版）</span>
+        <span class="prompt-label" id="prompt-count-title"
+          >要產出的版型（新尺寸組數，_1 固定是 Demo 原版）</span
+        >
         <div class="prompt-inline">
-          <input id="prompt-variant-count" class="prompt-input prompt-input-size" type="text" value="0" />
+          <input
+            id="prompt-variant-count"
+            class="prompt-input prompt-input-size"
+            type="text"
+            value="0"
+          />
           <div class="prompt-step-btns">
-            <button type="button" class="small-btn" id="prompt-count-up">▲</button>
-            <button type="button" class="small-btn" id="prompt-count-down">▼</button>
+            <button type="button" class="small-btn" id="prompt-count-up">
+              ▲
+            </button>
+            <button type="button" class="small-btn" id="prompt-count-down">
+              ▼
+            </button>
           </div>
         </div>
         <div class="prompt-size-list" id="prompt-size-list"></div>
@@ -2791,18 +2923,41 @@
 
       <!-- 方案一、二：圖層對照（方案三沒有 Demo 圖，不用） -->
       <div class="prompt-field" id="prompt-layer-fields">
-        <span class="prompt-label">圖層對照（每行一個；把【】換成 Demo 圖裡對應的那一塊，沒有就寫「無」）</span>
-        <textarea id="prompt-layer-map" class="prompt-textarea" rows="9" style="height: 190px; min-height: 190px"></textarea>
+        <span class="prompt-label"
+          >圖層對照（每行一個；把【】換成 Demo
+          圖裡對應的那一塊，沒有就寫「無」）</span
+        >
+        <textarea
+          id="prompt-layer-map"
+          class="prompt-textarea"
+          rows="9"
+          style="height: 190px; min-height: 190px"
+        ></textarea>
       </div>
 
       <div class="prompt-error" id="prompt-error"></div>
-      <sp-button id="btn-generate-prompt" variant="cta">產生prompt指令</sp-button>
+      <sp-button id="btn-generate-prompt" variant="cta"
+        >產生prompt指令</sp-button
+      >
 
-      <div id="prompt-output-section" class="prompt-field" style="display: none">
+      <div
+        id="prompt-output-section"
+        class="prompt-field"
+        style="display: none"
+      >
         <div class="prompt-divider"></div>
-        <span class="prompt-label">Prompt（可以直接修改；整段複製貼給 AI）</span>
-        <textarea id="prompt-output" class="prompt-textarea" rows="22" style="height: 420px; min-height: 420px"></textarea>
-        <sp-button id="btn-copy-prompt" variant="secondary">複製Prompt</sp-button>
+        <span class="prompt-label"
+          >Prompt（可以直接修改；整段複製貼給 AI）</span
+        >
+        <textarea
+          id="prompt-output"
+          class="prompt-textarea"
+          rows="22"
+          style="height: 420px; min-height: 420px"
+        ></textarea>
+        <sp-button id="btn-copy-prompt" variant="secondary"
+          >複製Prompt</sp-button
+        >
         <span class="prompt-hint" id="prompt-copy-status"></span>
       </div>
     </div>

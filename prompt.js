@@ -176,11 +176,27 @@
     $("prompt-layer-fields").style.display = key === "nodemo" ? "none" : "";
     $("prompt-attach-hint").textContent =
       key === "nodemo"
-        ? "送出時附上 template_reference.json（在 module.json 同一個資料夾）"
+        ? "送出時附上 template_reference.json"
         : "送出時附上 Demo 圖（png／jpg）";
+    $("download-reference-box").style.display = key === "nodemo" ? "" : "none";
+    $("prompt-reference-status").textContent = "";
     setError("");
   }
   plan.addEventListener("change", applyPlanFields);
+
+  // 情境三：用目前 module.json 的樣板產生 template_reference.json，另存到使用者選的位置
+  $("btn-download-reference").addEventListener("click", async () => {
+    const status = $("prompt-reference-status");
+    status.textContent = "";
+    try {
+      const result = await downloadTemplateReference();
+      if (result) {
+        status.textContent = `✓ 已下載 ${result.file.name}${result.generated ? "（存取資料夾沒有這個檔，依 module.json 產生）" : ""}`;
+      }
+    } catch (error) {
+      status.textContent = `下載失敗：${error.message || error}`;
+    }
+  });
 
   function setError(message) {
     $("prompt-error").textContent = message;

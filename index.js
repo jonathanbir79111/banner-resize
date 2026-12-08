@@ -2266,6 +2266,133 @@ async function saveModuleStore() {
   await file.write(serializeModuleFile());
 }
 
+// ----- template_reference.json：給 AI 看的現有樣板版面（Prompt 情境三用） -----
+// 跟 module.json 的 Resize 樣板同步產生：px（相對於各版型畫布）、新命名規範、$BG 不列、
+// 匯入時自動補上的隱藏圖層不列；內建樣板和 samsung 開頭的模組（AI 產出的）略過
+const REFERENCE_FILE_NAME = "template_reference.json";
+const REFERENCE_NAME_CASE = {
+  thumb: "Thumb",
+  subhead: "Subhead",
+  badge: "Badge",
+  headline: "Headline",
+  prod: "Prod",
+  logo: "Logo",
+};
+
+function referenceLayerName(name) {
+  const m = /^\$(.*?)(\d*)$/.exec(String(name));
+  if (!m) {
+    return String(name);
+  }
+  const key = LEGACY_LAYER_ALIASES[m[1].toLowerCase()] || m[1].toLowerCase();
+  return `$${REFERENCE_NAME_CASE[key] || m[1]}${m[2]}`;
+}
+
+function isAutoFilledElement(spec) {
+  return (
+    spec.hidden &&
+    !spec.heightPercent &&
+    spec.leftPercent === 0 &&
+    spec.topPercent === 0 &&
+    spec.widthPercent === 10
+  );
+}
+
+function buildTemplateReference() {
+  const templates = [];
+  for (const template of moduleStore.templates || []) {
+    if (
+      !template ||
+      template.builtin ||
+      String(template.name).toLowerCase().startsWith("samsung")
+    ) {
+      continue;
+    }
+    const values = template.values || {};
+    const entry = {
+      name: template.name,
+      width: values.width,
+      height: values.height,
+      variants: [],
+    };
+    for (const variant of values.variants || []) {
+      const W = variant.width || values.width;
+      const H = variant.height || values.height;
+      const elements = {};
+      for (const [name, spec] of Object.entries(variant.elements || {})) {
+        if (sameLayerName(name, "$BG") || !spec || typeof spec !== "object") {
+          continue;
+        }
+        if (isAutoFilledElement(spec)) {
+          continue;
+        }
+        const key = referenceLayerName(name);
+        const px = {
+          x: Math.round(((spec.leftPercent || 0) * W) / 100),
+          y: Math.round(((spec.topPercent || 0) * H) / 100),
+          width: Math.round(((spec.widthPercent || 0) * W) / 100),
+        };
+        if (spec.heightPercent) {
+          px.height = Math.round((spec.heightPercent * H) / 100);
+        }
+        if (spec.hidden) {
+          px.hidden = true;
+        }
+        // 同一個圖層兩種寫法（$LOGO／$Logo）時保留顯示中的那個
+        if (elements[key] && !elements[key].hidden && px.hidden) {
+          continue;
+        }
+        elements[key] = px;
+      }
+      entry.variants.push({
+        outputDocument: variant.outputDocument,
+        width: W,
+        height: H,
+        elements,
+      });
+    }
+    templates.push(entry);
+  }
+  return {
+    說明: "現有 Resize 樣板的版面（px，相對於各版型畫布；$BG 一律滿版不列出；hidden 表示該版型隱藏這個圖層）。圖層名稱已照新命名規範（$Subhead、$Badge、$Thumb…）。",
+    templates,
+  };
+}
+
+// 下載 template_reference.json：複製存取資料夾裡的 template_reference.json（跟 module.json 放一起），
+// 另存到使用者選的位置；資料夾裡沒有這個檔時改用 module.json 的樣板產生。取消回傳 null
+async function downloadTemplateReference() {
+  await ensureModuleStore();
+  let text = null;
+  let generated = false;
+  if (moduleStore.folder) {
+    try {
+      const entry = await moduleStore.folder.getEntry(REFERENCE_FILE_NAME);
+      if (entry && entry.isFile) {
+        text = await entry.read({ format: formats.utf8 });
+      }
+    } catch (_error) {
+      // 資料夾裡沒有 template_reference.json
+    }
+  }
+  if (text === null) {
+    const reference = buildTemplateReference();
+    if (!reference.templates.length) {
+      throw new Error("存取資料夾裡沒有 template_reference.json，module.json 也沒有可用的 Resize 樣板。");
+    }
+    text = JSON.stringify(reference, null, 2);
+    generated = true;
+  }
+  const file = await localFileSystem.getFileForSaving(REFERENCE_FILE_NAME, {
+    types: ["json"],
+  });
+  if (!file) {
+    return null;
+  }
+  await file.write(text, { format: formats.utf8 });
+  return { file, generated };
+}
+
 async function loadModuleStore(folder) {
   const raw = await readModuleFile(folder);
   moduleStore.folder = folder;
