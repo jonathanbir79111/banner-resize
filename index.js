@@ -2827,6 +2827,50 @@ async function openTemplateWorkingCopy(file, template) {
   return copy;
 }
 
+// ---------- 樣板複本自動關閉 ----------
+// Resize 選模組時開複本 → 擷取預覽 → 記住結果（快照）→ 關掉複本（不存檔）。
+// 之後選回這個模組直接用快照預覽；產出、新增文字、複製圖層等需要 PSD 的動作會自動再開。
+// 有改過內容的複本（新增文字、改文字、複製圖層、上傳樣板）固定開著，免得改的東西跟著關掉不見
+const masterSnapshots = new Map(); // templateCopyKey → { key, cache, names, measured, name }
+const pinnedCopyIds = new Set(); // 有改過內容、不自動關的複本 id
+const autoCloseCopyIds = new Set(); // Resize 開的複本 id（套圖分頁開的不在這裡）
+
+function copyKeyForId(id) {
+  for (const [key, value] of templateCopyIds) {
+    if (value === id) {
+      return key;
+    }
+  }
+  return null;
+}
+
+// 不隨複本重開而改變的來源代號（預覽小圖快取用）
+function stableDocKey(doc) {
+  if (!doc) {
+    return "";
+  }
+  const key = workingCopyIds.has(doc.id) ? copyKeyForId(doc.id) : null;
+  return key ? `tpl:${key}` : `doc:${doc.id}`;
+}
+
+async function closeWorkingCopy(doc) {
+  const key = copyKeyForId(doc.id);
+  try {
+    await runModal(() => closeDocumentQuietly(doc), "關閉樣板複本");
+  } catch (_error) {
+    // 關不掉就留著
+  }
+  if (isDocumentOpen(doc)) {
+    return;
+  }
+  if (key) {
+    templateCopyIds.delete(key);
+  }
+  workingCopyIds.delete(doc.id);
+  pinnedCopyIds.delete(doc.id);
+  autoCloseCopyIds.delete(doc.id);
+}
+
 // 母版存檔：樣板複本不存（原稿不能動）；需在 modal 內
 async function saveMasterDocument(doc) {
   if (!doc || workingCopyIds.has(doc.id)) {
@@ -5315,7 +5359,12 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
   function refreshExtraNames() {
     let names = [];
     try {
-      names = isDocumentOpen(state.master) ? dollarLayerNames(state.master) : [];
+      const snapshot = currentSnapshot();
+      names = isDocumentOpen(state.master)
+        ? dollarLayerNames(state.master)
+        : snapshot
+          ? snapshot.names.slice()
+          : [];
     } catch (_error) {
       names = [];
     }
@@ -5409,6 +5458,175 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
   // 預覽與產出的圖層來源：Resize 有上傳真實素材就用它，否則用模組的母版（假圖）
   function sourceDoc() {
     return (!isApply && activeRealMaterial()) || state.master;
+  }
+
+  // ----- 樣板複本自動關閉（見 masterSnapshots） -----
+
+  function snapshotKeyOf(template) {
+    return template && template.source ? templateCopyKey(template.source) : null;
+  }
+
+  // 目前模組的快照（複本已關掉時預覽用）；套圖、草稿沒有
+  function currentSnapshot() {
+    if (isApply) {
+      return null;
+    }
+    const template = currentTemplate();
+    const key = template && template !== state.draft ? snapshotKeyOf(template) : null;
+    return (key && masterSnapshots.get(key)) || null;
+  }
+
+  // 預覽來源的固定代號：複本關掉、重開後都一樣，旋轉／拉伸等小圖快取才不會失效
+  function sourceKey() {
+    const doc = sourceDoc();
+    if (isDocumentOpen(doc)) {
+      return stableDocKey(doc);
+    }
+    const snapshot = !usingRealMaterial() && currentSnapshot();
+    return snapshot ? `tpl:${snapshot.key}` : "";
+  }
+
+  // 需要 PSD 的動作前呼叫：複本已關掉就重新開一份。pin＝會改到 PSD，之後不自動關
+  async function ensureMasterOpen(pin) {
+    let doc = isDocumentOpen(state.master) ? state.master : null;
+    if (!doc && !isApply) {
+      const template = currentTemplate();
+      if (template && template !== state.draft && template.source) {
+        doc = findOpenDocumentForTemplate(template);
+        if (!doc) {
+          const fileName = template.source.fileName || "PSD";
+          const file = await resolveTemplateSourceFile(template.source);
+          if (!file) {
+            setStatus(`找不到 ${fileName}：請把它放到存取資料夾。`);
+            return null;
+          }
+          setStatus(`開啟 ${fileName} 中…`);
+          try {
+            doc = await openTemplateWorkingCopy(file, template);
+          } catch (error) {
+            setStatus(`無法開啟 ${fileName}：${error.message || error}`);
+            return null;
+          }
+          setStatus("");
+        }
+        autoCloseCopyIds.add(doc.id);
+        state.master = doc;
+        // 快照的預覽就是這份 PSD 的內容，不用重新擷取
+        if (state.previewCache && !usingRealMaterial()) {
+          state.previewCache.masterId = doc.id;
+        }
+      }
+    }
+    if (doc && pin && workingCopyIds.has(doc.id)) {
+      pinnedCopyIds.add(doc.id);
+      const key = copyKeyForId(doc.id);
+      if (key) {
+        masterSnapshots.delete(key); // 內容會改，舊快照不能再用
+      }
+    }
+    if (doc && !pin) {
+      scheduleParkMaster();
+    }
+    return doc;
+  }
+
+  // 預覽要的小圖（旋轉、拉伸、獨立文字）還沒產生、複本又關著：在背景重開一次
+  function requestReopen() {
+    if (state.reopening || isApply || usingRealMaterial() || !currentSnapshot()) {
+      return;
+    }
+    state.reopening = true;
+    ensureMasterOpen(false).then(
+      (doc) => {
+        state.reopening = false;
+        if (doc) {
+          renderPreview();
+        }
+      },
+      () => {
+        state.reopening = false;
+      },
+    );
+  }
+
+  let parkTimer = null;
+  function scheduleParkMaster(delay = 1500) {
+    if (isApply) {
+      return;
+    }
+    clearTimeout(parkTimer);
+    parkTimer = setTimeout(() => {
+      parkMasterNow().catch(() => {});
+    }, delay);
+  }
+
+  function previewJobsPending() {
+    const pending = (map) => Object.values(map || {}).some((item) => item && item.pending);
+    return pending(state.rotatedImages) || pending(state.stretchParts) || pending(state.overrideImages);
+  }
+
+  // 關掉沒在用的樣板複本（不存檔）；目前模組的複本先記住預覽再關
+  async function parkMasterNow() {
+    parkTimer = null;
+    if (
+      photoshopBusy > 0 ||
+      openDialogCount > 0 ||
+      state.generating ||
+      state.textEditor ||
+      state.drag ||
+      state.reopening ||
+      previewJobsPending()
+    ) {
+      scheduleParkMaster();
+      return;
+    }
+    const template = currentTemplate();
+    const currentKey = template && template !== state.draft ? snapshotKeyOf(template) : null;
+    for (const id of [...autoCloseCopyIds]) {
+      if (pinnedCopyIds.has(id)) {
+        continue;
+      }
+      const doc = findOpenDocumentById(id);
+      if (!doc) {
+        autoCloseCopyIds.delete(id);
+        continue;
+      }
+      const key = copyKeyForId(id);
+      if (state.master && state.master.id === id && key !== currentKey) {
+        continue; // 沒有樣板 PSD 的模組（例如內建「預設」）借用這份預覽，不能關
+      }
+      if (key && key === currentKey) {
+        if (!state.master || state.master.id !== id) {
+          continue;
+        }
+        const cache = usingRealMaterial()
+          ? state.fallbackCache
+          : state.previewCache && state.previewCache.masterId === id
+            ? state.previewCache
+            : null;
+        const previous = masterSnapshots.get(key);
+        const snapCache =
+          cache && !(cache.failed && cache.failed.length) ? cache : previous && previous.cache;
+        if (!snapCache) {
+          continue; // 預覽還沒擷取好，先不關
+        }
+        let names = [];
+        try {
+          names = dollarLayerNames(doc);
+        } catch (_error) {
+          names = previous ? previous.names : [];
+        }
+        masterSnapshots.set(key, {
+          key,
+          cache: snapCache,
+          names,
+          measured: measuredSpecs(),
+          name: doc.name,
+        });
+        state.master = null;
+      }
+      await closeWorkingCopy(doc);
+    }
   }
 
   function usingRealMaterial() {
@@ -5549,13 +5767,21 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
     const variant = verticalVariant();
     const override = textOverrideOf(variant, name, false);
     // 用真實素材預覽時顯示真圖本身的文字
-    if (!override || !isDocumentOpen(state.master) || usingRealMaterial()) {
+    if (!override || usingRealMaterial()) {
       return null;
     }
-    const key = `${state.master.id}|${name}|${JSON.stringify(override)}`;
+    const masterKey = sourceKey();
+    if (!masterKey) {
+      return null;
+    }
+    const key = `${masterKey}|${name}|${JSON.stringify(override)}`;
     const hit = state.overrideImages[key];
     if (hit) {
       return hit.image || null;
+    }
+    if (!isDocumentOpen(state.master)) {
+      requestReopen();
+      return null;
     }
     state.overrideImages[key] = { pending: true };
     const master = state.master;
@@ -5570,7 +5796,7 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
     )
       .then((image) => {
         state.overrideImages[key] = { image };
-        if (state.master && state.master.id === master.id) {
+        if (sourceKey() === masterKey) {
           renderPreview();
         }
       })
@@ -5583,17 +5809,22 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
 
   // 旋轉後的預覽圖：有就回傳；沒有就排程請 Photoshop 產生（拖曳中先不產生）
   function rotatedImage(name, rotation) {
-    if (!rotation || !isDocumentOpen(sourceDoc())) {
+    const masterKey = rotation ? sourceKey() : "";
+    if (!masterKey) {
       return null;
     }
     if (isApply && applyExtras && applyExtras.replacementFor(name)) {
       return null; // 換上的套圖圖檔不在 PSD 裡，預覽不轉（產出時會轉）
     }
     const override = textOverrideOf(verticalVariant(), name, false);
-    const key = `${sourceDoc().id}|${name}|${rotation}|${JSON.stringify(override || null)}`;
+    const key = `${masterKey}|${name}|${rotation}|${JSON.stringify(override || null)}`;
     const hit = state.rotatedImages[key];
     if (hit) {
       return hit.image || null;
+    }
+    if (!isDocumentOpen(sourceDoc())) {
+      requestReopen();
+      return null;
     }
     if (!state.drag) {
       scheduleRotatedImage(name, rotation, override, key);
@@ -5608,8 +5839,12 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
       if (state.rotatedImages[key]) {
         return;
       }
-      state.rotatedImages[key] = { pending: true };
       const master = sourceDoc();
+      if (!isDocumentOpen(master)) {
+        return; // 複本已關掉，下次重畫會再開
+      }
+      const masterKey = sourceKey();
+      state.rotatedImages[key] = { pending: true };
       setStatus(`產生 ${name} 旋轉 ${rotation} 度的預覽中…`);
       whilePhotoshopBusy(() =>
         buildRotatedPreview(
@@ -5624,7 +5859,7 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
         .then((image) => {
           state.rotatedImages[key] = { image: { ...image, rotation } };
           setStatus("");
-          if (sourceDoc() && sourceDoc().id === master.id) {
+          if (sourceKey() === masterKey) {
             applyElementStyle(name, specForPreview(name));
           }
         })
@@ -5638,21 +5873,27 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
   // 拉伸的群組裡有文字：色塊與文字分開的預覽圖（第一次需要時請 Photoshop 產生）
   // 拉伸用的底色／文字分開檢查已經做完（不論有沒有分出文字）
   function stretchPartsSettled(name) {
-    if (!isDocumentOpen(sourceDoc())) {
+    const masterKey = sourceKey();
+    if (!masterKey) {
       return false;
     }
-    const hit = state.stretchParts[`${sourceDoc().id}|${name}`];
+    const hit = state.stretchParts[`${masterKey}|${name}`];
     return Boolean(hit && !hit.pending);
   }
 
   function stretchPartsFor(name) {
-    if (!isDocumentOpen(sourceDoc()) || (isApply && applyExtras && applyExtras.replacementFor(name))) {
+    const masterKey = sourceKey();
+    if (!masterKey || (isApply && applyExtras && applyExtras.replacementFor(name))) {
       return null;
     }
-    const key = `${sourceDoc().id}|${name}`;
+    const key = `${masterKey}|${name}`;
     const hit = state.stretchParts[key];
     if (hit) {
       return hit.parts || null;
+    }
+    if (!isDocumentOpen(sourceDoc())) {
+      requestReopen();
+      return null;
     }
     state.stretchParts[key] = { pending: true };
     const master = sourceDoc();
@@ -5667,7 +5908,7 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
         }
         state.stretchParts[key] = { parts };
         delete state.stretchFailures[key];
-        if (sourceDoc() && sourceDoc().id === master.id) {
+        if (sourceKey() === masterKey) {
           applyElementStyle(name, specForPreview(name));
         }
       })
@@ -5692,7 +5933,7 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
         if (!state.stretchRetry) {
           state.stretchRetry = setTimeout(() => {
             state.stretchRetry = null;
-            if (sourceDoc() && sourceDoc().id === master.id) {
+            if (sourceKey() === masterKey) {
               applyElementStyle(name, specForPreview(name));
             }
           }, 1000);
@@ -5703,7 +5944,8 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
 
   // 預覽 PSD 裡這個 $ 圖層是不是含文字的群組（拉伸時要分開處理）
   function isGroupLayerName(name) {
-    const key = isDocumentOpen(sourceDoc()) ? `${sourceDoc().id}|${name}` : "";
+    const masterKey = sourceKey();
+    const key = masterKey ? `${masterKey}|${name}` : "";
     const hit = key && state.stretchParts[key];
     // 失敗放棄（failed）時 parts 是 null，回傳 false，預覽就整張拉伸
     return Boolean(!hit || hit.pending || (hit.parts && hit.parts.text));
@@ -5807,7 +6049,8 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
 
   function measuredSpecs() {
     if (!isDocumentOpen(state.master)) {
-      return {};
+      const snapshot = currentSnapshot();
+      return snapshot && snapshot.measured ? deepClone(snapshot.measured) : {};
     }
     try {
       if (isApply) {
@@ -7091,7 +7334,7 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
   // ----- 預覽上雙擊圖層改文字（改完直接存 PSD） -----
 
   async function openTextEditor(name) {
-    if (state.textEditor || !isDocumentOpen(state.master)) {
+    if (state.textEditor || !(await ensureMasterOpen(true))) {
       return;
     }
     const master = state.master;
@@ -7284,7 +7527,7 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
   }
 
   async function toggleOrientation(name) {
-    if (!isDocumentOpen(state.master)) {
+    if (!(await ensureMasterOpen(true))) {
       return;
     }
     const master = state.master;
@@ -7609,7 +7852,19 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
       state.stretchGeneration += 1;
     }
     // 有真實素材就預覽真圖，否則預覽模組的母版
-    const master = sourceDoc();
+    let master = sourceDoc();
+    const snapshot = !isDocumentOpen(master) && !usingRealMaterial() ? currentSnapshot() : null;
+    if (snapshot) {
+      if (!force && snapshot.cache) {
+        // 樣板複本已關掉：用記住的預覽
+        state.previewCache = snapshot.cache;
+        renderElementPicker();
+        renderPreview();
+        setStatus(`預覽來源：${snapshot.name}`);
+        return;
+      }
+      master = await ensureMasterOpen(false);
+    }
     if (!isDocumentOpen(master)) {
       state.previewCache = null;
       renderPreview();
@@ -7651,6 +7906,10 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
         } catch (_error) {
           state.fallbackCache = null;
         }
+      } else if (real) {
+        // 母版複本已關掉：用記住的預覽當假色圖
+        const parked = currentSnapshot();
+        state.fallbackCache = parked ? parked.cache : null;
       }
       // UXP 每次取得的文件物件不一定是同一個，用 id 判斷是否已切換母版
       if (!sourceDoc() || sourceDoc().id !== master.id) {
@@ -7667,6 +7926,7 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
           ? `預覽來源：${master.name}（有 ${cache.failed.length} 個圖層沒擷取到，可切換樣板再試）`
           : `預覽來源：${master.name}`,
       );
+      scheduleParkMaster(); // 擷取完：樣板複本記住預覽後關掉
     } catch (error) {
       state.previewCache = null;
       renderPreview();
@@ -8267,7 +8527,7 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
 
   async function openTextStyle(layerName) {
     const name = layerName || state.elementName;
-    if (!isDocumentOpen(state.master)) {
+    if (!(await ensureMasterOpen(true))) {
       await app.showAlert(EMPTY_STATUS);
       return;
     }
@@ -8448,7 +8708,7 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
   // ----- 新增文字 -----
 
   async function addText() {
-    if (!isDocumentOpen(state.master)) {
+    if (!(await ensureMasterOpen(true))) {
       await app.showAlert(EMPTY_STATUS);
       return;
     }
@@ -8496,7 +8756,7 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
 
   async function duplicateLayer() {
     const name = state.elementName;
-    if (!isDocumentOpen(state.master) || !name) {
+    if (!name || !(await ensureMasterOpen(true))) {
       await app.showAlert(EMPTY_STATUS);
       return;
     }
@@ -8657,6 +8917,13 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
       useTemplateMaster(opened, template);
       return;
     }
+    if (!isApply && masterSnapshots.has(templateCopyKey(template.source))) {
+      // 之前開過、已記住預覽：不用再開 PSD
+      state.master = null;
+      refreshPreview(false);
+      scheduleParkMaster();
+      return;
+    }
     state.master = null;
     state.previewCache = null;
     renderPreview();
@@ -8674,8 +8941,13 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
     }
     try {
       const doc = await openTemplateWorkingCopy(file, template);
+      if (!isApply) {
+        autoCloseCopyIds.add(doc.id);
+      }
       if (request === state.sourceRequest) {
         useTemplateMaster(doc, template);
+      } else {
+        scheduleParkMaster(); // 期間又選了別的模組：這份用不到，關掉
       }
     } catch (error) {
       if (request === state.sourceRequest) {
@@ -9022,6 +9294,9 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
       setStatus("請先選擇或新增模組。");
       return;
     }
+    if (!isApply) {
+      await ensureMasterOpen(false); // 新版型的位置照 PSD 原稿量
+    }
     const name = variantNameInput.value.trim();
     if (!name) {
       variantNameInput.classList.add("is-invalid");
@@ -9145,6 +9420,9 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
     if (!(await showDialog(el("reset-dialog"), "還原預設值"))) {
       return;
     }
+    if (!isApply) {
+      await ensureMasterOpen(false); // 還原值要量 PSD 原稿
+    }
     if (saved) {
       // 有按過「儲存預設值」：回到那時存的數值
       const copy = deepClone(saved);
@@ -9255,9 +9533,12 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
     commitFields();
     const variants = template.values.variants;
     let master = template.source
-      ? (template === currentTemplate() && isDocumentOpen(state.master) && state.master) ||
+      ? (template === currentTemplate() && (await ensureMasterOpen(true))) ||
         findOpenDocumentForTemplate(template)
       : null;
+    if (master && workingCopyIds.has(master.id)) {
+      pinnedCopyIds.add(master.id); // 會複製圖層進來，不自動關
+    }
     if (template.source && !isDocumentOpen(master)) {
       await app.showAlert(
         `請先在面板選這個模組（會開啟母版 ${template.source.fileName || "PSD"} 的複本），再上傳樣板。`,
@@ -9838,6 +10119,16 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
       return;
     }
     // 產出後留在原本的面板，方便接著調整、再產出
+    state.generating = true;
+    try {
+      await generateResizeFromPanel(template);
+    } finally {
+      state.generating = false;
+      scheduleParkMaster(); // 產出時開的樣板複本關掉
+    }
+  });
+
+  async function generateResizeFromPanel(template) {
     const checked = exportTemplates();
     if (checked.length) {
       await generateCheckedTemplates(checked);
@@ -9849,7 +10140,11 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
       await app.showAlert("請先選擇要產出的 Resize 樣板，或勾選要產出的模組。");
       return;
     }
-    const source = activeRealMaterial() || state.master;
+    const source = activeRealMaterial() || (await ensureMasterOpen(false));
+    if (!isDocumentOpen(source)) {
+      await app.showAlert(EMPTY_STATUS);
+      return;
+    }
     try {
       const result = await whilePhotoshopBusy(() =>
         generateResizeDocuments(source, template.values, only, {
@@ -9864,7 +10159,7 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
     } catch (error) {
       await app.showAlert(`Resize 產製失敗：${error.message || error}`);
     }
-  });
+  }
 
   // ----- 產出：勾選的模組（勾一個＝產出它全部的樣板） -----
 
@@ -9994,7 +10289,9 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
     if (!file) {
       throw new Error("找不到母版 PSD：請把它放到存取資料夾，或先上傳真實素材、開啟這個模組的母版");
     }
-    return openTemplateWorkingCopy(file, template);
+    const doc = await openTemplateWorkingCopy(file, template);
+    autoCloseCopyIds.add(doc.id); // 產出完會關掉
+    return doc;
   }
 
   // 面板上的產出進度（不開視窗）；產出期間「產出Resize圖」按鈕停用，避免重複按
@@ -10186,7 +10483,7 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
 
   function show() {
     // 每個分頁的 PSD 都只由自己的「上傳.psd」帶入，不沿用 Photoshop 作用中的文件
-    if (!isDocumentOpen(state.master)) {
+    if (!isDocumentOpen(state.master) && !currentSnapshot()) {
       return;
     }
     // 分頁隱藏時量不到寬度，切回來再重新擷取或排版
