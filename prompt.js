@@ -1,7 +1,7 @@
 // ---------- 最上方導覽：Resize面板／Prompt／工具 ----------
 //
 // Prompt 分頁：把「Banner Resize下Prompt公版.docx」做成填單，選方案、填資料後產生可複製的 prompt。
-//   方案一 1:1還原Demo圖、方案二 延伸Demo尺寸、方案三 無Demo延伸尺寸
+//   情境一 延伸Demo圖尺寸、情境二 1:1還原Demo圖、情境三 無Demo延伸尺寸（下拉順序＝PLANS 順序，邏輯看 key）
 
 (function setupMainNav() {
   const views = {
@@ -40,8 +40,8 @@
 
   // 選項順序＝下拉的順序
   const PLANS = [
-    { key: "same", label: "1:1還原Demo圖（情境一）" },
-    { key: "extend", label: "延伸Demo圖尺寸（情境二）" },
+    { key: "extend", label: "有Demo圖延伸尺寸（情境一）" },
+    { key: "same", label: "有Demo圖1:1還原（情境二）" },
     { key: "nodemo", label: "無Demo延伸尺寸（情境三）" },
   ];
   const MAX_VARIANTS = 20;
@@ -53,7 +53,6 @@
     "主標：$Headline => ",
     "副標：$Subhead => ",
     "主視覺：$KV => ",
-    "商品圖：$Prod => ",
     "標籤／折扣標：$Badge => ",
     "按鈕：$CTA => ",
   ]
@@ -87,7 +86,7 @@
     return Number.isInteger(n) && n > 0 ? n : null;
   }
 
-  // ----- 方案二（延伸Demo尺寸）：要產出的版型數量 → 每組寬高欄位 -----
+  // ----- 情境一（延伸Demo圖尺寸）：要產出的版型數量 → 每組寬高欄位 -----
 
   const countInput = $("prompt-variant-count");
   const sizeList = $("prompt-size-list");
@@ -372,7 +371,11 @@
 
   // 三個方案都加在最後：請 AI 另外給一個可以下載的 .json 檔（不然常常只貼在對話裡，要自己複製存檔）
   function downloadInstruction(name) {
-    const fileName = `${String(name).replace(/[\\/:*?"<>|]/g, "_").trim() || "module"}.json`;
+    const fileName = `${
+      String(name)
+        .replace(/[\\/:*?"<>|]/g, "_")
+        .trim() || "module"
+    }.json`;
     return [
       "## 下載檔案",
       `最後請把上面的 JSON 存成一個可以下載的檔案「${fileName}」並提供下載連結（內容跟 JSON 程式碼區塊完全一樣，UTF-8、純 JSON）。`,

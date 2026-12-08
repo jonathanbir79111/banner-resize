@@ -2652,21 +2652,60 @@ function readDocumentPath(doc) {
   }
 }
 
+// ---------- 樣板複本：選模組時開的是樣板 PSD 的複本，原稿不會被改到 ----------
+// 外掛會在母版加圖層（上傳樣板補圖層、新增文字、改文字），以前直接改原稿還存檔；
+// 現在一律在複本上做，複本不存檔（關掉就沒了），原稿維持原樣
+const templateCopyIds = new Map(); // 「檔名|路徑」→ 複本文件 id
+const workingCopyIds = new Set(); // 所有樣板複本的文件 id（存檔時跳過）
+
+function templateCopyKey(source) {
+  return `${(source && source.fileName) || ""}|${(source && source.path) || ""}`;
+}
+
+// 這個模組已開著的樣板複本；沒有回傳 null（呼叫端再用 openTemplateWorkingCopy 開）
 function findOpenDocumentForTemplate(template) {
   const source = template && template.source;
   if (!source) {
     return null;
   }
-  const byPath = findOpenDocumentByPath(source.path);
-  if (byPath) {
-    return byPath;
+  const id = templateCopyIds.get(templateCopyKey(source));
+  const doc = id != null ? findOpenDocumentById(id) : null;
+  return doc && isDocumentOpen(doc) ? doc : null;
+}
+
+// 開啟樣板 PSD（原稿已開著就直接拿來複製）→ 複製成「…_樣板複本」→ 原稿是外掛開的就關掉（不存檔）
+async function openTemplateWorkingCopy(file, template) {
+  const existing = findOpenDocumentForTemplate(template);
+  if (existing) {
+    return existing;
   }
-  for (let i = 0; i < app.documents.length; i++) {
-    if (app.documents[i].name === source.fileName) {
-      return app.documents[i];
+  let copy = null;
+  await runModal(async () => {
+    const opened = findOpenDocumentByPath(file.nativePath);
+    const src = opened || (await app.open(file)) || app.activeDocument;
+    app.activeDocument = src;
+    copy = await src.duplicate(`${stripExtension(src.name)}_樣板複本`);
+    if (!opened) {
+      await closeDocumentQuietly(src);
     }
+    if (copy) {
+      app.activeDocument = copy;
+    }
+  }, "開啟樣板 PSD（複本）");
+  if (!copy) {
+    throw new Error("無法建立樣板 PSD 的複本");
   }
-  return null;
+  templateCopyIds.set(templateCopyKey(template.source), copy.id);
+  workingCopyIds.add(copy.id);
+  return copy;
+}
+
+// 母版存檔：樣板複本不存（原稿不能動）；需在 modal 內
+async function saveMasterDocument(doc) {
+  if (!doc || workingCopyIds.has(doc.id)) {
+    return;
+  }
+  await doc.save();
 }
 
 function findOpenDocumentById(id) {
@@ -3246,7 +3285,7 @@ async function measurePsdLayout(file, master, masterNames) {
         extra.forEach(({ layer, to }) => {
           layer.name = to;
         });
-        await doc.save();
+        await saveMasterDocument(doc);
       }
       layout = originalVariantFor(doc);
       if (!Object.keys(layout.elements).length) {
@@ -3288,7 +3327,7 @@ async function measurePsdLayout(file, master, masterNames) {
           copied.push(name);
         }
         if (copied.length) {
-          await master.save();
+          await saveMasterDocument(master);
         }
       }
     } finally {
@@ -8496,16 +8535,18 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
     renderPreview();
     const fileName = template.source.fileName || "PSD";
     setStatus(`開啟 ${fileName} 中…`);
-    const file = await resolveSrcFolder(template.source.path);
+    const file = await resolveTemplateSourceFile(template.source);
     if (request !== state.sourceRequest) {
       return; // 期間又選了別的模組
     }
     if (!file) {
-      setStatus(`找不到 ${fileName}，請按「上傳.psd」重新選擇這份 PSD。`);
+      setStatus(
+        `找不到 ${fileName}：請把它放到存取資料夾${moduleStore.folder ? `（${moduleStore.folder.nativePath}）` : ""}，或按「上傳.psd」重新選擇。`,
+      );
       return;
     }
     try {
-      const doc = await openPsdAsMaster(file);
+      const doc = await openTemplateWorkingCopy(file, template);
       if (request === state.sourceRequest) {
         useTemplateMaster(doc, template);
       }
@@ -8720,7 +8761,7 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
     if (problem) {
       throw new Error(problem);
     }
-    template.source = { fileName: doc.name, path };
+    template.source = { fileName: doc.name, path: toStoredSourcePath(path) };
     // PSD 裡有、但 JSON 沒寫到的 $ 圖層（例如借來的 PSD 多了 $Headline、$discount）：每個樣板都先隱藏
     const psdNames = dollarLayerNames(doc).filter((name) => name !== "$BG");
     template.values.variants.forEach((variant) => {
@@ -9086,10 +9127,13 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
     }
     commitFields();
     const variants = template.values.variants;
-    let master = template.source ? findOpenDocumentForTemplate(template) : null;
+    let master = template.source
+      ? (template === currentTemplate() && isDocumentOpen(state.master) && state.master) ||
+        findOpenDocumentForTemplate(template)
+      : null;
     if (template.source && !isDocumentOpen(master)) {
       await app.showAlert(
-        `請先在 Photoshop 開啟這個模組的母版 ${template.source.fileName || "PSD"}，再上傳樣板。`,
+        `請先在面板選這個模組（會開啟母版 ${template.source.fileName || "PSD"} 的複本），再上傳樣板。`,
       );
       return;
     }
@@ -9120,7 +9164,7 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
           if (problem) {
             throw new Error(problem);
           }
-          template.source = { fileName: doc.name, path: readDocumentPath(doc) };
+          template.source = { fileName: doc.name, path: toStoredSourcePath(readDocumentPath(doc)) };
           master = doc;
           state.master = doc;
           state.previewCache = null;
@@ -9819,11 +9863,11 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
     if (opened) {
       return opened;
     }
-    const file = template.source ? await resolveSrcFolder(template.source.path) : null;
+    const file = template.source ? await resolveTemplateSourceFile(template.source) : null;
     if (!file) {
-      throw new Error("找不到母版 PSD，請先上傳真實素材，或開啟這個模組的母版");
+      throw new Error("找不到母版 PSD：請把它放到存取資料夾，或先上傳真實素材、開啟這個模組的母版");
     }
-    return openPsdAsMaster(file);
+    return openTemplateWorkingCopy(file, template);
   }
 
   // 面板上的產出進度（不開視窗）；產出期間「產出Resize圖」按鈕停用，避免重複按
@@ -10766,6 +10810,97 @@ function rememberSrcFolder(path, token) {
  * 找到圖檔資料夾（或上傳過的 PSD 檔）：先用「選擇資料夾」／「上傳.psd」記住的授權，
  * 再試直接用路徑開啟（需要 manifest 給 localFileSystem 完整權限，否則會被拒絕）。
  */
+// 模組的樣板 PSD：先找共用資料夾（module.json 所在的「存取資料夾」）裡同檔名的 PSD，
+// 找不到才用 module.json 記錄的路徑。樣板 PSD 統一放在共用資料夾，換電腦或搬資料夾也找得到
+async function resolveTemplateSourceFile(source) {
+  const fileName = String((source && source.fileName) || "").trim();
+  const folder = moduleStore.folder;
+  if (folder && typeof folder.getEntry === "function") {
+    // 1. path 在共用資料夾底下（例如 套圖img/figma/…/output/x.psd）：從共用資料夾一層一層往下找。
+    //    manifest 第 5 版只能開使用者授權過的資料夾裡的檔案，直接用路徑字串開會被擋
+    const inside = await entryUnderFolder(folder, source && source.path);
+    if (inside) {
+      return inside;
+    }
+    // 2. 共用資料夾第一層同檔名的 PSD
+    if (fileName) {
+      try {
+        const entry = await folder.getEntry(fileName);
+        if (entry && entry.isFile) {
+          return entry;
+        }
+      } catch (_error) {
+        // 共用資料夾裡沒有這個檔案
+      }
+    }
+  }
+  // 3. 記錄的路徑（之前選過、有記住授權的才開得到）
+  return resolveSrcFolder(source && source.path);
+}
+
+// path 在 folder 底下時，照相對路徑一層一層找到檔案；不在底下或找不到回傳 null
+function normalizePath(value) {
+  return String(value || "").replace(/\\/g, "/").normalize("NFC").replace(/\/+$/, "");
+}
+
+function isAbsolutePath(value) {
+  return /^(\/|[A-Za-z]:\/)/.test(normalizePath(value));
+}
+
+// 存進 module.json 的 source.path：在存取資料夾底下就存相對路徑（例如 figma/…/output/x.psd），
+// 換電腦、公槽掛載名稱不同、整個資料夾搬家都找得到；不在底下就存完整路徑
+function toStoredSourcePath(path) {
+  const folder = moduleStore.folder;
+  const target = normalizePath(path);
+  const base = folder ? normalizePath(folder.nativePath) : "";
+  if (base && target.toLowerCase().startsWith(`${base.toLowerCase()}/`)) {
+    return target.slice(base.length + 1);
+  }
+  return target;
+}
+
+async function walkEntry(folder, parts) {
+  let node = folder;
+  try {
+    for (const part of parts) {
+      if (!node || typeof node.getEntry !== "function") {
+        return null;
+      }
+      node = await node.getEntry(part);
+    }
+  } catch (_error) {
+    return null;
+  }
+  return node && node.isFile ? node : null;
+}
+
+// 在存取資料夾裡找 path 指的檔案：
+//   相對路徑 → 直接從存取資料夾往下找
+//   完整路徑在存取資料夾底下 → 去掉前面那段再找
+//   完整路徑在別的地方（例如舊的 /Users/…/套圖img/figma/…，資料夾搬到公槽後）→
+//     從長到短試路徑的後半段（figma/…/x.psd、…/x.psd），找到就用
+async function entryUnderFolder(folder, path) {
+  const base = normalizePath(folder.nativePath);
+  const target = normalizePath(path);
+  if (!target) {
+    return null;
+  }
+  if (!isAbsolutePath(target)) {
+    return walkEntry(folder, target.split("/").filter(Boolean));
+  }
+  if (base && target.toLowerCase().startsWith(`${base.toLowerCase()}/`)) {
+    return walkEntry(folder, target.slice(base.length + 1).split("/").filter(Boolean));
+  }
+  const parts = target.split("/").filter(Boolean);
+  for (let i = 1; i < parts.length; i++) {
+    const found = await walkEntry(folder, parts.slice(i));
+    if (found) {
+      return found;
+    }
+  }
+  return null;
+}
+
 async function resolveSrcFolder(path) {
   const trimmed = String(path || "").trim();
   if (!trimmed) {
@@ -11306,7 +11441,7 @@ async function withLayerTexts(master, layerName, required, names, task, save) {
     const texts = isTextLayer(layer) ? [layer] : collectTextLayers(layer);
     const result = await task(master, texts);
     if (save && texts.length) {
-      await master.save();
+      await saveMasterDocument(master);
     }
     return result;
   }
@@ -11329,7 +11464,7 @@ async function withLayerTexts(master, layerName, required, names, task, save) {
     }
   }
   if (save) {
-    await master.save();
+    await saveMasterDocument(master);
   }
   return result;
 }
@@ -11876,7 +12011,7 @@ async function addTextLayerToMaster(master, required, names, text) {
       frame.left + (frameW - b.width) / 2 - b.left,
       frame.top + frameH * 0.15 - b.top,
     );
-    await master.save();
+    await saveMasterDocument(master);
   }, "新增文字");
   return newName;
 }
@@ -12480,7 +12615,7 @@ async function duplicateLayerInMaster(master, layerName, required, names) {
         { synchronousExecution: true },
       );
     }
-    await master.save();
+    await saveMasterDocument(master);
   }, "複製圖層");
   return newName;
 }
@@ -12641,8 +12776,8 @@ document.querySelectorAll("[data-tab]").forEach((button) => {
 function updateModuleFolderLabel() {
   const label = document.getElementById("module-folder-label");
   label.textContent = moduleStore.folder
-    ? `module.json：${moduleStore.folder.nativePath}`
-    : "module.json：尚未選擇資料夾（儲存時會詢問）";
+    ? `資料夾：${moduleStore.folder.nativePath}`
+    : "資料夾：尚未選擇（儲存時會詢問）";
 }
 
 onModuleStoreChanged(updateModuleFolderLabel);
