@@ -2899,10 +2899,36 @@
 
       <!-- 延伸Demo尺寸：要產出幾組新尺寸（下面各填寬高）；無Demo：要產出幾個版型（只填數字） -->
       <div class="prompt-field" id="prompt-extend-fields" style="display: none">
+        <!-- 情境一：先填要產出的尺寸、按確認，才出現 layout 組數 -->
+        <div id="prompt-target-box" class="prompt-field">
+          <span class="prompt-label">要產出的尺寸</span>
+          <div class="prompt-inline">
+            <span class="prompt-unit">寬</span>
+            <input
+              id="prompt-target-w"
+              class="prompt-input prompt-input-size"
+              type="number"
+              min="1"
+            />
+            <span class="prompt-unit">px　高</span>
+            <input
+              id="prompt-target-h"
+              class="prompt-input prompt-input-size"
+              type="number"
+              min="1"
+            />
+            <span class="prompt-unit">px</span>
+            <sp-button id="btn-prompt-target-confirm" size="s" variant="secondary"
+              >確認</sp-button
+            >
+          </div>
+        </div>
+        <div id="prompt-count-box" class="prompt-field">
         <span class="prompt-label" id="prompt-count-title"
-          >要產出的版型（新尺寸組數，_1 固定是 Demo 原版）</span
+          >要產出的版型數量</span
         >
         <div class="prompt-inline">
+          <span class="prompt-unit" id="prompt-count-prefix">layout:</span>
           <input
             id="prompt-variant-count"
             class="prompt-input prompt-input-size"
@@ -2917,8 +2943,10 @@
               ▼
             </button>
           </div>
+          <span class="prompt-unit" id="prompt-count-suffix">組</span>
         </div>
         <div class="prompt-size-list" id="prompt-size-list"></div>
+        </div>
       </div>
 
       <!-- 方案一、二：圖層對照（方案三沒有 Demo 圖，不用） -->

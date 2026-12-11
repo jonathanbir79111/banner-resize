@@ -86,59 +86,47 @@
     return Number.isInteger(n) && n > 0 ? n : null;
   }
 
-  // ----- 情境一（延伸Demo圖尺寸）：要產出的版型數量 → 每組寬高欄位 -----
+  // ----- 情境一（延伸Demo圖尺寸）：先填要產出的尺寸、按確認 → 出現「layout: N 組」 -----
+  // 每組都是同一個新尺寸、不同排法，名稱「寬x高_1」～「寬x高_N」（Demo 原版不產）
 
   const countInput = $("prompt-variant-count");
   const sizeList = $("prompt-size-list");
-  let sizeRows = [];
+  const targetW = $("prompt-target-w");
+  const targetH = $("prompt-target-h");
+  let targetConfirmed = false;
 
   function readCount() {
     const n = parseInt(countInput.value, 10);
     return Number.isFinite(n) ? Math.min(Math.max(n, 0), MAX_VARIANTS) : 0;
   }
 
+  function confirmedTarget() {
+    const w = positiveInt(targetW);
+    const h = positiveInt(targetH);
+    return targetConfirmed && w && h ? { w, h } : null;
+  }
+
+  // 情境一：列出會產出的 layout 名稱
   function renderSizeRows() {
-    // 無Demo只要數量，不用各組寬高
-    const count = currentPlan().key === "extend" ? readCount() : 0;
-    // 保留已填的值
-    const kept = sizeRows.map((row) => ({ w: row.w.value, h: row.h.value }));
     sizeList.innerHTML = "";
-    sizeRows = [];
-    for (let i = 0; i < count; i++) {
-      const row = document.createElement("div");
-      row.className = "prompt-size-row";
-      const label = document.createElement("span");
-      label.className = "prompt-size-label";
-      label.textContent = `_${i + 2}`; // _1 是 Demo 原版，新尺寸從 _2 開始
-      // 順序跟「寬x高」一樣：先寬、再高
-      const w = makeNumberInput(kept[i] ? kept[i].w : "");
-      const h = makeNumberInput(kept[i] ? kept[i].h : "");
-      row.appendChild(label);
-      row.appendChild(textSpan("寬"));
-      row.appendChild(w);
-      row.appendChild(textSpan("px　高"));
-      row.appendChild(h);
-      row.appendChild(textSpan("px"));
+    const target = currentPlan().key === "extend" ? confirmedTarget() : null;
+    if (!target) {
+      return;
+    }
+    for (let i = 1; i <= readCount(); i++) {
+      const row = document.createElement("span");
+      row.className = "prompt-hint";
+      row.textContent = `${target.w}x${target.h}_${i}`;
       sizeList.appendChild(row);
-      sizeRows.push({ row, h, w });
     }
   }
 
-  function makeNumberInput(value) {
-    const input = document.createElement("input");
-    input.type = "number";
-    input.min = "1";
-    input.className = "prompt-input prompt-input-size";
-    input.value = value;
-    input.addEventListener("input", () => input.classList.remove("is-invalid"));
-    return input;
-  }
-
-  function textSpan(text) {
-    const span = document.createElement("span");
-    span.className = "prompt-unit";
-    span.textContent = text;
-    return span;
+  function applyCountBox() {
+    const key = currentPlan().key;
+    // 情境一要先確認尺寸才出現組數；情境三一直顯示
+    $("prompt-count-box").style.display =
+      key === "nodemo" || (key === "extend" && confirmedTarget()) ? "" : "none";
+    renderSizeRows();
   }
 
   function stepCount(delta) {
@@ -154,10 +142,35 @@
     if (digits !== countInput.value) {
       countInput.value = digits;
     }
+    countInput.classList.remove("is-invalid");
     renderSizeRows();
   });
   $("prompt-count-up").addEventListener("click", () => stepCount(1));
   $("prompt-count-down").addEventListener("click", () => stepCount(-1));
+
+  [targetW, targetH].forEach((input) =>
+    input.addEventListener("input", () => {
+      input.classList.remove("is-invalid");
+      renderSizeRows(); // 已確認過就跟著更新名稱
+    }),
+  );
+
+  $("btn-prompt-target-confirm").addEventListener("click", () => {
+    setError("");
+    const w = positiveInt(targetW);
+    const h = positiveInt(targetH);
+    targetW.classList.toggle("is-invalid", !w);
+    targetH.classList.toggle("is-invalid", !h);
+    if (!w || !h) {
+      setError("要產出的尺寸，寬、高要填大於 0 的整數");
+      return;
+    }
+    targetConfirmed = true;
+    if (!readCount()) {
+      countInput.value = "1";
+    }
+    applyCountBox();
+  });
 
   // ----- 依方案顯示欄位 -----
 
@@ -167,11 +180,14 @@
     $("prompt-size-title").textContent =
       key === "nodemo" ? "需要的尺寸" : "Demo 圖尺寸";
     $("prompt-extend-fields").style.display = key === "same" ? "none" : "";
+    $("prompt-target-box").style.display = key === "extend" ? "" : "none";
     $("prompt-count-title").textContent =
       key === "nodemo"
         ? "要產出的版型數量（0 = 採用最相近模組的所有排法）"
-        : "要產出的版型（新尺寸組數，_1 固定是 Demo 原版）";
-    renderSizeRows();
+        : "要產出幾組 layout（同一個尺寸、不同排法）";
+    $("prompt-count-prefix").style.display = key === "extend" ? "" : "none";
+    $("prompt-count-suffix").style.display = key === "extend" ? "" : "none";
+    applyCountBox();
     // 方案三沒有 Demo 圖，不用圖層對照
     $("prompt-layer-fields").style.display = key === "nodemo" ? "none" : "";
     $("prompt-attach-hint").textContent =
@@ -290,45 +306,55 @@
     ].join("\n");
   }
 
-  function buildExtend(name, w, h, sizes) {
+  // target：要產出的尺寸 {w, h}；count：要幾組 layout（同尺寸、不同排法）
+  function buildExtend(name, w, h, target, count) {
+    const size = `${target.w}x${target.h}`;
     return [
       "我有一個 Banner Resize 外掛，需要你依照附件的 Demo 圖產生一段「模組 JSON」，我會直接匯入外掛。",
-      "Demo 圖的尺寸跟需要的尺寸不同：請先量出 Demo 圖原本的排版（_1），再把同一組圖層重新排進新的尺寸（_2 之後）。",
+      `Demo 圖的尺寸跟需要的尺寸不同：請先量出 Demo 圖的排版（只用來量圖層大小比例，不用輸出），再把同一組圖層重新排進新尺寸 ${size}，做出 ${count} 組不同的 layout。`,
       "",
       "## 一、基本資料",
       `- 模組名稱（name）：${name}`,
       `- Demo 圖尺寸：寬 ${w} px、高 ${h} px`,
-      "- 要產出的版型：",
-      `  - _1：Demo 圖原版排版，outputDocument："${w}x${h}_1"`,
-      ...sizes.map(
-        (size, i) =>
-          `  - _${i + 2}：寬 ${size.w} px、高 ${size.h} px，outputDocument："${size.w}x${size.h}_${i + 2}"`,
+      `- 要產出的版型：寬 ${target.w} px、高 ${target.h} px`,
+      `- layout 產出 ${count} 組如下：`,
+      ...Array.from(
+        { length: count },
+        (_, i) =>
+          `  - _${i + 1}：寬 ${target.w} px、高 ${target.h} px，outputDocument："${size}_${i + 1}"`,
       ),
+      ...(count > 1
+        ? [`- 這 ${count} 組要是明顯不同的排法，排版依照業界（Google、Facebook、社群貼文）的排法做變化。`]
+        : ["- 排版依照業界（Google、Facebook、社群貼文）的排法。"]),
       "- outputDocument 一律是「寬x高_編號」（x 是小寫英文字母），完全照上面的字串，不要在前面加底線、不要把編號放前面、不要加模組名稱。",
       '- 每個版型都要寫自己的 "width"、"height"（該版型的畫布尺寸）。',
       "",
       "## 二、圖層對照（名稱大小寫要完全一樣）",
       ...layerMapLines(),
       "",
-      ...measureRules("## 三、量測規則（只用在 _1）"),
+      ...measureRules("## 三、量測規則（只用在 Demo 圖）"),
       "",
       ...layerRules(),
       "",
-      "## 五、新尺寸的排版規則（_2 之後）",
+      "## 五、新尺寸的排版規則（每一組 layout）",
       "1. 依新尺寸的寬高比套用常見排法（參考 Google 多媒體廣告、Facebook／Instagram 動態廣告、Threads、痞客邦等網站廣告）：",
       "   - 超寬橫幅（寬 ÷ 高 ≥ 3，例如 728x90）：Logo → 主標題 → 主視覺 → 標章，由左到右排成一列，垂直置中。",
       "   - 寬橫幅（約 1.6～3，例如 1200x500）：左右分欄，主視覺佔一側約一半寬、上下貼齊；另一側由上到下放 Logo、主標題、標章，垂直置中。",
       "   - 近方形（約 0.8～1.6，例如 1080x1080）：圖上字下，或主視覺放大、文字放留白處。",
       "   - 直式（≤ 0.8，例如 300x600）：由上到下 Logo → 主標題 → 主視覺 → 標章。",
-      "2. 每個圖層的寬高比要跟 _1 一樣（誤差 2% 以內），只能等比放大縮小。",
+      ...(count > 1
+        ? ["   - 多組時：第 1 組用上面最標準的排法，其他組換左右對調、主視覺大小、文字位置等變化，不要只是微調位置。"]
+        : []),
+      "2. 每個圖層的寬高比要跟 Demo 圖量到的一樣（誤差 2% 以內），只能等比放大縮小。",
       "3. 基準倍率 = min(新寬 ÷ Demo 寬, 新高 ÷ Demo 高)；文字和 Logo 不要小於基準倍率的 0.9 倍。",
       "4. 除了 $BG 和 $KV，所有圖層離畫布四邊至少 4%，也不能超出畫布；需要時 $KV 可以超出畫布邊緣（x、y 可以是負數）。",
       "5. 文字和 Logo 互相不重疊，也不壓在 $KV 主體上；小標章可以疊在 $KV 邊緣。",
       "",
       "## 六、輸出格式",
-      "1. 先列一張表：每個版型、每個圖層的 x, y, 寬, 高（px），以及寬高比是否跟 _1 一致。",
-      "2. 每個新版型用一句話說明排法。",
-      "3. 再輸出「一個」JSON 程式碼區塊（純 JSON，不要註解、不要省略、不要用「…」）：",
+      "1. 先列一張表：Demo 圖量到的每個圖層 x, y, 寬, 高（px）。",
+      "2. 再列一張表：每組 layout、每個圖層的 x, y, 寬, 高（px），以及寬高比是否跟 Demo 圖一致。",
+      "3. 每組 layout 用一句話說明排法。",
+      "4. 再輸出「一個」JSON 程式碼區塊（純 JSON，不要註解、不要省略、不要用「…」）：",
       ...jsonSkeleton(
         "Demo 寬",
         "Demo 高",
@@ -426,45 +452,16 @@
       errors.push("尺寸的寬、高要填大於 0 的整數");
     }
 
-    const sizes = [];
-    const first = 2; // 延伸Demo尺寸：_1 是 Demo 原版
+    let target = null;
     if (key === "extend") {
-      if (!readCount()) {
+      target = confirmedTarget();
+      if (!target) {
+        targetW.classList.toggle("is-invalid", !positiveInt(targetW));
+        targetH.classList.toggle("is-invalid", !positiveInt(targetH));
+        errors.push("請填要產出的尺寸並按「確認」");
+      } else if (!readCount()) {
         countInput.classList.add("is-invalid");
-        errors.push("要產出的版型至少 1 組");
-      }
-      const seen = new Map();
-      if (w && h) {
-        seen.set(`${w}x${h}`, "Demo 圖");
-      }
-      let emptyRow = false;
-      sizeRows.forEach((row, i) => {
-        const rh = positiveInt(row.h);
-        const rw = positiveInt(row.w);
-        if (!rh) {
-          row.h.classList.add("is-invalid");
-        }
-        if (!rw) {
-          row.w.classList.add("is-invalid");
-        }
-        if (!rh || !rw) {
-          emptyRow = true;
-          return;
-        }
-        const sizeKey = `${rw}x${rh}`;
-        if (seen.has(sizeKey)) {
-          row.h.classList.add("is-invalid");
-          row.w.classList.add("is-invalid");
-          errors.push(
-            `_${i + first} 的尺寸（${sizeKey}）跟 ${seen.get(sizeKey)} 重複`,
-          );
-          return;
-        }
-        seen.set(sizeKey, `_${i + first}`);
-        sizes.push({ w: rw, h: rh });
-      });
-      if (emptyRow) {
-        errors.push("每組尺寸的寬、高都要填大於 0 的整數");
+        errors.push("layout 至少 1 組");
       }
     }
     if (key !== "nodemo" && !layerMapLines().length) {
@@ -486,7 +483,7 @@
       key === "same"
         ? buildSame(name, w, h)
         : key === "extend"
-          ? buildExtend(name, w, h, sizes)
+          ? buildExtend(name, w, h, target, readCount())
           : buildNoDemo(name, w, h, readCount());
     $("prompt-output").value = `${text}\n\n${downloadInstruction(name)}`;
     $("prompt-output-section").style.display = "";
@@ -531,6 +528,5 @@
     }
   });
 
-  renderSizeRows();
   applyPlanFields();
 })();
