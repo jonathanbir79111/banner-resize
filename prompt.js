@@ -1,4 +1,4 @@
-// ---------- 最上方導覽：Resize面板／Prompt／工具 ----------
+// ---------- 最上方導覽：Resize面板／Prompt模板／工具 ----------
 //
 // Prompt 分頁：把「Banner Resize下Prompt公版.docx」做成填單，選方案、填資料後產生可複製的 prompt。
 //   情境一 延伸Demo圖尺寸、情境二 1:1還原Demo圖、情境三 無Demo延伸尺寸（下拉順序＝PLANS 順序，邏輯看 key）

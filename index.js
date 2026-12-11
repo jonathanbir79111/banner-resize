@@ -2599,7 +2599,7 @@ async function layoutSmartByPercents(layer, canvasW, canvasH, spec, name) {
 }
 
 // 等比放進框內（見 fitInFrame），框外不會超出；frame 為畫布（工作區域或整份文件）的像素範圍
-async function layoutInFrame(layer, frame, spec, name) {
+async function layoutInFrame(layer, frame, spec, name, overflow = null) {
   if (spec.hidden) {
     // 這個樣板隱藏的圖層：產出時關掉眼睛，不排版
     try {
@@ -2625,7 +2625,8 @@ async function layoutInFrame(layer, frame, spec, name) {
   }
   const canvasW = frame.right - frame.left;
   const canvasH = frame.bottom - frame.top;
-  const src = boundsBox(layer);
+  // overflow：圖層超出原稿畫布的部分（$BG 外圍的描邊等），只用畫布內那塊算大小和位置
+  const src = visibleBoxOf(boundsBox(layer), overflow);
   const aspectPercent = (src.height / src.width) * (canvasW / canvasH);
   const rect = fitInFrame(name, spec, aspectPercent);
   const scale = (canvasW * rect.width) / 100 / src.width;
@@ -2646,7 +2647,7 @@ async function layoutInFrame(layer, frame, spec, name) {
     await scaleLayerUniform(layer, Math.max(scale, 0.01));
   }
 
-  const fitted = boundsBox(layer);
+  const fitted = visibleBoxOf(boundsBox(layer), overflow);
   await translateLayer(
     layer,
     frame.left + (canvasW * rect.left) / 100 - fitted.left,
@@ -2718,34 +2719,45 @@ async function rotateLayer(layer, degrees) {
   );
 }
 
-async function applyResizeVariantLayout(doc, variant, canvasW, canvasH) {
+async function applyResizeVariantLayout(doc, variant, canvasW, canvasH, options = {}) {
   const names = withExtraNames(MCD_SMART_LAYER_NAMES, dollarLayerNames(doc));
   // PSD 有哪些 $ 圖層就排哪些（不要求六個都有）
   const layers = requireMcdSmartLayers(doc, [], names);
+  // 樣板裡的設定（名稱不分大小寫、舊名也算，例如 $LOGO／$Logo）
+  const specOf = (name) => {
+    if (variant.elements[name]) {
+      return variant.elements[name];
+    }
+    const key = Object.keys(variant.elements).find((item) => sameLayerName(item, name));
+    return key ? variant.elements[key] : null;
+  };
 
-  if (layers.$BG && variant.elements.$BG) {
-    await layoutSmartByPercents(
+  const bgSpec = specOf("$BG");
+  if (layers.$BG && bgSpec) {
+    await layoutInFrame(
       layers.$BG,
-      canvasW,
-      canvasH,
-      variant.elements.$BG,
+      { left: 0, top: 0, right: canvasW, bottom: canvasH },
+      bgSpec,
       "$BG",
+      options.bgOverflow || null,
     );
   } else if (layers.$BG) {
     await layoutObjectFitCover(layers.$BG, canvasW, canvasH);
   }
 
   for (const name of names.filter((item) => item !== "$BG")) {
-    if (!layers[name] || !variant.elements[name]) {
-      continue; // PSD 沒有這個圖層，或還沒設定位置的新增文字維持原位
+    if (!layers[name]) {
+      continue; // PSD 沒有這個圖層
     }
-    await layoutSmartByPercents(
-      layers[name],
-      canvasW,
-      canvasH,
-      variant.elements[name],
-      name,
-    );
+    let spec = specOf(name);
+    if (!spec) {
+      if (/^\$TEXT\d+$/i.test(name)) {
+        continue; // 還沒設定位置的新增文字維持原位
+      }
+      // 樣板沒有設定的圖層（例如真實素材多了 $URL）：預覽看不到，產出也隱藏，不會原尺寸蓋在畫面上
+      spec = { hidden: true };
+    }
+    await layoutSmartByPercents(layers[name], canvasW, canvasH, spec, name);
   }
 }
 
@@ -3664,9 +3676,52 @@ async function buildResizeVariantDocument(
     }
     app.activeDocument = newDoc;
   }
-  await applyResizeVariantLayout(newDoc, variant, canvasW, canvasH);
+  await applyResizeVariantLayout(newDoc, variant, canvasW, canvasH, {
+    bgOverflow: canvasOverflowOf(master, sourceLayers.$BG),
+  });
   await rasterizeBlackedOutLayers(newDoc, master);
   return newDoc;
+}
+
+// 圖層超出原稿畫布的比例（佔圖層寬高的幾成）：$BG 常比畫布大一圈（例如外圍有描邊），
+// 排版時只拿畫布內看得到的那塊去滿版，畫布外的描邊不會被縮進新尺寸。沒有超出回傳 null
+function canvasOverflowOf(doc, layer) {
+  if (!doc || !layer) {
+    return null;
+  }
+  try {
+    const b = readLayerBounds(layer);
+    const w = b.right - b.left;
+    const h = b.bottom - b.top;
+    const docW = unitNumber(doc.width);
+    const docH = unitNumber(doc.height);
+    if (!(w > 0 && h > 0 && docW > 0 && docH > 0)) {
+      return null;
+    }
+    const overflow = {
+      left: Math.max(0, -b.left) / w,
+      top: Math.max(0, -b.top) / h,
+      right: Math.max(0, b.right - docW) / w,
+      bottom: Math.max(0, b.bottom - docH) / h,
+    };
+    const any = overflow.left + overflow.top + overflow.right + overflow.bottom > 0;
+    const sane = overflow.left + overflow.right < 0.9 && overflow.top + overflow.bottom < 0.9;
+    return any && sane ? overflow : null;
+  } catch (_error) {
+    return null;
+  }
+}
+
+// 只算圖層裡「畫布內」那塊的範圍（overflow 見 canvasOverflowOf）
+function visibleBoxOf(box, overflow) {
+  if (!overflow) {
+    return box;
+  }
+  const width = Math.max(box.width * (1 - overflow.left - overflow.right), 1);
+  const height = Math.max(box.height * (1 - overflow.top - overflow.bottom), 1);
+  const left = box.left + box.width * overflow.left;
+  const top = box.top + box.height * overflow.top;
+  return { left, top, right: left + width, bottom: top + height, width, height };
 }
 
 // 產出的文件裡，「psd調黑」的圖層點陣化（含圖層樣式）：只剩黑色像素，打開 PSD 也看不到原圖
@@ -3964,6 +4019,17 @@ async function exportLayerPreviewPng(master, layer, file, name, prepare) {
     if (!(b.right - b.left >= 1 && b.bottom - b.top >= 1)) {
       // DOM 讀不到時改用 batchPlay 直接向 Photoshop 查詢
       b = (await readLayerBoundsByIds(temp.id, copy.id)) || b;
+    }
+    if (name === "$BG") {
+      // 背景只取畫布內看得到的部分（畫布外的描邊等不算），跟產出一致
+      const docW = unitNumber(temp.width);
+      const docH = unitNumber(temp.height);
+      b = {
+        left: Math.max(b.left, 0),
+        top: Math.max(b.top, 0),
+        right: docW > 0 ? Math.min(b.right, docW) : b.right,
+        bottom: docH > 0 ? Math.min(b.bottom, docH) : b.bottom,
+      };
     }
     const rawWidth = b.right - b.left;
     const rawHeight = b.bottom - b.top;
@@ -9721,7 +9787,19 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
           state.variantIndex = 0;
         }
       },
-      afterChange: renderAll,
+      afterChange: () => {
+        renderAll();
+        // 視窗關掉之後再重新載入目前模組的預覽（跟重新選一次模組一樣）：
+        // 視窗開著時重畫，預覽有時只剩白底，要切別的模組再切回來才會出現
+        whenDialogsClosed().then(() => {
+          setTimeout(() => {
+            const template = currentTemplate();
+            if (template) {
+              loadTemplateSource(template);
+            }
+          }, 0);
+        });
+      },
       deletedMessage: (template) => `已刪除模組「${template.name}」`,
       // 照視窗裡的順序重排「選擇模組」，目前選的模組維持選取
       reorder: (items) => {
@@ -10137,7 +10215,7 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
     // 沒勾任何模組：只產出目前選的樣板
     const only = currentVariant();
     if (!only) {
-      await app.showAlert("請先選擇要產出的 Resize 樣板，或勾選要產出的模組。");
+      await app.showAlert("請先選擇要下載的 layout，或勾選要下載的尺寸。");
       return;
     }
     const source = activeRealMaterial() || (await ensureMasterOpen(false));
