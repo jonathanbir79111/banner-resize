@@ -1073,6 +1073,10 @@
         width: 100%;
       }
 
+      .prompt-input-name {
+        width: 120px;
+      }
+
       .prompt-input-size {
         width: 80px;
       }
@@ -1098,6 +1102,31 @@
         min-width: 0;
         line-height: 12px;
         font-size: 9px;
+      }
+
+      .prompt-layer-checks {
+        display: flex;
+        flex-direction: row;
+        flex-wrap: wrap;
+        gap: 4px 12px;
+        margin-bottom: 8px;
+      }
+
+      .prompt-layer-check {
+        display: flex;
+        flex-direction: row;
+        align-items: center;
+        font-size: 12px;
+        color: #ffffff;
+        white-space: nowrap;
+      }
+
+      .prompt-layer-check span {
+        color: #ffffff;
+      }
+
+      .prompt-layer-check input {
+        margin: 0 4px 0 0;
       }
 
       .prompt-size-list {
@@ -1181,6 +1210,83 @@
         display: none;
       }
 
+      .excel-sizes-dialog-body {
+        position: relative;
+        min-width: 340px;
+        max-height: 480px;
+        overflow-y: auto;
+        padding-top: 4px;
+      }
+
+      .excel-sizes-title-row {
+        display: flex;
+        flex-direction: row;
+        align-items: center;
+        justify-content: space-between;
+        margin-bottom: 4px;
+      }
+
+      .excel-sizes-title {
+        font-size: 14px;
+        font-weight: bold;
+        color: #ffffff;
+      }
+
+      /* 像視窗右上角的關閉鈕：貼齊右上角，滑過變紅 */
+      .excel-sizes-close {
+        position: absolute;
+        top: 0;
+        right: 0;
+        width: 32px;
+        height: 24px;
+        padding: 0;
+        border: none;
+        border-radius: 0;
+        background: transparent;
+        color: #dddddd;
+        font-size: 13px;
+        line-height: 24px;
+        text-align: center;
+      }
+
+      .excel-sizes-close:hover {
+        background: #e81123;
+        color: #ffffff;
+      }
+
+      .excel-sizes-head-row {
+        display: flex;
+        flex-direction: row;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        margin-top: 12px;
+        margin-bottom: 4px;
+      }
+
+      .excel-sizes-head-row .excel-sizes-head {
+        margin: 0;
+      }
+
+      .excel-sizes-head {
+        margin-top: 12px;
+        margin-bottom: 4px;
+        font-size: 13px;
+        font-weight: bold;
+        color: #ffffff;
+      }
+
+      .excel-sizes-item {
+        padding-left: 12px;
+        font-size: 12px;
+        line-height: 20px;
+        color: #e8e8e8;
+      }
+
+      .excel-sizes-item.is-empty {
+        color: #999999;
+      }
+
       .prompt-divider {
         width: 100%;
         border-bottom: 1px solid #0d66d0;
@@ -1236,6 +1342,30 @@
         </div>
 
         <!-- 真實素材缺少圖層：每個缺的圖層可選一個檔案，按「套用」後放進真實素材 -->
+        <!-- 上傳 Excel 後：Excel 中的尺寸跟現有尺寸模組比對（見 excelsizes.js） -->
+        <dialog id="excel-sizes-dialog">
+          <div class="dialog-body excel-sizes-dialog-body">
+            <button
+              type="button"
+              class="excel-sizes-close"
+              id="btn-excel-sizes-close"
+              title="關閉"
+            >
+              ✕
+            </button>
+            <div class="excel-sizes-title-row">
+              <span class="excel-sizes-title">excel中尺寸：</span>
+            </div>
+            <span class="prompt-hint" id="excel-sizes-file"></span>
+            <div id="excel-sizes-sheet-box" style="display: none">
+              <sp-picker id="excel-sizes-sheet" size="s" style="width: 100%">
+                <sp-menu slot="options"></sp-menu>
+              </sp-picker>
+            </div>
+            <div id="excel-sizes-body"></div>
+          </div>
+        </dialog>
+
         <dialog id="missing-layers-dialog">
           <div class="dialog-body" style="min-width: 360px">
             <p class="dialog-text">真實素材缺少以下圖層，請上傳缺少的圖層</p>
@@ -1298,6 +1428,23 @@
           <div class="picker-title-row">
             <span class="picker-title">選擇尺寸</span>
             <div class="title-buttons">
+              <button
+                type="button"
+                class="small-btn"
+                data-role="btn-view-excel-sizes"
+                style="display: none"
+                title="再看一次 Excel 尺寸跟現有尺寸模組的比對結果"
+              >
+                查看尺寸模組
+              </button>
+              <button
+                type="button"
+                class="small-btn"
+                data-role="btn-upload-excel"
+                title="選擇 Brief 的 .xlsx，讀出「尺寸」欄的所有尺寸，跟現有尺寸模組比對"
+              >
+                上傳excel
+              </button>
               <button
                 type="button"
                 class="small-btn"
@@ -2867,7 +3014,7 @@
       </div>
 
       <div class="prompt-field">
-        <span class="prompt-label">模組名稱</span>
+        <span class="prompt-label" id="prompt-name-label">模組名稱</span>
         <input
           id="prompt-module-name"
           class="prompt-input prompt-input-wide"
@@ -2876,9 +3023,32 @@
         />
       </div>
 
+      <!-- 情境三：要新建幾組尺寸（下面各填寬高；從「查看尺寸模組」帶過來會自動填好） -->
+      <div class="prompt-field" id="prompt-size-count-field" style="display: none">
+        <span class="prompt-label">尺寸數量</span>
+        <div class="prompt-inline">
+          <input
+            id="prompt-size-count"
+            class="prompt-input prompt-input-size"
+            type="text"
+            value="1"
+          />
+          <div class="prompt-step-btns">
+            <button type="button" class="small-btn" id="prompt-size-count-up">
+              ▲
+            </button>
+            <button type="button" class="small-btn" id="prompt-size-count-down">
+              ▼
+            </button>
+          </div>
+          <span class="prompt-unit">組</span>
+        </div>
+      </div>
+
       <div class="prompt-field">
         <span class="prompt-label" id="prompt-size-title">Demo 圖尺寸</span>
-        <div class="prompt-inline">
+        <div class="prompt-size-list" id="prompt-nodemo-size-list" style="display: none"></div>
+        <div class="prompt-inline" id="prompt-size-single">
           <span class="prompt-unit">寬</span>
           <input
             id="prompt-size-w"
@@ -2951,6 +3121,8 @@
 
       <!-- 方案一、二：圖層對照（方案三沒有 Demo 圖，不用） -->
       <div class="prompt-field" id="prompt-layer-fields">
+        <span class="prompt-label">請勾選會出現的圖層：</span>
+        <div class="prompt-layer-checks" id="prompt-layer-checks"></div>
         <span class="prompt-label"
           >圖層對照（每行一個；把【】換成 Demo
           圖裡對應的那一塊，沒有就寫「無」）</span
@@ -3040,5 +3212,6 @@
     </dialog>
     <script src="index.js"></script>
     <script src="prompt.js"></script>
+    <script src="excelsizes.js"></script>
   </body>
 </html>

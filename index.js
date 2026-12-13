@@ -8960,10 +8960,17 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
         // 之前匯入、還沒設樣板 PSD 的模組：這次開面板第一次選到時問一次
         state.offeredMaster = state.offeredMaster || new WeakSet();
         if (!state.offeredMaster.has(template)) {
-          state.offeredMaster.add(template);
+          // 其他也還沒有樣板 PSD 的模組一起問（例如一次匯入好幾個），選一次套用到全部
+          const missing = templates().filter(
+            (item) =>
+              item === template ||
+              (!item.source && !item.builtin && item.values.variants.length &&
+                !state.offeredMaster.has(item)),
+          );
+          missing.forEach((item) => state.offeredMaster.add(item));
           setTimeout(() => {
             if (currentTemplate() === template && !template.source) {
-              offerImportMaster(template);
+              offerImportMaster(missing);
             }
           }, 0);
         }
@@ -9180,12 +9187,16 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
       `已新增模組 ${names}${note}。這個模組沒有樣板 PSD，請按「上傳真實素材」預覽與產出`,
       `成功新增 ${imported.length} 個模組`,
     );
-    await offerImportMaster(currentTemplate());
+    // 一次匯入好幾個模組：問一次，選的方式套用到全部（不然只有最後一個有樣板 PSD，其他預覽都空白）
+    await offerImportMaster(imported);
   }
 
   // 匯入的模組沒有樣板 PSD：問要選現有 PSD 當母版、自動產生色塊示意 PSD，或略過
-  async function offerImportMaster(template) {
-    if (isApply || !template || template.source || template.builtin) {
+  // list：這次匯入的模組（一個或多個），選的方式套用到全部
+  async function offerImportMaster(list) {
+    const needs = (template) =>
+      template && !template.source && !template.builtin && templates().includes(template);
+    if (isApply || !(Array.isArray(list) ? list : [list]).some(needs)) {
       return;
     }
     const dialog = document.getElementById("import-master-dialog");
@@ -9194,11 +9205,17 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
     }
     // 別的跳窗（例如「編輯模組」）還開著時先等它關掉：兩個跳窗同時開會卡住，按鈕都沒反應
     await whenDialogsClosed();
-    if (template.source || !templates().includes(template)) {
-      return; // 等待期間已設定樣板或模組被刪掉
+    // 等待期間已設定樣板或模組被刪掉的不算
+    const pending = (Array.isArray(list) ? list : [list]).filter(needs);
+    if (!pending.length) {
+      return;
     }
+    const who =
+      pending.length === 1
+        ? `「${pending[0].name}」`
+        : `這次匯入的 ${pending.length} 個模組（${pending.map((t) => t.name).join("、")}）`;
     document.getElementById("import-master-text").textContent =
-      `「${template.name}」沒有樣板 PSD，預覽會是空白的。\n` +
+      `${who}沒有樣板 PSD，預覽會是空白的。${pending.length > 1 ? "下面的選擇會套用到全部。" : ""}\n` +
       `「上傳 PSD」：依 JSON 自動產生色塊樣板，並把你選的 PSD 當成真實素材（可隨時「取消真實素材」回到色塊樣板）。\n` +
       `「依 JSON 產生 PSD」：只產生色塊樣板（存在 module.json 同一個資料夾）。`;
     openDialogCount += 1;
@@ -9212,16 +9229,57 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
     }
     try {
       if (result === "pick") {
-        await attachPickedMaster(template);
+        await attachPickedMaster(pending);
       } else if (result === "build") {
-        await attachBuiltMaster(template);
+        await attachBuiltMasters(pending);
       }
     } catch (error) {
       await app.showAlert(`設定樣板 PSD 失敗：${describeModalError(error)}`);
     }
   }
 
-  async function bindTemplateMaster(template, doc, path) {
+  // 幫好幾個模組各產生一份色塊樣板 PSD；目前選的模組最後做、留著當母版，其他的存好就關掉
+  // 回傳成功的數量
+  async function attachBuiltMasters(list) {
+    const current = currentTemplate();
+    const ordered = list
+      .filter((template) => template !== current)
+      .concat(list.includes(current) ? [current] : []);
+    let folder = moduleStore.folder;
+    if (!folder) {
+      folder = await localFileSystem.getFolder();
+      if (!folder) {
+        return 0;
+      }
+    }
+    const failed = [];
+    let done = 0;
+    for (let i = 0; i < ordered.length; i++) {
+      const template = ordered[i];
+      if (template.source || !templates().includes(template)) {
+        continue;
+      }
+      setStatus(`依 JSON 產生 PSD 中…（${i + 1}／${ordered.length}）${template.name}`);
+      try {
+        await attachBuiltMaster(template, { folder, quiet: true });
+        done += 1;
+      } catch (error) {
+        failed.push(`「${template.name}」：${describeModalError(error)}`);
+      }
+    }
+    if (done) {
+      await persist(
+        `已幫 ${done} 個模組產生樣板 PSD${failed.length ? `，${failed.length} 個失敗` : ""}`,
+        "已設定樣板 PSD",
+      );
+    }
+    if (failed.length) {
+      await app.showAlert(`以下模組的樣板 PSD 沒產生成功：\n${failed.join("\n")}`);
+    }
+    return done;
+  }
+
+  async function bindTemplateMaster(template, doc, path, quiet = false) {
     const problem = mode.masterProblem(doc);
     if (problem) {
       throw new Error(problem);
@@ -9241,12 +9299,22 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
     refreshExtraNames();
     if (template === currentTemplate()) {
       await useTemplateMaster(doc, template);
+    } else {
+      // 不是目前選的模組：PSD 已存檔，先關掉，選到這個模組時會自動再開
+      try {
+        await runModal(() => closeDocumentQuietly(doc), "關閉樣板 PSD");
+      } catch (_error) {
+        // 關不掉就留著
+      }
     }
-    await persist(`「${template.name}」的樣板 PSD：${doc.name}`, "已設定樣板 PSD");
+    if (!quiet) {
+      await persist(`「${template.name}」的樣板 PSD：${doc.name}`, "已設定樣板 PSD");
+    }
   }
 
-  async function attachBuiltMaster(template) {
-    let folder = moduleStore.folder;
+  // options.folder：存放位置（沒給就用存取資料夾）；options.quiet：先不存 module.json（批次時最後一起存）
+  async function attachBuiltMaster(template, options = {}) {
+    let folder = options.folder || moduleStore.folder;
     if (!folder) {
       folder = await localFileSystem.getFolder();
       if (!folder) {
@@ -9262,18 +9330,18 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
     }
     setStatus("依 JSON 產生 PSD 中…");
     const doc = await whilePhotoshopBusy(() => buildMasterPsdFromJson(template, file));
-    await bindTemplateMaster(template, doc, file.nativePath);
+    await bindTemplateMaster(template, doc, file.nativePath, Boolean(options.quiet));
   }
 
   // 「上傳 PSD」：模組的樣板一律是依 JSON 產生的色塊 PSD；選的 PSD 當成真實素材（有「取消真實素材」，
   // 取消後回到色塊樣板），跟按「上傳真實素材」一樣
-  async function attachPickedMaster(template) {
+  async function attachPickedMaster(list) {
     const file = await localFileSystem.getFileForOpening({ types: ["psd", "psb"] });
     if (!file) {
       return;
     }
-    await attachBuiltMaster(template);
-    if (!template.source) {
+    const done = await attachBuiltMasters(list);
+    if (!done || !currentTemplate() || !currentTemplate().source) {
       return; // 色塊樣板沒產生（例如沒選資料夾）
     }
     await uploadRealMaterial(file);

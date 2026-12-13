@@ -29,6 +29,7 @@
     );
   });
   show("resize");
+  window.showMainTab = show; // 給 excelsizes.js 跳到 Prompt模板 用
 })();
 
 (function setupPromptBuilder() {
@@ -47,16 +48,33 @@
   const MAX_VARIANTS = 20;
 
   const LAYER_PLACEHOLDER = "【描述，或寫「無」】";
-  const DEFAULT_LAYER_MAP = [
-    "背景：$BG => ",
-    "Logo：$Logo => ",
-    "主標：$Headline => ",
-    "副標：$Subhead => ",
-    "主視覺：$KV => ",
-    "標籤／折扣標：$Badge => ",
-    "按鈕：$CTA => ",
-  ]
-    .map((line) => line + LAYER_PLACEHOLDER)
+  // 情境一、二「請勾選會出現的圖層」：順序＝勾選框順序＝圖層對照的行順序
+  //   check：勾選框旁的說明；line：圖層對照那一行的開頭；on：預設勾選
+  const LAYER_OPTIONS = [
+    { name: "$BG", check: "背景", line: "背景", on: true },
+    { name: "$Logo", check: "", line: "Logo", on: true },
+    { name: "$KV", check: "", line: "主視覺", on: true },
+    { name: "$Headline", check: "主標題", line: "主標", on: true },
+    { name: "$Subhead", check: "副標題", line: "副標" },
+    { name: "$CTA", check: "", line: "按鈕", on: true },
+    { name: "$Badge", check: "標籤/折扣", line: "標籤／折扣標" },
+    { name: "$Price", check: "售價", line: "售價" },
+    { name: "$PriceOld", check: "原價", line: "原價" },
+    { name: "$QR", check: "QR Code", line: "QR Code" },
+    { name: "$URL", check: "網址", line: "網址" },
+    { name: "$Prod", check: "商品去背圖", line: "商品去背圖" },
+  ];
+  const defaultLayerLine = (option) => `${option.line}：${option.name} => ${LAYER_PLACEHOLDER}`;
+  // 一行屬於哪個圖層（看「$名稱 =>」，大小寫不分）；不是勾選清單裡的回傳 null
+  function layerOfLine(line) {
+    const m = /(\$[A-Za-z0-9_]+)\s*=>/.exec(line);
+    if (!m) {
+      return null;
+    }
+    return LAYER_OPTIONS.find((option) => option.name.toLowerCase() === m[1].toLowerCase()) || null;
+  }
+  const DEFAULT_LAYER_MAP = LAYER_OPTIONS.filter((option) => option.on)
+    .map(defaultLayerLine)
     .join("\n");
 
   const menu = plan.querySelector("sp-menu");
@@ -72,6 +90,49 @@
 
   const layerMap = $("prompt-layer-map");
   layerMap.value = DEFAULT_LAYER_MAP;
+
+  // 勾選框：勾／取消時重排圖層對照（已填的描述保留；自己加的其他行留在最後）
+  const layerChecks = new Map();
+  LAYER_OPTIONS.forEach((option) => {
+    const label = document.createElement("label");
+    label.className = "prompt-layer-check";
+    const box = document.createElement("input");
+    box.type = "checkbox";
+    box.checked = Boolean(option.on);
+    box.addEventListener("change", syncLayerMapFromChecks);
+    label.appendChild(box);
+    const text = document.createElement("span");
+    text.style.color = "#ffffff"; // UXP 的 label 裡文字預設是灰的，直接指定白色
+    text.textContent = option.check ? `${option.name}(${option.check})` : option.name;
+    label.appendChild(text);
+    $("prompt-layer-checks").appendChild(label);
+    layerChecks.set(option.name, box);
+  });
+
+  function syncLayerMapFromChecks() {
+    const existing = new Map();
+    const others = [];
+    String(layerMap.value || "")
+      .split(/\r?\n/)
+      .forEach((line) => {
+        if (!line.trim()) {
+          return;
+        }
+        const option = layerOfLine(line);
+        if (option) {
+          if (!existing.has(option.name)) {
+            existing.set(option.name, line);
+          }
+        } else {
+          others.push(line);
+        }
+      });
+    const lines = LAYER_OPTIONS.filter((option) => layerChecks.get(option.name).checked).map(
+      (option) => existing.get(option.name) || defaultLayerLine(option),
+    );
+    layerMap.value = lines.concat(others).join("\n");
+    layerMap.classList.remove("is-invalid");
+  }
 
   function currentPlan() {
     const index =
@@ -172,6 +233,135 @@
     applyCountBox();
   });
 
+  // ----- 情境三（無Demo）：尺寸數量 → 每組寬高 -----
+
+  const sizeCountInput = $("prompt-size-count");
+  const noDemoList = $("prompt-nodemo-size-list");
+  let noDemoRows = [];
+
+  function readSizeCount() {
+    const n = parseInt(sizeCountInput.value, 10);
+    return Number.isFinite(n) ? Math.min(Math.max(n, 1), MAX_VARIANTS) : 1;
+  }
+
+  function makeNumberInput(value) {
+    const input = document.createElement("input");
+    input.type = "number";
+    input.min = "1";
+    input.className = "prompt-input prompt-input-size";
+    input.value = value;
+    input.addEventListener("input", () => input.classList.remove("is-invalid"));
+    return input;
+  }
+
+  function textSpan(text) {
+    const span = document.createElement("span");
+    span.className = "prompt-unit";
+    span.textContent = text;
+    return span;
+  }
+
+  function defaultModuleName(w, h) {
+    const rw = positiveInt(w);
+    const rh = positiveInt(h);
+    return rw && rh ? `${rw}x${rh}` : "";
+  }
+
+  // values：要填進去的尺寸 [{w, h, name?}]；沒給就保留已填的
+  // 每列：模組名稱（預設「寬x高」，改了寬高會跟著變，自己改過名稱就不動）＋寬＋高
+  function renderNoDemoRows(values) {
+    const kept =
+      values ||
+      noDemoRows.map((row) => ({ w: row.w.value, h: row.h.value, name: row.name.value, custom: row.custom }));
+    const count = readSizeCount();
+    noDemoList.innerHTML = "";
+    noDemoRows = [];
+    for (let i = 0; i < count; i++) {
+      const item = kept[i] || {};
+      const row = document.createElement("div");
+      row.className = "prompt-size-row";
+      const w = makeNumberInput(item.w ? String(item.w) : "");
+      const h = makeNumberInput(item.h ? String(item.h) : "");
+      const name = document.createElement("input");
+      name.type = "text";
+      name.className = "prompt-input prompt-input-name";
+      name.placeholder = "寬x高";
+      const entry = { w, h, name, custom: Boolean(item.custom) };
+      name.value = item.name || defaultModuleName(w, h);
+      name.addEventListener("input", () => {
+        name.classList.remove("is-invalid");
+        entry.custom = name.value.trim() !== "" && name.value.trim() !== defaultModuleName(w, h);
+      });
+      const syncName = () => {
+        if (!entry.custom) {
+          name.value = defaultModuleName(w, h);
+        }
+      };
+      w.addEventListener("input", syncName);
+      h.addEventListener("input", syncName);
+      row.appendChild(textSpan("模組名稱"));
+      row.appendChild(name);
+      row.appendChild(textSpan("寬"));
+      row.appendChild(w);
+      row.appendChild(textSpan("px　高"));
+      row.appendChild(h);
+      row.appendChild(textSpan("px"));
+      noDemoList.appendChild(row);
+      noDemoRows.push(entry);
+    }
+  }
+
+  function stepSizeCount(delta) {
+    sizeCountInput.value = String(Math.min(Math.max(readSizeCount() + delta, 1), MAX_VARIANTS));
+    renderNoDemoRows();
+  }
+
+  sizeCountInput.addEventListener("input", () => {
+    const digits = String(sizeCountInput.value).replace(/[^\d]/g, "");
+    if (digits !== sizeCountInput.value) {
+      sizeCountInput.value = digits;
+    }
+    if (digits) {
+      renderNoDemoRows();
+    }
+  });
+  $("prompt-size-count-up").addEventListener("click", () => stepSizeCount(1));
+  $("prompt-size-count-down").addEventListener("click", () => stepSizeCount(-1));
+
+  function selectPlan(key) {
+    const index = PLANS.findIndex((item) => item.key === key);
+    if (index < 0) {
+      return;
+    }
+    menu.querySelectorAll("sp-menu-item").forEach((item, i) => {
+      if (i === index) {
+        item.setAttribute("selected", "");
+      } else {
+        item.removeAttribute("selected");
+      }
+    });
+    plan.selectedIndex = index;
+    applyPlanFields();
+    // UXP 有時要等這一輪結束，下拉框裡才會顯示新的選項
+    setTimeout(() => {
+      if (plan.selectedIndex !== index) {
+        plan.selectedIndex = index;
+      }
+    }, 0);
+  }
+
+  // 從 Excel 比對視窗「新增到Prompt模板」：切到 Prompt模板、選情境三、帶入這些尺寸
+  window.openPromptNoDemo = (sizes) => {
+    if (typeof window.showMainTab === "function") {
+      window.showMainTab("prompt");
+    }
+    selectPlan("nodemo");
+    const list = (sizes || []).slice(0, MAX_VARIANTS);
+    sizeCountInput.value = String(Math.max(list.length, 1));
+    renderNoDemoRows(list);
+    $("prompt-output-section").style.display = "none";
+  };
+
   // ----- 依方案顯示欄位 -----
 
   function applyPlanFields() {
@@ -179,6 +369,15 @@
     // 方案三：一個尺寸（寬、高）＋要產出幾個版型（只填數字，0＝全部）
     $("prompt-size-title").textContent =
       key === "nodemo" ? "需要的尺寸" : "Demo 圖尺寸";
+    // 情境三：可以好幾組尺寸（尺寸數量 → 每組寬高）；模組名稱一律「寬x高」，名稱欄變成選填的補充
+    $("prompt-size-count-field").style.display = key === "nodemo" ? "" : "none";
+    noDemoList.style.display = key === "nodemo" ? "" : "none";
+    $("prompt-size-single").style.display = key === "nodemo" ? "none" : "";
+    // 情境三的模組名稱填在每組尺寸前面，上面這個欄位不用
+    $("prompt-name-label").parentNode.style.display = key === "nodemo" ? "none" : "";
+    if (key === "nodemo" && !noDemoRows.length) {
+      renderNoDemoRows();
+    }
     $("prompt-extend-fields").style.display = key === "same" ? "none" : "";
     $("prompt-target-box").style.display = key === "extend" ? "" : "none";
     $("prompt-count-title").textContent =
@@ -366,23 +565,30 @@
     ].join("\n");
   }
 
-  // count：要產出幾個版型；0＝採用最相近模組的所有版型
-  function buildNoDemo(name, w, h, count) {
+  // modules：[{ name, w, h }]；count：每個尺寸要產出幾個版型，0＝採用最相近模組的所有版型
+  function buildNoDemo(modules, count) {
+    const n = modules.length;
+    const first = modules[0];
+    const layoutText = count > 0 ? `${count} 個 layout` : "最相近模組的所有 layout";
     return [
       "我有一個 Banner Resize 外掛。附件 template_reference.json 是我現有的所有 Resize 樣板（每個模組有好幾種版型排法，位置都是 px，相對於各版型畫布）。",
-      count > 0
-        ? `這次沒有 Demo 圖、需要一個現有樣板裡沒有的新尺寸：請從現有樣板中找出尺寸比例最相近的模組，挑 ${count} 個版型的排法轉到新尺寸，產生一段「模組 JSON」，我會直接匯入外掛。`
-        : "這次沒有 Demo 圖、需要一個現有樣板裡沒有的新尺寸：請從現有樣板中找出尺寸比例最相近的模組，把它「所有」版型的排法轉到新尺寸，產生一段「模組 JSON」，我會直接匯入外掛。",
+      `這次沒有 Demo 圖，目前有 ${n} 個新尺寸模組需要新建，每個模組要 ${layoutText}。`,
+      `請幫我分別產出這 ${n} 個模組的 layout JSON，全部放在同一個 JSON 裡（我 import 這個 JSON 之後，面板中就會直接多出這 ${n} 個新的尺寸模組，名稱照我給的）。`,
       "",
       "## 一、基本資料",
-      `- 新尺寸：寬 ${w} px、高 ${h} px`,
-      `- 模組名稱（name）：${name}`,
-      `- 版型名稱（outputDocument）：一律「寬x高_編號」，從 _1 依序編號，例如 "${w}x${h}_1"、"${w}x${h}_2"…（x 是小寫英文字母）`,
+      `- 要新建的模組（共 ${n} 個，順序照下面）：`,
+      ...modules.map(
+        (m, i) =>
+          `  ${i + 1}. 模組名稱（name）："${m.name}"；尺寸 寬 ${m.w} px、高 ${m.h} px；版型 ${count > 0 ? `"${m.w}x${m.h}_1"～"${m.w}x${m.h}_${count}"` : `"${m.w}x${m.h}_1"、"${m.w}x${m.h}_2"…`}`,
+      ),
+      '- 模組名稱（"name"）完全照上面的字串，不要改、不要加字。',
+      "- 版型名稱（outputDocument）：一律「寬x高_編號」（用該模組的尺寸，不是模組名稱），每個模組各自從 _1 依序編號（x 是小寫英文字母），不要在前面加底線。",
+      "- 如果有兩個模組尺寸一樣，兩個都要輸出，但版型排法要不一樣。",
       count > 0
-        ? `- 要產出的版型數量：${count} 個（_1～_${count}）`
-        : "- 要產出的版型數量：採用模組的所有版型（有幾個就產幾個）",
+        ? `- 每個尺寸要產出的版型數量：${count} 個（_1～_${count}）`
+        : "- 每個尺寸要產出的版型數量：採用最相近模組的所有版型（有幾個就產幾個）",
       "",
-      "## 二、找最相近的模組",
+      "## 二、找最相近的模組（每個新尺寸各自找）",
       "1. 算新尺寸的寬高比 r = 寬 ÷ 高，再算每個模組的寬高比（用模組的 width、height）。",
       "2. 比例差 = |ln(r ÷ 模組寬高比)|，越小越相近。要看比例，不是只看寬或高相近。",
       "3. 先列出最相近的 3 個模組和它們的比例差。",
@@ -404,10 +610,30 @@
       `4. $BG 固定為 { "x": 0, "y": 0, "width": W }；所有數字取整數；${IMPORT_FIT_NOTE}`,
       "",
       "## 四、輸出格式",
-      "1. 先寫：採用哪個模組、比例差多少。",
-      "2. 列一張表：新版型名稱 ← 來源版型名稱，以及每個圖層的 x, y, 寬, 高（px）。",
-      "3. 再輸出「一個」JSON 程式碼區塊（純 JSON，不要註解、不要省略、不要用「…」）：",
-      ...jsonSkeleton("W", "H", "WxH_1", "W", "H", "W"),
+      "1. 每個新模組先寫：模組名稱、採用哪個現有模組、比例差多少。",
+      "2. 每個新模組列一張表：新版型名稱 ← 來源版型名稱，以及每個圖層的 x, y, 寬, 高（px）。",
+      `3. 再輸出「一個」JSON 程式碼區塊（純 JSON，不要註解、不要省略、不要用「…」）：最外層是陣列，${n} 個模組各一個物件，順序照上面：`,
+      "[",
+      "  {",
+      `    "name": "${first.name}",`,
+      '    "values": {',
+      `      "width": ${first.w},`,
+      `      "height": ${first.h},`,
+      '      "variants": [',
+      "        {",
+      `          "outputDocument": "${first.w}x${first.h}_1",`,
+      `          "width": ${first.w},`,
+      `          "height": ${first.h},`,
+      '          "elements": {',
+      `            "$BG": { "x": 0, "y": 0, "width": ${first.w} },`,
+      '            "$圖層名稱": { "x": 0, "y": 0, "width": 0, "height": 0 }',
+      "          }",
+      "        }",
+      "      ]",
+      "    }",
+      "  }",
+      ...(n > 1 ? ["  , { 下一個模組，格式同上 }"] : []),
+      "]",
     ].join("\n");
   }
 
@@ -436,6 +662,47 @@
     const wInput = $("prompt-size-w");
     const errors = [];
     const name = String(nameInput.value || "").trim();
+    if (key === "nodemo") {
+      // 情境三：每組尺寸自己的模組名稱（沒填就用「寬x高」）
+      const modules = [];
+      const seenNames = new Set();
+      let bad = false;
+      noDemoRows.forEach((row) => {
+        const rw = positiveInt(row.w);
+        const rh = positiveInt(row.h);
+        row.w.classList.toggle("is-invalid", !rw);
+        row.h.classList.toggle("is-invalid", !rh);
+        if (!rw || !rh) {
+          bad = true;
+          return;
+        }
+        const moduleName = String(row.name.value || "").trim() || `${rw}x${rh}`;
+        row.name.value = moduleName;
+        if (seenNames.has(moduleName)) {
+          row.name.classList.add("is-invalid");
+          errors.push(`模組名稱「${moduleName}」重複了`);
+          return;
+        }
+        seenNames.add(moduleName);
+        modules.push({ w: rw, h: rh, name: moduleName });
+      });
+      if (bad) {
+        errors.push("每組尺寸的寬、高都要填大於 0 的整數");
+      }
+      if (!modules.length && !errors.length) {
+        errors.push("至少要一組尺寸");
+      }
+      if (errors.length) {
+        setError(errors.join("\n"));
+        return;
+      }
+      const fileName =
+        modules.length === 1 ? modules[0].name : `新尺寸模組_${modules.length}組`;
+      $("prompt-output").value = `${buildNoDemo(modules, readCount())}\n\n${downloadInstruction(fileName)}`;
+      $("prompt-output-section").style.display = "";
+      $("prompt-copy-status").textContent = "";
+      return;
+    }
     if (!name) {
       nameInput.classList.add("is-invalid");
       errors.push("請填模組名稱");
@@ -482,9 +749,7 @@
     const text =
       key === "same"
         ? buildSame(name, w, h)
-        : key === "extend"
-          ? buildExtend(name, w, h, target, readCount())
-          : buildNoDemo(name, w, h, readCount());
+        : buildExtend(name, w, h, target, readCount());
     $("prompt-output").value = `${text}\n\n${downloadInstruction(name)}`;
     $("prompt-output-section").style.display = "";
     $("prompt-copy-status").textContent = "";
