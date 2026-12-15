@@ -2338,12 +2338,14 @@ function isAutoFilledElement(spec) {
   );
 }
 
-function buildTemplateReference() {
+// pinnedOnly：只放「固定模組」（情境一當排版範本用，不要把 AI 產的新模組也當範本）
+function buildTemplateReference({ pinnedOnly = false } = {}) {
   const templates = [];
   for (const template of moduleStore.templates || []) {
     if (
       !template ||
       template.builtin ||
+      (pinnedOnly && !template.pinned) ||
       String(template.name).toLowerCase().startsWith("samsung")
     ) {
       continue;
@@ -2401,11 +2403,21 @@ function buildTemplateReference() {
 
 // 下載 template_reference.json：複製存取資料夾裡的 template_reference.json（跟 module.json 放一起），
 // 另存到使用者選的位置；資料夾裡沒有這個檔時改用 module.json 的樣板產生。取消回傳 null
-async function downloadTemplateReference() {
+// pinnedOnly（情境一）：不讀資料夾裡的舊檔，每次依目前 module.json 的固定模組重新產生
+async function downloadTemplateReference({ pinnedOnly = false } = {}) {
   await ensureModuleStore();
   let text = null;
   let generated = false;
-  if (moduleStore.folder) {
+  if (pinnedOnly) {
+    const reference = buildTemplateReference({ pinnedOnly: true });
+    if (!reference.templates.length) {
+      throw new Error("還沒有固定模組：請先在「編輯」把排得好的模組勾成固定模組，再下載。");
+    }
+    reference.說明 =
+      "人工排好的固定模組版面，當排版結構的範本（px，相對於各版型畫布；$BG 一律滿版不列出；hidden 表示該版型隱藏這個圖層）。";
+    text = JSON.stringify(reference, null, 2);
+    generated = true;
+  } else if (moduleStore.folder) {
     try {
       const entry = await moduleStore.folder.getEntry(REFERENCE_FILE_NAME);
       if (entry && entry.isFile) {
