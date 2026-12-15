@@ -448,7 +448,8 @@
     const sheetBox = document.getElementById("excel-sizes-sheet-box");
     const picker = document.getElementById("excel-sizes-sheet");
     const body = document.getElementById("excel-sizes-body");
-    document.getElementById("excel-sizes-file").textContent = excel.fileName;
+    document.getElementById("excel-sizes-file").textContent =
+      `${excel.fileName}（${excel.hasDemo ? "有Demo圖" : "無Demo圖"}）`;
 
     sheetBox.style.display = excel.sheets.length > 1 ? "" : "none";
     const menu = picker.querySelector("sp-menu");
@@ -502,7 +503,9 @@
       addBtn.type = "button";
       addBtn.className = "small-btn";
       addBtn.textContent = "新增到Prompt模板";
-      addBtn.title = "切到「Prompt模板」情境三，帶入這幾組尺寸";
+      addBtn.title = excel.hasDemo
+        ? "切到「Prompt模板」情境一（有Demo圖延伸尺寸）"
+        : "切到「Prompt模板」情境三，帶入這幾組尺寸";
       addBtn.addEventListener("click", () => {
         const sizes = missing.map((size) => ({ w: size.w, h: size.h }));
         // Resize「下載圖檔」清單：已有的模組先勾起；新尺寸記下來，之後匯入 JSON 時自動勾起
@@ -515,8 +518,9 @@
           window.setPendingExcelSizes(sizes);
         }
         dialog.close();
-        if (typeof window.openPromptNoDemo === "function") {
-          window.openPromptNoDemo(sizes);
+        const open = excel.hasDemo ? window.openPromptExtend : window.openPromptNoDemo;
+        if (typeof open === "function") {
+          open(sizes);
         }
       });
     }
@@ -544,6 +548,36 @@
     } finally {
       releaseDialog();
     }
+  }
+
+  // 上傳 Excel 後先問有沒有 Demo 圖：回傳 true／false，關掉視窗回傳 null
+  const demoDialog = document.getElementById("excel-demo-dialog");
+  [
+    ["btn-excel-demo-yes", "yes"],
+    ["btn-excel-demo-no", "no"],
+  ].forEach(([id, value]) => {
+    const button = document.getElementById(id);
+    if (demoDialog && button) {
+      button.addEventListener("click", () => demoDialog.close(value));
+    }
+  });
+
+  async function askHasDemo() {
+    if (!demoDialog) {
+      return false;
+    }
+    openDialogCount += 1;
+    let choice = null;
+    try {
+      choice = demoDialog.uxpShowModal
+        ? await demoDialog.uxpShowModal({ title: "Demo 圖", resize: "none" })
+        : await demoDialog.showModal();
+    } catch (_error) {
+      choice = null;
+    } finally {
+      releaseDialog();
+    }
+    return choice === "yes" ? true : choice === "no" ? false : null;
   }
 
   document.getElementById("btn-excel-sizes-close").addEventListener("click", () => dialog.close());
@@ -577,7 +611,11 @@
         await app.showAlert(`「${file.name}」裡找不到「尺寸」欄（標題要有「尺寸」兩個字，下面填 寬x高 或 寬*高）。`);
         return;
       }
-      excel = { fileName: file.name, sheets, sheetIndex: 0 };
+      const hasDemo = await askHasDemo();
+      if (hasDemo === null) {
+        return; // 關掉詢問視窗＝取消這次上傳
+      }
+      excel = { fileName: file.name, sheets, sheetIndex: 0, hasDemo };
       viewBtn.style.display = "";
       await openDialog();
     } catch (error) {

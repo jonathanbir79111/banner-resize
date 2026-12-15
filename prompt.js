@@ -147,93 +147,37 @@
     return Number.isInteger(n) && n > 0 ? n : null;
   }
 
-  // ----- 情境一（延伸Demo圖尺寸）：先填要產出的尺寸、按確認 → 出現「layout: N 組」 -----
-  // 每組都是同一個新尺寸、不同排法，名稱「寬x高_1」～「寬x高_N」（Demo 原版不產）
+  // ----- 版型／layout 數量：情境一每組尺寸要幾組 layout（至少 1）；情境三 0＝採用最相近模組的所有排法 -----
 
   const countInput = $("prompt-variant-count");
-  const sizeList = $("prompt-size-list");
-  const targetW = $("prompt-target-w");
-  const targetH = $("prompt-target-h");
-  let targetConfirmed = false;
+
+  function minCount() {
+    return currentPlan().key === "extend" ? 1 : 0;
+  }
 
   function readCount() {
     const n = parseInt(countInput.value, 10);
-    return Number.isFinite(n) ? Math.min(Math.max(n, 0), MAX_VARIANTS) : 0;
-  }
-
-  function confirmedTarget() {
-    const w = positiveInt(targetW);
-    const h = positiveInt(targetH);
-    return targetConfirmed && w && h ? { w, h } : null;
-  }
-
-  // 情境一：列出會產出的 layout 名稱
-  function renderSizeRows() {
-    sizeList.innerHTML = "";
-    const target = currentPlan().key === "extend" ? confirmedTarget() : null;
-    if (!target) {
-      return;
-    }
-    for (let i = 1; i <= readCount(); i++) {
-      const row = document.createElement("span");
-      row.className = "prompt-hint";
-      row.textContent = `${target.w}x${target.h}_${i}`;
-      sizeList.appendChild(row);
-    }
-  }
-
-  function applyCountBox() {
-    const key = currentPlan().key;
-    // 情境一要先確認尺寸才出現組數；情境三一直顯示
-    $("prompt-count-box").style.display =
-      key === "nodemo" || (key === "extend" && confirmedTarget()) ? "" : "none";
-    renderSizeRows();
+    return Number.isFinite(n) ? Math.min(Math.max(n, minCount()), MAX_VARIANTS) : minCount();
   }
 
   function stepCount(delta) {
     countInput.value = String(
-      Math.min(Math.max(readCount() + delta, 0), MAX_VARIANTS),
+      Math.min(Math.max(readCount() + delta, minCount()), MAX_VARIANTS),
     );
-    renderSizeRows();
   }
 
   countInput.addEventListener("input", () => {
-    // 只能填數字、最低 0
+    // 只能填數字
     const digits = String(countInput.value).replace(/[^\d]/g, "");
     if (digits !== countInput.value) {
       countInput.value = digits;
     }
     countInput.classList.remove("is-invalid");
-    renderSizeRows();
   });
   $("prompt-count-up").addEventListener("click", () => stepCount(1));
   $("prompt-count-down").addEventListener("click", () => stepCount(-1));
 
-  [targetW, targetH].forEach((input) =>
-    input.addEventListener("input", () => {
-      input.classList.remove("is-invalid");
-      renderSizeRows(); // 已確認過就跟著更新名稱
-    }),
-  );
-
-  $("btn-prompt-target-confirm").addEventListener("click", () => {
-    setError("");
-    const w = positiveInt(targetW);
-    const h = positiveInt(targetH);
-    targetW.classList.toggle("is-invalid", !w);
-    targetH.classList.toggle("is-invalid", !h);
-    if (!w || !h) {
-      setError("要產出的尺寸，寬、高要填大於 0 的整數");
-      return;
-    }
-    targetConfirmed = true;
-    if (!readCount()) {
-      countInput.value = "1";
-    }
-    applyCountBox();
-  });
-
-  // ----- 情境三（無Demo）：尺寸數量 → 每組寬高 -----
+  // ----- 情境一、三：尺寸數量 → 每組模組名稱＋寬高 -----
 
   const sizeCountInput = $("prompt-size-count");
   const noDemoList = $("prompt-nodemo-size-list");
@@ -350,43 +294,42 @@
     }, 0);
   }
 
-  // 從 Excel 比對視窗「新增到Prompt模板」：切到 Prompt模板、選情境三、帶入這些尺寸
-  window.openPromptNoDemo = (sizes) => {
+  // 從 Excel 比對視窗「新增到Prompt模板」：切到 Prompt模板、選情境一（有Demo圖）或情境三（無Demo），帶入這些尺寸
+  function openPromptWithSizes(key, sizes) {
     if (typeof window.showMainTab === "function") {
       window.showMainTab("prompt");
     }
-    selectPlan("nodemo");
+    selectPlan(key);
     const list = (sizes || []).slice(0, MAX_VARIANTS);
     sizeCountInput.value = String(Math.max(list.length, 1));
     renderNoDemoRows(list);
     $("prompt-output-section").style.display = "none";
-  };
+  }
+  window.openPromptNoDemo = (sizes) => openPromptWithSizes("nodemo", sizes);
+  window.openPromptExtend = (sizes) => openPromptWithSizes("extend", sizes);
 
   // ----- 依方案顯示欄位 -----
 
   function applyPlanFields() {
     const key = currentPlan().key;
-    // 方案三：一個尺寸（寬、高）＋要產出幾個版型（只填數字，0＝全部）
-    $("prompt-size-title").textContent =
-      key === "nodemo" ? "需要的尺寸" : "Demo 圖尺寸";
-    // 情境三：可以好幾組尺寸（尺寸數量 → 每組寬高）；模組名稱一律「寬x高」，名稱欄變成選填的補充
-    $("prompt-size-count-field").style.display = key === "nodemo" ? "" : "none";
-    noDemoList.style.display = key === "nodemo" ? "" : "none";
-    $("prompt-size-single").style.display = key === "nodemo" ? "none" : "";
-    // 情境三的模組名稱填在每組尺寸前面，上面這個欄位不用
-    $("prompt-name-label").parentNode.style.display = key === "nodemo" ? "none" : "";
-    if (key === "nodemo" && !noDemoRows.length) {
+    const multi = key !== "same"; // 情境一、三：好幾組尺寸，每組自己的模組名稱
+    // 模組名稱：情境一、三填在每組尺寸前面，上面這個欄位只有情境二用
+    $("prompt-name-label").parentNode.style.display = multi ? "none" : "";
+    $("prompt-demo-size-field").style.display = key === "nodemo" ? "none" : "";
+    $("prompt-size-count-field").style.display = multi ? "" : "none";
+    $("prompt-size-list-field").style.display = multi ? "" : "none";
+    $("prompt-size-title").textContent = key === "extend" ? "要產出的尺寸" : "需要的尺寸";
+    if (multi && !noDemoRows.length) {
       renderNoDemoRows();
     }
-    $("prompt-extend-fields").style.display = key === "same" ? "none" : "";
-    $("prompt-target-box").style.display = key === "extend" ? "" : "none";
+    $("prompt-extend-fields").style.display = multi ? "" : "none";
     $("prompt-count-title").textContent =
       key === "nodemo"
         ? "要產出的版型數量（0 = 採用最相近模組的所有排法）"
-        : "要產出幾組 layout（同一個尺寸、不同排法）";
+        : "每組尺寸要產出幾組 layout（同一個尺寸、不同排法）";
     $("prompt-count-prefix").style.display = key === "extend" ? "" : "none";
     $("prompt-count-suffix").style.display = key === "extend" ? "" : "none";
-    applyCountBox();
+    countInput.value = String(readCount()); // 情境一最少 1
     // 方案三沒有 Demo 圖，不用圖層對照
     $("prompt-layer-fields").style.display = key === "nodemo" ? "none" : "";
     $("prompt-attach-hint").textContent =
@@ -466,6 +409,41 @@
     ];
   }
 
+  // 好幾個模組放同一個 JSON：最外層陣列，示範第一個模組（values 的寬高＝該模組尺寸）
+  function arraySkeleton(first, n) {
+    return [
+      "[",
+      "  {",
+      `    "name": "${first.name}",`,
+      '    "values": {',
+      `      "width": ${first.w},`,
+      `      "height": ${first.h},`,
+      '      "variants": [',
+      "        {",
+      `          "outputDocument": "${first.w}x${first.h}_1",`,
+      `          "width": ${first.w},`,
+      `          "height": ${first.h},`,
+      '          "elements": {',
+      `            "$BG": { "x": 0, "y": 0, "width": ${first.w} },`,
+      '            "$圖層名稱": { "x": 0, "y": 0, "width": 0, "height": 0 }',
+      "          }",
+      "        }",
+      "      ]",
+      "    }",
+      "  }",
+      ...(n > 1 ? ["  , { 下一個模組，格式同上 }"] : []),
+      "]",
+    ];
+  }
+
+  // 要新建的模組清單；versions(m)：該模組的版型名稱說明
+  function moduleListLines(modules, versions) {
+    return modules.map(
+      (m, i) =>
+        `  ${i + 1}. 模組名稱（name）："${m.name}"；尺寸 寬 ${m.w} px、高 ${m.h} px；版型 ${versions(m)}`,
+    );
+  }
+
   // 每行一個；使用者填在【】裡的內容，產生時拿掉【】
   function layerMapLines() {
     return String(layerMap.value || "")
@@ -505,28 +483,27 @@
     ].join("\n");
   }
 
-  // target：要產出的尺寸 {w, h}；count：要幾組 layout（同尺寸、不同排法）
-  function buildExtend(name, w, h, target, count) {
-    const size = `${target.w}x${target.h}`;
+  // demo：Demo 圖尺寸 {w, h}；modules：要新建的模組 [{ name, w, h }]；count：每個模組要幾組 layout（同尺寸、不同排法）
+  function buildExtend(demo, modules, count) {
+    const n = modules.length;
+    const versions = (m) =>
+      count > 1 ? `"${m.w}x${m.h}_1"～"${m.w}x${m.h}_${count}"` : `"${m.w}x${m.h}_1"`;
     return [
-      "我有一個 Banner Resize 外掛，需要你依照附件的 Demo 圖產生一段「模組 JSON」，我會直接匯入外掛。",
-      `Demo 圖的尺寸跟需要的尺寸不同：請先量出 Demo 圖的排版（只用來量圖層大小比例，不用輸出），再把同一組圖層重新排進新尺寸 ${size}，做出 ${count} 組不同的 layout。`,
+      "我有一個 Banner Resize 外掛，需要你依照附件的 Demo 圖產生「模組 JSON」，我會直接匯入外掛。",
+      `Demo 圖的尺寸跟需要的尺寸不同：請先量出 Demo 圖的排版（只用來量圖層大小比例，不用輸出），再把同一組圖層重新排進下面 ${n} 個新尺寸，每個尺寸做出 ${count} 組不同的 layout。`,
+      `請把這 ${n} 個模組全部放在同一個 JSON 裡（我 import 這個 JSON 之後，面板中就會直接多出這 ${n} 個新的尺寸模組，名稱照我給的）。`,
       "",
       "## 一、基本資料",
-      `- 模組名稱（name）：${name}`,
-      `- Demo 圖尺寸：寬 ${w} px、高 ${h} px`,
-      `- 要產出的版型：寬 ${target.w} px、高 ${target.h} px`,
-      `- layout 產出 ${count} 組如下：`,
-      ...Array.from(
-        { length: count },
-        (_, i) =>
-          `  - _${i + 1}：寬 ${target.w} px、高 ${target.h} px，outputDocument："${size}_${i + 1}"`,
-      ),
+      `- Demo 圖尺寸：寬 ${demo.w} px、高 ${demo.h} px（Demo 原版不用輸出）`,
+      `- 要新建的模組（共 ${n} 個，順序照下面），每個模組 ${count} 組 layout：`,
+      ...moduleListLines(modules, versions),
+      '- 模組名稱（"name"）完全照上面的字串，不要改、不要加字。',
+      "- 版型名稱（outputDocument）：一律「寬x高_編號」（用該模組的尺寸，不是模組名稱），每個模組各自從 _1 依序編號（x 是小寫英文字母），不要在前面加底線、不要把編號放前面。",
+      '- 每個模組的 "values" 寫該模組的 "width"、"height"；每個版型也都要寫自己的 "width"、"height"（該版型的畫布尺寸）。',
+      "- 如果有兩個模組尺寸一樣，兩個都要輸出，但版型排法要不一樣。",
       ...(count > 1
-        ? [`- 這 ${count} 組要是明顯不同的排法，排版依照業界（Google、Facebook、社群貼文）的排法做變化。`]
+        ? [`- 同一個模組的 ${count} 組 layout 要是明顯不同的排法，排版依照業界（Google、Facebook、社群貼文）的排法做變化。`]
         : ["- 排版依照業界（Google、Facebook、社群貼文）的排法。"]),
-      "- outputDocument 一律是「寬x高_編號」（x 是小寫英文字母），完全照上面的字串，不要在前面加底線、不要把編號放前面、不要加模組名稱。",
-      '- 每個版型都要寫自己的 "width"、"height"（該版型的畫布尺寸）。',
       "",
       "## 二、圖層對照（名稱大小寫要完全一樣）",
       ...layerMapLines(),
@@ -535,7 +512,7 @@
       "",
       ...layerRules(),
       "",
-      "## 五、新尺寸的排版規則（每一組 layout）",
+      "## 五、新尺寸的排版規則（每個模組的每一組 layout）",
       "1. 依新尺寸的寬高比套用常見排法（參考 Google 多媒體廣告、Facebook／Instagram 動態廣告、Threads、痞客邦等網站廣告）：",
       "   - 超寬橫幅（寬 ÷ 高 ≥ 3，例如 728x90）：Logo → 主標題 → 主視覺 → 標章，由左到右排成一列，垂直置中。",
       "   - 寬橫幅（約 1.6～3，例如 1200x500）：左右分欄，主視覺佔一側約一半寬、上下貼齊；另一側由上到下放 Logo、主標題、標章，垂直置中。",
@@ -551,17 +528,10 @@
       "",
       "## 六、輸出格式",
       "1. 先列一張表：Demo 圖量到的每個圖層 x, y, 寬, 高（px）。",
-      "2. 再列一張表：每組 layout、每個圖層的 x, y, 寬, 高（px），以及寬高比是否跟 Demo 圖一致。",
+      "2. 每個模組列一張表：每組 layout、每個圖層的 x, y, 寬, 高（px），以及寬高比是否跟 Demo 圖一致。",
       "3. 每組 layout 用一句話說明排法。",
-      "4. 再輸出「一個」JSON 程式碼區塊（純 JSON，不要註解、不要省略、不要用「…」）：",
-      ...jsonSkeleton(
-        "Demo 寬",
-        "Demo 高",
-        "寬x高_編號",
-        "該版型寬",
-        "該版型高",
-        "該版型寬",
-      ),
+      `4. 再輸出「一個」JSON 程式碼區塊（純 JSON，不要註解、不要省略、不要用「…」）：最外層是陣列，${n} 個模組各一個物件，順序照上面：`,
+      ...arraySkeleton(modules[0], n),
     ].join("\n");
   }
 
@@ -577,9 +547,10 @@
       "",
       "## 一、基本資料",
       `- 要新建的模組（共 ${n} 個，順序照下面）：`,
-      ...modules.map(
-        (m, i) =>
-          `  ${i + 1}. 模組名稱（name）："${m.name}"；尺寸 寬 ${m.w} px、高 ${m.h} px；版型 ${count > 0 ? `"${m.w}x${m.h}_1"～"${m.w}x${m.h}_${count}"` : `"${m.w}x${m.h}_1"、"${m.w}x${m.h}_2"…`}`,
+      ...moduleListLines(modules, (m) =>
+        count > 0
+          ? `"${m.w}x${m.h}_1"～"${m.w}x${m.h}_${count}"`
+          : `"${m.w}x${m.h}_1"、"${m.w}x${m.h}_2"…`,
       ),
       '- 模組名稱（"name"）完全照上面的字串，不要改、不要加字。',
       "- 版型名稱（outputDocument）：一律「寬x高_編號」（用該模組的尺寸，不是模組名稱），每個模組各自從 _1 依序編號（x 是小寫英文字母），不要在前面加底線。",
@@ -613,27 +584,7 @@
       "1. 每個新模組先寫：模組名稱、採用哪個現有模組、比例差多少。",
       "2. 每個新模組列一張表：新版型名稱 ← 來源版型名稱，以及每個圖層的 x, y, 寬, 高（px）。",
       `3. 再輸出「一個」JSON 程式碼區塊（純 JSON，不要註解、不要省略、不要用「…」）：最外層是陣列，${n} 個模組各一個物件，順序照上面：`,
-      "[",
-      "  {",
-      `    "name": "${first.name}",`,
-      '    "values": {',
-      `      "width": ${first.w},`,
-      `      "height": ${first.h},`,
-      '      "variants": [',
-      "        {",
-      `          "outputDocument": "${first.w}x${first.h}_1",`,
-      `          "width": ${first.w},`,
-      `          "height": ${first.h},`,
-      '          "elements": {',
-      `            "$BG": { "x": 0, "y": 0, "width": ${first.w} },`,
-      '            "$圖層名稱": { "x": 0, "y": 0, "width": 0, "height": 0 }',
-      "          }",
-      "        }",
-      "      ]",
-      "    }",
-      "  }",
-      ...(n > 1 ? ["  , { 下一個模組，格式同上 }"] : []),
-      "]",
+      ...arraySkeleton(first, n),
     ].join("\n");
   }
 
@@ -651,108 +602,124 @@
     ].join("\n");
   }
 
-  function generate() {
-    setError("");
-    root
-      .querySelectorAll(".is-invalid")
-      .forEach((node) => node.classList.remove("is-invalid"));
-    const key = currentPlan().key;
-    const nameInput = $("prompt-module-name");
-    const hInput = $("prompt-size-h");
-    const wInput = $("prompt-size-w");
-    const errors = [];
-    const name = String(nameInput.value || "").trim();
-    if (key === "nodemo") {
-      // 情境三：每組尺寸自己的模組名稱（沒填就用「寬x高」）
-      const modules = [];
-      const seenNames = new Set();
-      let bad = false;
-      noDemoRows.forEach((row) => {
-        const rw = positiveInt(row.w);
-        const rh = positiveInt(row.h);
-        row.w.classList.toggle("is-invalid", !rw);
-        row.h.classList.toggle("is-invalid", !rh);
-        if (!rw || !rh) {
-          bad = true;
-          return;
-        }
-        const moduleName = String(row.name.value || "").trim() || `${rw}x${rh}`;
-        row.name.value = moduleName;
-        if (seenNames.has(moduleName)) {
-          row.name.classList.add("is-invalid");
-          errors.push(`模組名稱「${moduleName}」重複了`);
-          return;
-        }
-        seenNames.add(moduleName);
-        modules.push({ w: rw, h: rh, name: moduleName });
-      });
-      if (bad) {
-        errors.push("每組尺寸的寬、高都要填大於 0 的整數");
-      }
-      if (!modules.length && !errors.length) {
-        errors.push("至少要一組尺寸");
-      }
-      if (errors.length) {
-        setError(errors.join("\n"));
+  // 情境一、三：每組尺寸自己的模組名稱（沒填就用「寬x高」）；有錯放進 errors
+  function collectModules(errors) {
+    const modules = [];
+    const seenNames = new Set();
+    let bad = false;
+    noDemoRows.forEach((row) => {
+      const rw = positiveInt(row.w);
+      const rh = positiveInt(row.h);
+      row.w.classList.toggle("is-invalid", !rw);
+      row.h.classList.toggle("is-invalid", !rh);
+      if (!rw || !rh) {
+        bad = true;
         return;
       }
-      const fileName =
-        modules.length === 1 ? modules[0].name : `新尺寸模組_${modules.length}組`;
-      $("prompt-output").value = `${buildNoDemo(modules, readCount())}\n\n${downloadInstruction(fileName)}`;
-      $("prompt-output-section").style.display = "";
-      $("prompt-copy-status").textContent = "";
-      return;
-    }
-    if (!name) {
-      nameInput.classList.add("is-invalid");
-      errors.push("請填模組名稱");
-    }
-    const h = positiveInt(hInput);
-    const w = positiveInt(wInput);
-    if (!h) {
-      hInput.classList.add("is-invalid");
-    }
-    if (!w) {
-      wInput.classList.add("is-invalid");
-    }
-    if (!h || !w) {
-      errors.push("尺寸的寬、高要填大於 0 的整數");
-    }
-
-    let target = null;
-    if (key === "extend") {
-      target = confirmedTarget();
-      if (!target) {
-        targetW.classList.toggle("is-invalid", !positiveInt(targetW));
-        targetH.classList.toggle("is-invalid", !positiveInt(targetH));
-        errors.push("請填要產出的尺寸並按「確認」");
-      } else if (!readCount()) {
-        countInput.classList.add("is-invalid");
-        errors.push("layout 至少 1 組");
+      const moduleName = String(row.name.value || "").trim() || `${rw}x${rh}`;
+      row.name.value = moduleName;
+      if (seenNames.has(moduleName)) {
+        row.name.classList.add("is-invalid");
+        errors.push(`模組名稱「${moduleName}」重複了`);
+        return;
       }
+      seenNames.add(moduleName);
+      modules.push({ w: rw, h: rh, name: moduleName });
+    });
+    if (bad) {
+      errors.push("每組尺寸的寬、高都要填大於 0 的整數");
     }
-    if (key !== "nodemo" && !layerMapLines().length) {
+    if (!modules.length && !errors.length) {
+      errors.push("至少要一組尺寸");
+    }
+    return modules;
+  }
+
+  function checkLayerMap(errors) {
+    if (!layerMapLines().length) {
       layerMap.classList.add("is-invalid");
       errors.push("請填圖層對照");
-    } else if (key !== "nodemo" && layerMap.value.includes(LAYER_PLACEHOLDER)) {
+    } else if (layerMap.value.includes(LAYER_PLACEHOLDER)) {
       // 只擋還留著預設提示文字的；自己填在【】裡的內容沒關係（產生時會拿掉【】）
       layerMap.classList.add("is-invalid");
       errors.push(
         `圖層對照還有「${LAYER_PLACEHOLDER}」沒改：換成 Demo 圖裡對應的那一塊，沒有就寫「無」；用不到的圖層整行刪掉`,
       );
     }
+  }
+
+  function readDemoSize(errors) {
+    const wInput = $("prompt-size-w");
+    const hInput = $("prompt-size-h");
+    const w = positiveInt(wInput);
+    const h = positiveInt(hInput);
+    wInput.classList.toggle("is-invalid", !w);
+    hInput.classList.toggle("is-invalid", !h);
+    if (!w || !h) {
+      errors.push("Demo 圖尺寸的寬、高要填大於 0 的整數");
+    }
+    return { w, h };
+  }
+
+  function showOutput(text, fileName) {
+    $("prompt-output").value = `${text}\n\n${downloadInstruction(fileName)}`;
+    $("prompt-output-section").style.display = "";
+    $("prompt-copy-status").textContent = "";
+  }
+
+  const modulesFileName = (modules) =>
+    modules.length === 1 ? modules[0].name : `新尺寸模組_${modules.length}組`;
+
+  function generate() {
+    setError("");
+    root
+      .querySelectorAll(".is-invalid")
+      .forEach((node) => node.classList.remove("is-invalid"));
+    const key = currentPlan().key;
+    const errors = [];
+
+    if (key === "nodemo") {
+      const modules = collectModules(errors);
+      if (errors.length) {
+        setError(errors.join("\n"));
+        return;
+      }
+      showOutput(buildNoDemo(modules, readCount()), modulesFileName(modules));
+      return;
+    }
+
+    if (key === "extend") {
+      // 情境一：Demo 圖尺寸 ＋ 好幾組新尺寸（各自的模組名稱），每組 N 個 layout
+      const demo = readDemoSize(errors);
+      const modules = collectModules(errors);
+      const count = readCount();
+      if (count < 1) {
+        countInput.classList.add("is-invalid");
+        errors.push("layout 至少 1 組");
+      }
+      checkLayerMap(errors);
+      if (errors.length) {
+        setError(errors.join("\n"));
+        return;
+      }
+      showOutput(buildExtend(demo, modules, count), modulesFileName(modules));
+      return;
+    }
+
+    // 情境二：1:1 還原
+    const nameInput = $("prompt-module-name");
+    const name = String(nameInput.value || "").trim();
+    if (!name) {
+      nameInput.classList.add("is-invalid");
+      errors.push("請填模組名稱");
+    }
+    const demo = readDemoSize(errors);
+    checkLayerMap(errors);
     if (errors.length) {
       setError(errors.join("\n"));
       return;
     }
-
-    const text =
-      key === "same"
-        ? buildSame(name, w, h)
-        : buildExtend(name, w, h, target, readCount());
-    $("prompt-output").value = `${text}\n\n${downloadInstruction(name)}`;
-    $("prompt-output-section").style.display = "";
-    $("prompt-copy-status").textContent = "";
+    showOutput(buildSame(name, demo.w, demo.h), name);
   }
 
   const root = $("main-view-prompt");

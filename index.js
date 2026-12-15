@@ -5057,7 +5057,19 @@ async function restoreBlackout(doc, only) {
   const failed = [];
   await runModal(async () => {
     app.activeDocument = doc;
-    for (const layer of only ? [only] : blackoutTargets(doc)) {
+    // 全部還原：照記下來的圖層 id 找，不看名稱（「圖層調黑」會把原圖層改名成「原色_…」，用名稱找會漏掉）
+    let targets = only ? [only] : [];
+    if (!only) {
+      for (const id of [...originals.keys()]) {
+        const layer = findLayerById(doc, id);
+        if (layer) {
+          targets.push(layer);
+        } else {
+          originals.delete(id); // 圖層已經不在（例如黑色方塊被刪掉）
+        }
+      }
+    }
+    for (const layer of targets) {
       if (!originals.has(layer.id)) {
         continue;
       }
@@ -5137,6 +5149,16 @@ async function unblockLayer(doc, name) {
     }
   }, "圖層原色");
   realMaterial.blocks.delete(key);
+  realMaterial.blackout.delete(record.blockId); // 方塊已刪掉，不用再還原它的樣式
+  // 圖層回來後要跟整份 PSD 的狀態一致：psd調黑中＝維持黑色樣式；psd原色＝把殘留的黑色樣式拿掉
+  const original = findLayerById(doc, record.originalId);
+  if (original) {
+    if (realMaterial.blackoutAll) {
+      await applyBlackout(doc, original);
+    } else if (realMaterial.blackout.has(original.id)) {
+      await restoreBlackout(doc, original);
+    }
+  }
 }
 
 // 「圖層調黑／圖層原色」：只處理一個圖層（真實素材裡的）
