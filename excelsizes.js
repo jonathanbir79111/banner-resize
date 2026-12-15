@@ -378,6 +378,9 @@
     return m ? `${parseInt(m[1], 10)}x${parseInt(m[2], 10)}` : null;
   }
 
+  // 寬、高各差幾 px 以內也算符合（例如 Excel 寫 1200x629、模組是 1200 x 628）
+  const SIZE_TOLERANCE_PX = 2;
+
   function compareWithModules(sizes) {
     const byKey = new Map();
     (moduleStore.templates || []).forEach((template) => {
@@ -389,13 +392,40 @@
         byKey.get(key).push(template.name);
       }
     });
+    const sizeOf = (key) => key.split("x").map((n) => parseInt(n, 10));
     const matched = [];
     const missing = [];
     sizes.forEach((size) => {
-      const modules = byKey.get(`${size.w}x${size.h}`);
-      (modules ? matched : missing).push({ ...size, modules: modules || [] });
+      const exact = byKey.get(`${size.w}x${size.h}`);
+      if (exact) {
+        matched.push({ ...size, modules: exact, diff: 0 });
+        return;
+      }
+      // 沒有完全一樣的：找寬高差最小、而且都在容許範圍內的模組
+      let best = null;
+      byKey.forEach((modules, key) => {
+        const [w, h] = sizeOf(key);
+        const dw = Math.abs(w - size.w);
+        const dh = Math.abs(h - size.h);
+        if (dw <= SIZE_TOLERANCE_PX && dh <= SIZE_TOLERANCE_PX && (!best || dw + dh < best.diff)) {
+          best = { modules, diff: dw + dh, dw, dh };
+        }
+      });
+      if (best) {
+        matched.push({ ...size, ...best });
+      } else {
+        missing.push({ ...size, modules: [], diff: 0 });
+      }
     });
     return { matched, missing };
+  }
+
+  // 「差 1px」「寬差 1px、高差 2px」
+  function diffText(size) {
+    if (size.dw && size.dh) {
+      return size.dw === size.dh ? `寬高各差 ${size.dw}px` : `寬差 ${size.dw}px、高差 ${size.dh}px`;
+    }
+    return `差 ${size.dw || size.dh}px`;
   }
 
   // 給測試用
@@ -457,9 +487,11 @@
         row.className = "excel-sizes-item";
         row.textContent =
           `${size.raw}` +
-          (showModules && size.modules.length && size.modules[0] !== `${size.w}x${size.h}`
-            ? `　→ ${size.modules.join("、")}`
-            : "");
+          (showModules && size.diff
+            ? `　≈ ${size.modules.join("、")}（${diffText(size)}）`
+            : showModules && size.modules.length && size.modules[0] !== `${size.w}x${size.h}`
+              ? `　→ ${size.modules.join("、")}`
+              : "");
         body.appendChild(row);
       });
     };
@@ -473,6 +505,15 @@
       addBtn.title = "切到「Prompt模板」情境三，帶入這幾組尺寸";
       addBtn.addEventListener("click", () => {
         const sizes = missing.map((size) => ({ w: size.w, h: size.h }));
+        // Resize「下載圖檔」清單：已有的模組先勾起；新尺寸記下來，之後匯入 JSON 時自動勾起
+        if (typeof window.preCheckExportModules === "function") {
+          const names = [];
+          matched.forEach((size) => size.modules.forEach((name) => names.includes(name) || names.push(name)));
+          window.preCheckExportModules(names);
+        }
+        if (typeof window.setPendingExcelSizes === "function") {
+          window.setPendingExcelSizes(sizes);
+        }
         dialog.close();
         if (typeof window.openPromptNoDemo === "function") {
           window.openPromptNoDemo(sizes);

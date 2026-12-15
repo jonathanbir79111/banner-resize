@@ -2260,10 +2260,50 @@ async function saveModuleStore() {
     }
     moduleStore.folder = folder;
   }
-  const file = await moduleStore.folder.createFile(MODULE_FILE_NAME, {
-    overwrite: true,
-  });
-  await file.write(serializeModuleFile());
+  const content = serializeModuleFile();
+  const folder = moduleStore.folder;
+  // 網路磁碟（例如 /Volumes/Group 的 SMB 公槽）上，UXP 覆寫檔案偶爾會回報
+  // 「no such file or directory」但其實已經寫進去：出錯時讀回來比對，內容一樣就算成功
+  const written = async () => {
+    try {
+      const entry = await folder.getEntry(MODULE_FILE_NAME);
+      return (await entry.read()) === content;
+    } catch (_error) {
+      return false;
+    }
+  };
+  let firstError = null;
+  try {
+    // 先直接寫入現有的 module.json（不刪掉重建）；還沒有這個檔才新建
+    let file = null;
+    try {
+      file = await folder.getEntry(MODULE_FILE_NAME);
+    } catch (_error) {
+      file = null;
+    }
+    if (!file || !file.isFile) {
+      file = await folder.createFile(MODULE_FILE_NAME, { overwrite: true });
+    }
+    await file.write(content);
+    return;
+  } catch (error) {
+    firstError = error;
+  }
+  if (await written()) {
+    return;
+  }
+  // 再試一次：用新建（覆寫）的方式
+  try {
+    const file = await folder.createFile(MODULE_FILE_NAME, { overwrite: true });
+    await file.write(content);
+    return;
+  } catch (_error) {
+    // 看下面讀回來的結果
+  }
+  if (await written()) {
+    return;
+  }
+  throw firstError;
 }
 
 // ----- template_reference.json：給 AI 看的現有樣板版面（Prompt 情境三用） -----
@@ -2442,9 +2482,83 @@ async function ensureModuleStore() {
   try {
     await loadModuleStore(folder);
   } catch (error) {
-    await app.showAlert(`module.json 讀取失敗：${error.message || error}`);
+    if (isMissingPathError(error)) {
+      // 上次的存取資料夾不見了：多半是公槽（/Volumes/…）沒連線，或資料夾被搬走
+      await app.showAlert(
+        `找不到上次的存取資料夾，可能是公槽還沒連線：\n${folder.nativePath || ""}\n\n` +
+          `請先連上公槽後再 Reload 外掛；或按「變更存取資料夾」改用其他資料夾。\n` +
+          `（在這之前的改動不會存進 module.json）`,
+      );
+    } else {
+      await app.showAlert(`module.json 讀取失敗：${error.message || error}`);
+    }
     await useInMemoryModuleStore();
   }
+}
+
+// ----- Excel 比對後待新增的尺寸（excelsizes.js 記下，匯入 JSON 時用來預勾「下載圖檔」） -----
+const PENDING_EXCEL_SIZES_KEY = "bannerResizer.pendingExcelSizes";
+const PENDING_SIZE_TOLERANCE_PX = 2;
+
+function readPendingExcelSizes() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(PENDING_EXCEL_SIZES_KEY));
+    return Array.isArray(saved) ? saved.filter((s) => s && s.w > 0 && s.h > 0) : [];
+  } catch (_error) {
+    return [];
+  }
+}
+
+function writePendingExcelSizes(list) {
+  try {
+    localStorage.setItem(PENDING_EXCEL_SIZES_KEY, JSON.stringify(list));
+  } catch (_error) {
+    // 記不住就算了
+  }
+}
+
+// 模組的尺寸：名稱開頭「寬x高」優先，沒有就用模組的寬高
+function templateSizeOf(template) {
+  const m = /^\s*(\d{2,5})\s*[xX×*＊✕]\s*(\d{2,5})/.exec(String((template && template.name) || ""));
+  if (m) {
+    return { w: parseInt(m[1], 10), h: parseInt(m[2], 10) };
+  }
+  const values = (template && template.values) || {};
+  return values.width > 0 && values.height > 0 ? { w: values.width, h: values.height } : null;
+}
+
+// 從 list（剛匯入的模組）挑出尺寸符合待新增尺寸的，符合的尺寸從待新增清單拿掉；回傳挑到的模組
+function takePendingExcelSizes(list) {
+  let pending = readPendingExcelSizes();
+  if (!pending.length) {
+    return [];
+  }
+  const picked = [];
+  list.forEach((template) => {
+    const size = templateSizeOf(template);
+    if (!size) {
+      return;
+    }
+    const index = pending.findIndex(
+      (p) =>
+        Math.abs(p.w - size.w) <= PENDING_SIZE_TOLERANCE_PX &&
+        Math.abs(p.h - size.h) <= PENDING_SIZE_TOLERANCE_PX,
+    );
+    if (index >= 0) {
+      picked.push(template);
+      pending = pending.filter((_p, i) => i !== index);
+    }
+  });
+  writePendingExcelSizes(pending);
+  return picked;
+}
+
+window.setPendingExcelSizes = (list) => writePendingExcelSizes(list || []);
+
+// 檔案或資料夾不存在（例如網路磁碟沒掛載）
+function isMissingPathError(error) {
+  const text = String((error && (error.message || error.code)) || error || "");
+  return /no such file|ENOENT|not found|does not exist/i.test(text);
 }
 
 async function changeModuleFolder() {
@@ -5186,9 +5300,42 @@ function createListManager(config, ctx) {
     return button;
   }
 
+  // 有「固定模組」勾選時：勾的排上面（固定模組）、沒勾的排下面（新模組），各自保持原本順序
+  function sortPinned() {
+    if (config.pinned) {
+      rows = rows.filter((row) => row.pinned).concat(rows.filter((row) => !row.pinned));
+    }
+  }
+
+  function groupHead(text) {
+    const head = document.createElement("div");
+    head.className = "manager-group-head";
+    head.textContent = text;
+    return head;
+  }
+
   function renderList() {
     ui.list.innerHTML = "";
-    rows.forEach((row) => {
+    if (config.pinned) {
+      // 標題列最右邊（刪除鈕右方那一欄上面）寫「固定模組」
+      const pinTitle = ui.listView.querySelector("[data-pin-title]");
+      if (pinTitle) {
+        pinTitle.style.display = "";
+      }
+    }
+    const pinnedCount = rows.filter((row) => row.pinned).length;
+    rows.forEach((row, rowIndex) => {
+      if (config.pinned) {
+        const prev = rows[rowIndex - 1];
+        if (rowIndex === 0 && row.pinned) {
+          ui.list.appendChild(groupHead(`${config.pinned.groups[0]}(${pinnedCount}組)`));
+        }
+        if (!row.pinned && (!prev || prev.pinned)) {
+          ui.list.appendChild(
+            groupHead(`${config.pinned.groups[1]}(${rows.length - pinnedCount}組)`),
+          );
+        }
+      }
       const line = document.createElement("div");
       line.className = "manager-row";
 
@@ -5250,16 +5397,31 @@ function createListManager(config, ctx) {
           showView(true);
         }),
       );
+      if (config.pinned) {
+        // 勾＝固定模組（排到上面），取消＝新模組（排到下面）
+        const pin = document.createElement("input");
+        pin.type = "checkbox";
+        pin.className = "manager-pin";
+        pin.title = config.pinned.title;
+        pin.checked = row.pinned;
+        pin.addEventListener("change", () => {
+          row.pinned = pin.checked;
+          sortPinned();
+          renderList();
+        });
+        line.appendChild(pin);
+      }
       if (config.reorder) {
-        // ▲ 往前排、▼ 往後排
+        // ▲ 往前排、▼ 往後排（有固定模組分組時只在同一組裡移動）
         const index = rows.indexOf(row);
         const move = (to) => () => {
           rows.splice(index, 1);
           rows.splice(to, 0, row);
           renderList();
         };
-        const up = makeButton("▲", index === 0, move(index - 1));
-        const down = makeButton("▼", index === rows.length - 1, move(index + 1));
+        const sameGroup = (other) => other && (!config.pinned || other.pinned === row.pinned);
+        const up = makeButton("▲", !sameGroup(rows[index - 1]), move(index - 1));
+        const down = makeButton("▼", !sameGroup(rows[index + 1]), move(index + 1));
         up.classList.add("move-btn");
         down.classList.add("move-btn");
         line.appendChild(up);
@@ -5278,14 +5440,16 @@ function createListManager(config, ctx) {
       checked: false,
       editing: false,
       invalid: false,
+      pinned: Boolean(config.pinned && config.pinned.get(item)),
     }));
+    sortPinned();
     pendingDelete = [];
     showDeleting(false);
     renderList();
     showView(false);
     showDialog(ui.dialog, config.title, {
       resize: "both",
-      size: { width: config.reorder ? 540 : 460, height: 320 },
+      size: { width: config.reorder ? (config.pinned ? 580 : 540) : 460, height: 320 },
     });
   }
 
@@ -5345,7 +5509,11 @@ function createListManager(config, ctx) {
       if (row.editing) {
         config.setName(row.item, row.name.trim());
       }
+      if (config.pinned) {
+        config.pinned.set(row.item, row.pinned);
+      }
     });
+    sortPinned();
     if (config.reorder) {
       config.reorder(rows.map((row) => row.item));
     }
@@ -6416,6 +6584,20 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
         template,
       }))
       .filter((entry) => !hideBuiltin(entry.template));
+    // Resize：有固定模組時分兩組（標題列不能選）
+    if (!isApply && entries.some((entry) => entry.template.pinned === true)) {
+      const pinned = entries.filter((entry) => entry.template.pinned === true);
+      const others = entries.filter((entry) => entry.template.pinned !== true);
+      entries.splice(
+        0,
+        entries.length,
+        { label: `── 固定模組(${pinned.length}組) ──`, index: -1, header: true },
+        ...pinned,
+        ...(others.length
+          ? [{ label: `── 新模組(${others.length}組) ──`, index: -1, header: true }, ...others]
+          : []),
+      );
+    }
     renderExportList();
     if (state.draft) {
       entries.unshift({ label: state.draft.label, index: -1 });
@@ -6430,14 +6612,16 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
       templatePicker,
       entries.map((entry) => entry.label),
     );
+    templatePicker.querySelectorAll("sp-menu-item").forEach((item, i) => {
+      if (entries[i] && entries[i].header) {
+        item.setAttribute("disabled", "");
+        item.classList.add("menu-group-head");
+      }
+    });
     if (entries.length) {
-      setPickerIndex(
-        templatePicker,
-        Math.max(
-          entries.findIndex((entry) => entry.index === state.templateIndex),
-          0,
-        ),
-      );
+      const found = entries.findIndex((entry) => !entry.header && entry.index === state.templateIndex);
+      const fallback = entries.findIndex((entry) => !entry.header);
+      setPickerIndex(templatePicker, Math.max(found >= 0 ? found : fallback, 0));
     }
     updateTemplateHint();
   }
@@ -9174,6 +9358,15 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
     state.variantIndex = 0;
     state.master = null;
     state.previewCache = null;
+    // Excel 比對時「需要Prompt新增模組」的尺寸：匯入的模組是這些尺寸的，「下載圖檔」清單預先勾起
+    if (!isApply) {
+      const picked = takePendingExcelSizes(imported);
+      if (picked.length) {
+        const next = readExportNames();
+        picked.forEach((template) => next.add(template.name));
+        writeExportNames(next);
+      }
+    }
     renderAll();
     // 匯入完會直接問樣板 PSD，選到時不用再問一次
     state.offeredMaster = state.offeredMaster || new WeakSet();
@@ -9210,19 +9403,28 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
     if (!pending.length) {
       return;
     }
-    const who =
-      pending.length === 1
-        ? `「${pending[0].name}」`
-        : `這次匯入的 ${pending.length} 個模組（${pending.map((t) => t.name).join("、")}）`;
-    document.getElementById("import-master-text").textContent =
-      `${who}沒有樣板 PSD，預覽會是空白的。${pending.length > 1 ? "下面的選擇會套用到全部。" : ""}\n` +
-      `「上傳 PSD」：依 JSON 自動產生色塊樣板，並把你選的 PSD 當成真實素材（可隨時「取消真實素材」回到色塊樣板）。\n` +
-      `「依 JSON 產生 PSD」：只產生色塊樣板（存在 module.json 同一個資料夾）。`;
+    // 說明分段放（每段一個 <p>，自動換行）；模組多時一個一行
+    const box = document.getElementById("import-master-text");
+    box.innerHTML = "";
+    const para = (text) => {
+      const p = document.createElement("p");
+      p.textContent = text;
+      box.appendChild(p);
+      return p;
+    };
+    if (pending.length === 1) {
+      para(`「${pending[0].name}」沒有樣板 PSD，預覽會是空白的。`);
+    } else {
+      para(`這次匯入的 ${pending.length} 個模組沒有樣板 PSD，預覽會是空白的。下面的選擇會套用到全部：`);
+      pending.forEach((t) => para(`・${t.name}`).style.margin = "0 0 2px 12px");
+    }
+    para("「上傳 PSD」：依 JSON 自動產生色塊樣板，並把你選的 PSD 當成真實素材（可隨時「取消真實素材」回到色塊樣板）。").style.marginTop = "8px";
+    para("「套用假圖」：只產生色塊樣板（存在 module.json 同一個資料夾）。");
     openDialogCount += 1;
     let result;
     try {
       result = await (dialog.uxpShowModal
-        ? dialog.uxpShowModal({ title: "樣板 PSD", resize: "none" })
+        ? dialog.uxpShowModal({ title: "樣板 PSD", resize: "none", size: { width: 600, height: 400 } })
         : dialog.showModal());
     } finally {
       releaseDialog();
@@ -9259,7 +9461,7 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
       if (template.source || !templates().includes(template)) {
         continue;
       }
-      setStatus(`依 JSON 產生 PSD 中…（${i + 1}／${ordered.length}）${template.name}`);
+      setStatus(`套用假圖中…（${i + 1}／${ordered.length}）${template.name}`);
       try {
         await attachBuiltMaster(template, { folder, quiet: true });
         done += 1;
@@ -9328,7 +9530,7 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
     } catch (_error) {
       // 記不住授權就等下次再選
     }
-    setStatus("依 JSON 產生 PSD 中…");
+    setStatus("套用假圖中…");
     const doc = await whilePhotoshopBusy(() => buildMasterPsdFromJson(template, file));
     await bindTemplateMaster(template, doc, file.nativePath, Boolean(options.quiet));
   }
@@ -9869,6 +10071,21 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
         });
       },
       deletedMessage: (template) => `已刪除模組「${template.name}」`,
+      // Resize：勾「固定模組」的排在上面，下拉也分「固定模組」「新模組」兩組
+      pinned: isApply
+        ? null
+        : {
+            title: "勾選＝固定模組（排在上面）",
+            groups: ["固定模組", "新模組"],
+            get: (template) => template.pinned === true,
+            set: (template, value) => {
+              if (value) {
+                template.pinned = true;
+              } else {
+                delete template.pinned;
+              }
+            },
+          },
       // 照視窗裡的順序重排「選擇模組」，目前選的模組維持選取
       reorder: (items) => {
         const list = templates();
@@ -9934,6 +10151,10 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
 
   templatePicker.addEventListener("change", (event) => {
     const entry = (state.templateEntries || [])[readPickerIndex(event)];
+    if (entry && entry.header) {
+      renderTemplatePicker(); // 點到分組標題：維持原本選的模組
+      return;
+    }
     if (entry) {
       selectTemplate(entry.index);
     }
@@ -10326,6 +10547,22 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
     }
   }
 
+  // 「下載圖檔」清單預先勾選這些模組（名稱）
+  function preCheckExportNames(list) {
+    const next = readExportNames();
+    list.forEach((name) => next.add(name));
+    writeExportNames(next);
+    renderExportList();
+    if (list.length) {
+      setStatus(`下載圖檔已預先勾選：${list.map((name) => `「${name}」`).join("、")}`);
+    }
+  }
+
+  if (!isApply) {
+    // 給 excelsizes.js：Excel 比對完按「新增到Prompt模板」時，預勾已有的模組
+    window.preCheckExportModules = preCheckExportNames;
+  }
+
   // 可以產出的模組（不含內建「預設」）
   function exportableTemplates() {
     return templates().filter((template) => !template.builtin && template.values);
@@ -10391,11 +10628,14 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
     const names = readExportNames();
     const all = exportableTemplates();
     list.innerHTML = "";
-    all.forEach((template) => {
+    // UXP：勾選框還沒放進畫面就設 checked，畫面上有時不會打勾 → 記下來，全部放進畫面後再設一次
+    const wanted = [];
+    const makeItem = (template) => {
       const label = document.createElement("label");
       const check = document.createElement("input");
       check.type = "checkbox";
       check.checked = names.has(template.name);
+      wanted.push([check, check.checked]);
       check.addEventListener("change", () => {
         const next = readExportNames();
         if (check.checked) {
@@ -10409,8 +10649,58 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
       label.appendChild(check);
       const count = template.values.variants.filter((variant) => variant.outputDocument).length;
       label.appendChild(document.createTextNode(`${template.name}（${count}）`));
-      list.appendChild(label);
-    });
+      return label;
+    };
+    const pinned = isApply ? [] : all.filter((template) => template.pinned === true);
+    if (!pinned.length) {
+      // 沒有固定模組：一欄列全部（跟以前一樣）
+      list.classList.remove("is-grouped");
+      all.forEach((template) => list.appendChild(makeItem(template)));
+    } else {
+      // 分兩欄：左邊固定模組、右邊新模組，各自有一個「全選」
+      list.classList.add("is-grouped");
+      const others = all.filter((template) => template.pinned !== true);
+      [
+        ["固定模組", pinned],
+        ["新模組", others],
+      ].forEach(([title, group]) => {
+        const column = document.createElement("div");
+        column.className = "export-modules-column";
+        const head = document.createElement("label");
+        head.className = "export-modules-group";
+        const groupCheck = document.createElement("input");
+        groupCheck.type = "checkbox";
+        groupCheck.checked = group.length > 0 && group.every((template) => names.has(template.name));
+        wanted.push([groupCheck, groupCheck.checked]);
+        groupCheck.disabled = !group.length;
+        groupCheck.addEventListener("change", () => {
+          const next = readExportNames();
+          group.forEach((template) =>
+            groupCheck.checked ? next.add(template.name) : next.delete(template.name),
+          );
+          writeExportNames(next);
+          renderExportList();
+        });
+        head.appendChild(groupCheck);
+        head.appendChild(document.createTextNode(`${title}（${group.length}組）全選`));
+        column.appendChild(head);
+        group.forEach((template) => column.appendChild(makeItem(template)));
+        list.appendChild(column);
+      });
+    }
+    const applyWanted = () =>
+      wanted.forEach(([check, on]) => {
+        if (check.checked !== on) {
+          check.checked = on;
+        }
+        if (on) {
+          check.setAttribute("checked", "");
+        } else {
+          check.removeAttribute("checked");
+        }
+      });
+    applyWanted();
+    setTimeout(applyWanted, 0);
     const checked = exportTemplates();
     el("export-all-check").checked = all.length > 0 && checked.length === all.length;
     el("export-count").textContent = checked.length

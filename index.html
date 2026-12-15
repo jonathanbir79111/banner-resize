@@ -661,6 +661,30 @@
         white-space: nowrap;
       }
 
+      /* 「固定模組」欄：標題對齊每列刪除鈕右邊的勾選框；▲▼ 寬度另外留 */
+      .manager-pin-title {
+        flex: 0 0 auto;
+        margin-right: 139px;
+        font-size: 11px;
+        color: #ffffff;
+      }
+
+      .manager-group-head {
+        margin: 10px 0 6px;
+        padding-bottom: 2px;
+        border-bottom: 1px solid #666666;
+        font-size: 12px;
+        font-weight: bold;
+        color: #ffffff;
+      }
+
+      /* 清單太長時在清單裡捲動，下面的「關閉」「儲存」一直看得到 */
+      .manager-list {
+        max-height: 460px;
+        overflow-y: auto;
+        padding-right: 6px;
+      }
+
       .manager-row .move-btn {
         min-width: 24px;
         padding: 0 4px;
@@ -962,6 +986,28 @@
         border-radius: 3px;
       }
 
+      /* 有固定模組時分兩欄：左固定模組、右新模組 */
+      .export-modules-list.is-grouped {
+        display: flex;
+        flex-direction: row;
+        align-items: flex-start;
+        gap: 12px;
+        max-height: 220px;
+      }
+
+      .export-modules-column {
+        flex: 1 1 0;
+        min-width: 0;
+      }
+
+      .export-modules-list label.export-modules-group {
+        margin-bottom: 4px;
+        padding-bottom: 3px;
+        border-bottom: 1px solid #666666;
+        font-weight: bold;
+        color: #ffffff;
+      }
+
       .export-modules-list label,
       .export-modules-head label {
         display: flex;
@@ -1210,6 +1256,30 @@
         display: none;
       }
 
+      /* 樣板 PSD 視窗：固定 600x400，說明文字自動換行、太長在框裡捲動，按鈕固定在下面 */
+      .import-master-body {
+        width: 560px;
+        min-width: 0;
+        display: flex;
+        flex-direction: column;
+      }
+
+      .import-master-text {
+        height: 250px;
+        overflow-y: auto;
+        margin-bottom: 12px;
+        padding-right: 6px;
+        font-size: 13px;
+        line-height: 20px;
+        color: #ffffff;
+        white-space: normal;
+        word-break: break-all;
+      }
+
+      .import-master-text p {
+        margin: 0 0 8px;
+      }
+
       .excel-sizes-dialog-body {
         position: relative;
         min-width: 340px;
@@ -1383,14 +1453,14 @@
 
         <!-- 匯入的模組沒有樣板 PSD：上傳一份含這些 $ 圖層的 PSD 當母版 -->
         <dialog id="import-master-dialog">
-          <div class="dialog-body" style="min-width: 360px">
-            <p class="dialog-text" id="import-master-text"></p>
+          <div class="dialog-body import-master-body">
+            <div class="import-master-text" id="import-master-text"></div>
             <div class="settings-row">
               <sp-button id="btn-import-master-pick" variant="secondary"
                 >上傳 PSD</sp-button
               >
               <sp-button id="btn-import-master-build" variant="cta"
-                >依 JSON 產生 PSD</sp-button
+                >套用假圖</sp-button
               >
             </div>
           </div>
@@ -1894,7 +1964,7 @@
                   <span>勾選</span>
                   <span class="manager-name">樣板名稱</span>
                 </div>
-                <div data-role="variant-manager-list"></div>
+                <div class="manager-list" data-role="variant-manager-list"></div>
                 <div class="manager-actions">
                   <sp-button
                     data-role="variant-manager-close"
@@ -1933,8 +2003,11 @@
                 <div class="manager-row manager-head">
                   <span>勾選</span>
                   <span class="manager-name">模組名稱</span>
+                  <span class="manager-pin-title" data-pin-title style="display: none"
+                    >固定模組</span
+                  >
                 </div>
-                <div data-role="template-manager-list"></div>
+                <div class="manager-list" data-role="template-manager-list"></div>
                 <div class="manager-actions">
                   <sp-button
                     data-role="template-manager-close"
@@ -2697,7 +2770,7 @@
                   <span>勾選</span>
                   <span class="manager-name">樣板名稱</span>
                 </div>
-                <div data-role="variant-manager-list"></div>
+                <div class="manager-list" data-role="variant-manager-list"></div>
                 <div class="manager-actions">
                   <sp-button
                     data-role="variant-manager-close"
@@ -2737,7 +2810,7 @@
                   <span>勾選</span>
                   <span class="manager-name">模組名稱</span>
                 </div>
-                <div data-role="template-manager-list"></div>
+                <div class="manager-list" data-role="template-manager-list"></div>
                 <div class="manager-actions">
                   <sp-button
                     data-role="template-manager-close"
