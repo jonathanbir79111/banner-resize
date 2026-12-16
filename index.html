@@ -1434,6 +1434,28 @@
         margin: 4px 0;
       }
 
+      .tools-head {
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+        margin: 10px 0;
+      }
+
+      .tool-file-row {
+        margin-bottom: 8px;
+      }
+
+      .tool-file-row .real-material-label {
+        flex: 1 1 auto;
+      }
+
+      /* 工具分頁的文字編輯框：放在預覽下方（不浮在圖上） */
+      .tool-text-editor {
+        position: relative;
+        width: 100%;
+        margin-top: 6px;
+      }
+
       .tools-empty {
         width: 100%;
         padding: 40px 0;
@@ -3322,9 +3344,216 @@
 
     </div>
 
-    <!-- ===== 工具分頁：之後再加功能 ===== -->
+    <!-- ===== 工具分頁 ===== -->
     <div id="main-view-tools" style="display: none; width: 100%">
-      <div class="tools-empty">（工具尚未加入）</div>
+      <div class="tools-head">
+        <span class="picker-title">選擇工具</span>
+        <sp-picker id="tool-picker" size="m" label="請選擇工具" style="width: 100%">
+          <sp-menu slot="options">
+            <sp-menu-item value="blackout" selected>psd調黑</sp-menu-item>
+          </sp-menu>
+        </sp-picker>
+      </div>
+      <div class="tools-empty" id="tools-empty" style="display: none">（請先從上面選擇工具）</div>
+
+      <!-- psd調黑：上傳 PSD（開成複本）→ 預覽、調黑、調整圖層 → 下載 -->
+      <div id="tool-blackout">
+        <div class="real-material-row tool-file-row">
+          <button type="button" id="btn-tool-upload" class="small-btn" title="只能選 .psd；會開成一份複本，原檔不會被改到">
+            上傳圖檔
+          </button>
+          <button type="button" id="btn-tool-upload-real" class="small-btn" style="display: none" title="上傳圖層名稱一樣的原圖 PSD：同名圖層換成原圖（照目前的位置大小），取代調黑的圖層">
+            上傳真實素材
+          </button>
+          <span id="tool-file-label" class="real-material-label"></span>
+          <button type="button" id="btn-tool-blackout-all" class="small-btn" style="display: none" title="把所有圖層（$BG 除外）蓋成黑色剪影；再按一次還原">
+            psd調黑
+          </button>
+        </div>
+
+        <div id="tool-editor" style="display: none">
+          <div class="picker-title-row">
+            <span class="picker-title">圖層</span>
+            <div class="title-buttons">
+              <button type="button" class="small-btn" id="btn-tool-text-style-top" title="改目前選的文字圖層的字型、大小、對齊、顏色">
+                文字樣式
+              </button>
+              <button type="button" class="small-btn" id="btn-tool-layer-blackout" title="把目前選的圖層蓋成黑色方塊；再按一次還原">
+                圖層調黑
+              </button>
+            </div>
+          </div>
+          <sp-picker id="tool-layer-picker" size="m" style="width: 100%">
+            <sp-menu slot="options"></sp-menu>
+          </sp-picker>
+
+          <div class="preview-viewport">
+            <div class="preview-stage" id="tool-stage"></div>
+          </div>
+          <!-- 預覽上雙擊文字圖層：改文字（寫進工具複本，原檔不動） -->
+          <div class="text-editor tool-text-editor" id="tool-text-editor" style="display: none">
+            <div id="tool-text-inputs"></div>
+            <div class="text-editor-hint">Enter 確認；Shift＋Enter 或 Alt＋Enter 換行</div>
+            <div class="text-editor-actions">
+              <button type="button" class="small-btn" id="btn-tool-text-style">編輯</button>
+              <button type="button" class="small-btn" id="btn-tool-text-cancel">取消</button>
+              <button type="button" class="small-btn" id="btn-tool-text-ok">確認</button>
+            </div>
+          </div>
+
+          <dialog id="tool-text-style-dialog">
+            <div class="dialog-body manager-body">
+              <div class="style-row">
+                <span class="style-label">字型</span>
+                <sp-picker id="tool-font-family" size="m"><sp-menu slot="options"></sp-menu></sp-picker>
+              </div>
+              <div class="style-row">
+                <span class="style-label">樣式</span>
+                <sp-picker id="tool-font-style" size="m"><sp-menu slot="options"></sp-menu></sp-picker>
+              </div>
+              <div class="style-row">
+                <span class="style-label">大小</span>
+                <input type="text" class="text-input style-input" id="tool-font-size" />
+                <span class="style-unit">pt</span>
+              </div>
+              <div class="style-row">
+                <span class="style-label">對齊</span>
+                <button type="button" class="small-btn" data-tool-align="left">靠左</button>
+                <button type="button" class="small-btn" data-tool-align="center">置中</button>
+                <button type="button" class="small-btn" data-tool-align="right">靠右</button>
+              </div>
+              <div class="style-row">
+                <span class="style-label">顏色</span>
+                <input type="text" class="text-input style-input" id="tool-text-color" placeholder="#000000、rgb(0,0,0)、hsl(0,0%,0%)" />
+                <div class="color-swatch" id="tool-text-color-swatch" title="點兩下開啟檢色器"></div>
+              </div>
+              <div class="color-hint" id="tool-text-color-hint"></div>
+              <div class="manager-actions">
+                <sp-button id="btn-tool-style-cancel" variant="secondary">取消</sp-button>
+                <sp-button id="btn-tool-style-ok" variant="cta">確認</sp-button>
+              </div>
+            </div>
+          </dialog>
+          <div class="preview-tools-row">
+            <label class="grid-check-label outline-check-label" title="在每個圖層外圍畫黑框、左上角標名稱（只在預覽）">
+              <input type="checkbox" id="tool-outline-check" />
+              <span class="outline-check-text">邊界線</span>
+            </label>
+            <label class="grid-check-label" title="顯示格線">
+              <input type="checkbox" id="tool-grid-check" />
+            </label>
+            <button type="button" class="small-btn" id="btn-tool-grid" title="切換格線密度（4／8／12 等分）">格線</button>
+            <label class="independent-label" title="在每個圖層上方顯示寬度、右方顯示長度（px）">
+              <input type="checkbox" id="tool-size-check" />
+              寬高
+            </label>
+          </div>
+          <div class="preview-bar">
+            <button type="button" id="btn-tool-canvas-size">調整版面尺寸</button>
+            <button type="button" id="btn-tool-add-text">新增文字</button>
+            <button type="button" id="btn-tool-save-defaults" title="記下目前的狀態，之後按「還原預設值」回到這裡">儲存預設值</button>
+            <button type="button" id="btn-tool-reset-defaults" title="回到上次「儲存預設值」（沒存過＝剛上傳時）">還原預設值</button>
+            <button type="button" id="btn-tool-duplicate">複製圖層</button>
+            <button type="button" id="btn-tool-mirror" title="所有圖層（$BG 除外）位置左右對調">左右對調</button>
+          </div>
+
+          <dialog id="tool-canvas-dialog">
+            <div class="dialog-body manager-body">
+              <div class="style-row">
+                <span class="size-label">版面尺寸寬度</span>
+                <input type="text" class="text-input style-input" id="tool-canvas-w" />
+                <span class="style-unit">像素</span>
+              </div>
+              <div class="style-row">
+                <span class="size-label">版面尺寸高度</span>
+                <input type="text" class="text-input style-input" id="tool-canvas-h" />
+                <span class="style-unit">像素</span>
+              </div>
+              <p class="hint" id="tool-canvas-error"></p>
+              <div class="manager-actions">
+                <sp-button id="btn-tool-canvas-cancel" variant="secondary">取消</sp-button>
+                <sp-button id="btn-tool-canvas-ok" variant="cta">儲存</sp-button>
+              </div>
+            </div>
+          </dialog>
+
+          <div class="settings-fields" style="margin-top: 10px">
+            <div class="settings-field-row">
+              <label>靠左%</label>
+              <input type="text" inputmode="decimal" data-tool-field="left" />
+              <div class="stepper">
+                <button type="button" data-tool-step="left" data-dir="1">▲</button>
+                <button type="button" data-tool-step="left" data-dir="-1">▼</button>
+              </div>
+            </div>
+            <div class="settings-field-row">
+              <label>靠上%</label>
+              <input type="text" inputmode="decimal" data-tool-field="top" />
+              <div class="stepper">
+                <button type="button" data-tool-step="top" data-dir="-1">▲</button>
+                <button type="button" data-tool-step="top" data-dir="1">▼</button>
+              </div>
+            </div>
+            <div class="settings-field-row">
+              <label>寬度(px)</label>
+              <input type="text" inputmode="decimal" data-tool-field="width" />
+              <div class="stepper">
+                <button type="button" data-tool-step="width" data-dir="1">▲</button>
+                <button type="button" data-tool-step="width" data-dir="-1">▼</button>
+              </div>
+            </div>
+            <div class="settings-field-row">
+              <label>長度(px)</label>
+              <input type="text" inputmode="decimal" data-tool-field="height" />
+              <div class="stepper">
+                <button type="button" data-tool-step="height" data-dir="1">▲</button>
+                <button type="button" data-tool-step="height" data-dir="-1">▼</button>
+              </div>
+            </div>
+            <div class="settings-field-row">
+              <label>顯示</label>
+              <label class="stretch-label">
+                <input type="checkbox" id="tool-field-hidden" />
+                隱藏這個圖層
+              </label>
+            </div>
+            <div class="settings-field-row">
+              <label>角度</label>
+              <input type="text" inputmode="decimal" data-tool-field="rotation" placeholder="0" />
+              <span class="field-unit">度</span>
+              <div class="stepper">
+                <button type="button" data-tool-step="rotation" data-dir="1">▲</button>
+                <button type="button" data-tool-step="rotation" data-dir="-1">▼</button>
+              </div>
+            </div>
+            <div class="settings-field-row">
+              <label>層級</label>
+              <div class="layer-buttons">
+                <button type="button" class="small-btn" data-tool-move="front">最前</button>
+                <button type="button" class="small-btn" data-tool-move="next">往前</button>
+                <button type="button" class="small-btn" data-tool-move="previous">往後</button>
+                <button type="button" class="small-btn" data-tool-move="back">最後</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="settings-actions" style="margin-top: 10px">
+            <sp-button id="btn-tool-apply" variant="secondary">儲存設定值</sp-button>
+          </div>
+
+          <div class="divider"></div>
+          <div class="export-modules-head">
+            <label title="存成 PSD（保留圖層）"><input type="checkbox" id="tool-export-psd" checked /> PSD</label>
+            <label title="存成 PNG"><input type="checkbox" id="tool-export-png" /> PNG</label>
+            <label title="存成 JPG"><input type="checkbox" id="tool-export-jpg" checked /> JPG</label>
+          </div>
+          <div class="settings-row">
+            <sp-button id="btn-tool-download" variant="cta">下載圖檔</sp-button>
+            <sp-button id="btn-tool-download-json" variant="secondary">下載版面.json</sp-button>
+            <sp-button id="btn-tool-import-json" variant="secondary">匯入版面.json</sp-button>
+          </div>
+        </div>
+      </div>
     </div>
     <dialog id="json-editor-dialog">
       <div class="dialog-body manager-body json-editor-body">
@@ -3374,5 +3603,6 @@
     <script src="prompttemplates.js"></script>
     <script src="prompt.js"></script>
     <script src="excelsizes.js"></script>
+    <script src="tools.js"></script>
   </body>
 </html>

@@ -1,0 +1,2102 @@
+// ---------- 工具分頁 ----------
+// 「psd調黑」：上傳一份 PSD（開成複本，原檔不會被改到）→ 預覽、整份或單一圖層調黑、
+// 調整圖層位置大小 → 下載 PSD／PNG／JPG。
+// 調黑沿用 Resize 真實素材的做法（applyBlackout／blockOutLayer…），狀態另外記在 toolStore。
+
+(function setupTools() {
+  const $ = (id) => document.getElementById(id);
+  const toolPicker = $("tool-picker");
+  if (!toolPicker) {
+    return;
+  }
+  const stage = $("tool-stage");
+  const layerPicker = $("tool-layer-picker");
+  const FIELD_KEYS = ["left", "top", "width", "height", "rotation"];
+  const FIELD_STEPS = { left: 0.5, top: 0.5, width: 1, height: 1, rotation: 1 };
+  const GRID_STEPS = [4, 8, 12];
+  const SNAPSHOT_PREFIX = "工具預設值";
+
+  // 調黑的狀態（欄位同 realMaterial，給 applyBlackout 等共用函式用）
+  const toolStore = {
+    doc: null,
+    fileName: "",
+    baseName: "",
+    blackout: new Map(),
+    blackoutAll: false,
+    blocks: new Map(),
+    // psd調黑的範圍：所有圖層（$BG、背景圖層除外）
+    targets: (doc) =>
+      toolLayers(doc).filter((layer) => !sameLayerName(layer.name, "$BG") && !layer.isBackgroundLayer),
+  };
+
+  const view = {
+    layers: [], // 由上到下
+    info: {}, // id → { name, bounds, visible }
+    images: {}, // id → dataUrl
+    rotation: {}, // id → 這個工具轉過的角度
+    selectedId: null,
+    scale: 1,
+    gridIndex: 0,
+    shownFields: null,
+    snapshot: null, // { name, store, rotation }
+    snapshotCount: 0,
+    busy: false,
+    nodes: {}, // id → 預覽的 img
+    imgCache: {}, // id → { src, node }
+    renderedWidth: 0,
+    captureNote: "",
+    lastClick: null,
+    textEdit: null,
+    selection: null,
+  };
+
+  // ----- 選工具 -----
+
+  function showTool(index) {
+    $("tools-empty").style.display = index === 0 ? "none" : "";
+    $("tool-blackout").style.display = index === 0 ? "" : "none";
+    if (index === 0) {
+      setTimeout(render, 0);
+    }
+  }
+  toolPicker.addEventListener("change", (event) => showTool(readPickerIndex(event)));
+  // 目前只有一個工具：預選「psd調黑」、直接顯示
+  setPickerIndex(toolPicker, 0);
+  showTool(0);
+  // 切到「工具」分頁時預覽區才有寬度，重畫一次
+  document.querySelectorAll('[data-main-tab="tools"]').forEach((button) => {
+    button.addEventListener("click", () => setTimeout(render, 0));
+  });
+
+  // ----- 文件與圖層 -----
+
+  function docOpen() {
+    return Boolean(toolStore.doc && isDocumentOpen(toolStore.doc));
+  }
+
+  function docSize() {
+    const doc = toolStore.doc;
+    return { W: unitNumber(doc.width), H: unitNumber(doc.height) };
+  }
+
+  // $ 開頭的圖層（群組也算一個）；其他群組往裡找；「圖層調黑」藏起來的原圖層不列
+  function toolLayers(doc) {
+    const hiddenOriginals = new Set([...toolStore.blocks.values()].map((record) => record.originalId));
+    const out = [];
+    (function walk(node) {
+      for (const layer of listLayers(node)) {
+        if (hiddenOriginals.has(layer.id)) {
+          continue;
+        }
+        const name = String(layer.name || "").trim();
+        if (!name.startsWith("$") && canSearchChildren(layer)) {
+          walk(layer);
+        } else {
+          out.push(layer);
+        }
+      }
+    })(doc);
+    return out;
+  }
+
+  function findLayer(id) {
+    return docOpen() ? findLayerWhere(toolStore.doc, (item) => item.id === id) : null;
+  }
+
+  function selectedLayer() {
+    return view.selectedId == null ? null : findLayer(view.selectedId);
+  }
+
+  function refreshLayers() {
+    if (!docOpen()) {
+      view.layers = [];
+      view.info = {};
+      return;
+    }
+    view.layers = toolLayers(toolStore.doc);
+    view.info = {};
+    view.layers.forEach((layer) => {
+      let bounds = null;
+      try {
+        bounds = readLayerBounds(layer);
+      } catch (_error) {
+        bounds = null;
+      }
+      view.info[layer.id] = { name: String(layer.name), bounds, visible: Boolean(layer.visible) };
+    });
+    if (view.selectedId != null && !view.info[view.selectedId]) {
+      view.selectedId = null;
+    }
+  }
+
+  // 擷取圖層的預覽圖（沒給 ids＝全部）
+  async function capture(ids) {
+    if (!docOpen()) {
+      return;
+    }
+    const doc = toolStore.doc;
+    const targets = ids ? view.layers.filter((layer) => ids.includes(layer.id)) : view.layers;
+    const tempFolder = await localFileSystem.getTemporaryFolder();
+    const failed = [];
+    await runModal(async () => {
+      await closeLeftoverPreviewDocuments();
+      for (const layer of targets) {
+        const info = view.info[layer.id];
+        const b = info && info.bounds;
+        if (!b || !(b.right - b.left >= 1 && b.bottom - b.top >= 1)) {
+          delete view.images[layer.id];
+          continue;
+        }
+        try {
+          const file = await tempFolder.createFile(`tool-preview-${doc.id}-${layer.id}.png`, {
+            overwrite: true,
+          });
+          await exportLayerPreviewPng(doc, layer, file, String(layer.name));
+          const buffer = await file.read({ format: formats.binary });
+          view.images[layer.id] = `data:image/png;base64,${arrayBufferToBase64(buffer)}`;
+        } catch (error) {
+          delete view.images[layer.id];
+          failed.push(`${layer.name}：${error.message || error}`);
+        }
+      }
+      await closeLeftoverPreviewDocuments();
+      app.activeDocument = doc;
+    }, "擷取工具預覽");
+    view.captureNote = failed.length ? `有圖層沒擷取到預覽：${failed.join("、")}` : "";
+    setStatus();
+  }
+
+  // Photoshop 改完後：重讀圖層 → 擷取（給 ids 只擷取這些；"all"＝全部；不給＝不擷取）→ 重畫
+  async function reload(captureIds) {
+    refreshLayers();
+    if (captureIds === "all") {
+      view.images = {};
+      await capture();
+    } else if (captureIds && captureIds.length) {
+      await capture(captureIds);
+    }
+    refreshLayers();
+    fillLayerPicker();
+    render();
+    syncButtons();
+    showFields();
+  }
+
+  // 跑一段 Photoshop 動作；期間按鈕不能重複按
+  async function task(label, work) {
+    if (view.busy) {
+      return;
+    }
+    if (!docOpen()) {
+      resetAll();
+      await app.showAlert("工具的 PSD 已經關閉，請重新上傳圖檔");
+      return;
+    }
+    view.busy = true;
+    try {
+      await work();
+    } catch (error) {
+      await app.showAlert(`${label}失敗：${describeModalError(error)}`);
+      try {
+        await reload();
+      } catch (_error) {
+        // 重讀失敗就算了
+      }
+    } finally {
+      view.busy = false;
+    }
+  }
+
+  function setStatus(text) {
+    $("tool-file-label").textContent =
+      text || view.captureNote || (toolStore.fileName ? `圖檔：${toolStore.fileName}` : "");
+  }
+
+  function resetAll() {
+    toolStore.doc = null;
+    toolStore.fileName = "";
+    toolStore.blackout = new Map();
+    toolStore.blackoutAll = false;
+    toolStore.blocks = new Map();
+    view.layers = [];
+    view.info = {};
+    view.images = {};
+    view.imgCache = {};
+    view.captureNote = "";
+    view.rotation = {};
+    view.selectedId = null;
+    view.snapshot = null;
+    closeTextEditor();
+    $("tool-editor").style.display = "none";
+    $("btn-tool-blackout-all").style.display = "none";
+    $("btn-tool-upload-real").style.display = "none";
+    setStatus("");
+  }
+
+  // ----- 上傳 -----
+
+  $("btn-tool-upload").addEventListener("click", async () => {
+    if (view.busy) {
+      return;
+    }
+    let file = null;
+    try {
+      file = await localFileSystem.getFileForOpening({ types: ["psd"] });
+    } catch (error) {
+      await app.showAlert(`無法選擇檔案：${error.message || error}`);
+      return;
+    }
+    if (!file) {
+      return;
+    }
+    if (!/\.psd$/i.test(file.name)) {
+      await app.showAlert("只能上傳 .psd");
+      return;
+    }
+    view.busy = true;
+    try {
+      // 上一份工具複本關掉（不存檔）
+      if (docOpen()) {
+        const old = toolStore.doc;
+        await runModal(() => closeDocumentQuietly(old), "關閉工具複本");
+      }
+      resetAll();
+      const opened = findOpenDocumentByPath(file.nativePath);
+      let copy = null;
+      await runModal(async () => {
+        const src = opened || (await app.open(file));
+        app.activeDocument = src;
+        copy = await src.duplicate(`${stripExtension(src.name)}_工具複本`);
+        if (!opened) {
+          await closeDocumentQuietly(src);
+        }
+        if (copy) {
+          app.activeDocument = copy;
+        }
+      }, "開啟工具圖檔（複本）");
+      if (!copy) {
+        throw new Error("無法建立 PSD 的複本");
+      }
+      toolStore.doc = copy;
+      toolStore.fileName = `${file.name}（複本）`;
+      toolStore.baseName = stripExtension(file.name);
+      $("tool-editor").style.display = "";
+      $("btn-tool-blackout-all").style.display = "";
+      $("btn-tool-upload-real").style.display = "";
+      setStatus("擷取預覽中…");
+      refreshLayers();
+      view.selectedId = view.layers.length ? view.layers[0].id : null;
+      await reload("all");
+      setStatus("");
+      await saveSnapshot();
+    } catch (error) {
+      await app.showAlert(`上傳失敗：${describeModalError(error)}`);
+    } finally {
+      view.busy = false;
+    }
+  });
+
+  // ----- 圖層下拉 -----
+
+  function layerLabel(layer) {
+    const info = view.info[layer.id] || {};
+    const tags = [];
+    if (isLayerBlackedOut(layer, toolStore)) {
+      tags.push("調黑");
+    }
+    if (!info.visible) {
+      tags.push("隱藏");
+    }
+    return tags.length ? `${info.name}（${tags.join("、")}）` : info.name;
+  }
+
+  function fillLayerPicker() {
+    fillPicker(layerPicker, view.layers.map(layerLabel));
+    const index = view.layers.findIndex((layer) => layer.id === view.selectedId);
+    if (index >= 0) {
+      setPickerIndex(layerPicker, index);
+    }
+  }
+
+  layerPicker.addEventListener("change", (event) => {
+    const layer = view.layers[readPickerIndex(event)];
+    if (layer) {
+      select(layer.id);
+    }
+  });
+
+  function select(id) {
+    view.selectedId = id;
+    const index = view.layers.findIndex((layer) => layer.id === id);
+    if (index >= 0 && layerPicker.selectedIndex !== index) {
+      setPickerIndex(layerPicker, index);
+    }
+    placeSelection();
+    syncButtons();
+    showFields();
+  }
+
+  // ----- 預覽 -----
+
+  function toStage(b) {
+    const s = view.scale;
+    return { left: b.left * s, top: b.top * s, width: (b.right - b.left) * s, height: (b.bottom - b.top) * s };
+  }
+
+  function place(node, r) {
+    node.style.left = `${r.left}px`;
+    node.style.top = `${r.top}px`;
+    node.style.width = `${Math.max(r.width, 1)}px`;
+    node.style.height = `${Math.max(r.height, 1)}px`;
+  }
+
+  // 預覽圖片沿用同一個 img（src 沒變就不重建），重畫時不會閃
+  function layerImg(id, src) {
+    const cached = view.imgCache[id];
+    if (cached && cached.src === src) {
+      return cached.node;
+    }
+    const img = document.createElement("img");
+    img.className = "preview-layer";
+    img.src = src;
+    view.imgCache[id] = { src, node: img };
+    return img;
+  }
+
+  function render() {
+    while (stage.firstChild) {
+      stage.removeChild(stage.firstChild);
+    }
+    view.nodes = {};
+    view.selection = null;
+    if (!docOpen()) {
+      stage.style.height = "0px";
+      return;
+    }
+    const { W, H } = docSize();
+    const stageW = stage.clientWidth || stage.offsetWidth || 600;
+    view.renderedWidth = stageW;
+    view.scale = W > 0 ? stageW / W : 1;
+    stage.style.height = `${Math.round(H * view.scale)}px`;
+
+    // UXP 不支援 z-index：由下往上依序放進預覽區
+    const bottomUp = view.layers.slice().reverse();
+    bottomUp.forEach((layer) => {
+      const info = view.info[layer.id];
+      const src = view.images[layer.id];
+      if (!info || !info.visible || !info.bounds || !src) {
+        return;
+      }
+      const img = layerImg(layer.id, src);
+      place(img, toStage(info.bounds));
+      stage.appendChild(img);
+      view.nodes[layer.id] = img;
+    });
+
+    if ($("tool-outline-check").checked) {
+      bottomUp.forEach((layer) => {
+        const info = view.info[layer.id];
+        if (!info || !info.visible || !info.bounds) {
+          return;
+        }
+        const box = document.createElement("div");
+        box.className = "preview-outline";
+        place(box, toStage(info.bounds));
+        const name = document.createElement("span");
+        name.className = "preview-outline-name";
+        name.textContent = info.name;
+        box.appendChild(name);
+        stage.appendChild(box);
+      });
+    }
+
+    if ($("tool-size-check").checked) {
+      bottomUp.forEach((layer) => {
+        const info = view.info[layer.id];
+        if (!info || !info.visible || !info.bounds) {
+          return;
+        }
+        const b = info.bounds;
+        const r = toStage(b);
+        const wLabel = document.createElement("div");
+        wLabel.className = "preview-size-label";
+        wLabel.textContent = `${Math.round(b.right - b.left)}`;
+        wLabel.style.left = `${r.left + r.width / 2 - 14}px`;
+        wLabel.style.top = `${Math.max(r.top - 14, 0)}px`;
+        stage.appendChild(wLabel);
+        const hLabel = document.createElement("div");
+        hLabel.className = "preview-size-label";
+        hLabel.textContent = `${Math.round(b.bottom - b.top)}`;
+        hLabel.style.left = `${r.left + r.width + 2}px`;
+        hLabel.style.top = `${r.top + r.height / 2 - 6}px`;
+        stage.appendChild(hLabel);
+      });
+    }
+
+    if ($("tool-grid-check").checked) {
+      const n = GRID_STEPS[view.gridIndex];
+      for (let i = 1; i < n; i++) {
+        const v = document.createElement("div");
+        v.className = "preview-grid-line is-vertical";
+        v.style.left = `${(stageW * i) / n}px`;
+        stage.appendChild(v);
+        const h = document.createElement("div");
+        h.className = "preview-grid-line is-horizontal";
+        h.style.top = `${(H * view.scale * i) / n}px`;
+        stage.appendChild(h);
+      }
+    }
+
+    // 選取框＋控制點（最後放＝最上面）
+    const box = document.createElement("div");
+    box.className = "preview-selection";
+    stage.appendChild(box);
+    const handles = RESIZE_CORNERS.map((corner) => {
+      const node = document.createElement("div");
+      node.className = `preview-handle is-${corner}`;
+      node.addEventListener("mousedown", (event) => {
+        event.stopPropagation();
+        event.preventDefault();
+        startDrag(event, corner);
+      });
+      stage.appendChild(node);
+      return { corner, node };
+    });
+    // 右上角的 ×：刪除這個圖層（可用「還原預設值」救回）
+    const remove = document.createElement("div");
+    remove.className = "preview-delete";
+    remove.textContent = "×";
+    remove.title = "刪除這個圖層";
+    remove.addEventListener("mousedown", (event) => {
+      event.stopPropagation();
+      event.preventDefault();
+    });
+    remove.addEventListener("click", (event) => {
+      event.stopPropagation();
+      deleteSelectedLayer();
+    });
+    stage.appendChild(remove);
+    view.selection = { box, handles, remove };
+    placeSelection();
+  }
+
+  function placeSelection(bounds) {
+    if (!view.selection) {
+      return;
+    }
+    const info = view.info[view.selectedId];
+    const b = bounds || (info && info.bounds);
+    const show = Boolean(b && info && info.visible);
+    view.selection.box.style.display = show ? "block" : "none";
+    view.selection.handles.forEach(({ node }) => {
+      node.style.display = show ? "block" : "none";
+    });
+    view.selection.remove.style.display = show ? "block" : "none";
+    if (!show) {
+      return;
+    }
+    const r = toStage(b);
+    place(view.selection.box, r);
+    const half = HANDLE_SIZE / 2;
+    view.selection.handles.forEach(({ corner, node }) => {
+      const x = corner.includes("w") ? r.left : corner.includes("e") ? r.left + r.width : r.left + r.width / 2;
+      const y = corner.includes("n") ? r.top : corner.includes("s") ? r.top + r.height : r.top + r.height / 2;
+      node.style.left = `${x - half}px`;
+      node.style.top = `${y - half}px`;
+    });
+    // × 放在右上角外側；超出預覽區就往內收
+    const size = DELETE_BUTTON_SIZE;
+    const stageW = stage.clientWidth || r.left + r.width + size;
+    view.selection.remove.style.left = `${Math.min(r.left + r.width + 4, stageW - size)}px`;
+    view.selection.remove.style.top = `${Math.max(r.top - size - 4, 0)}px`;
+  }
+
+  function deleteSelectedLayer() {
+    const id = view.selectedId;
+    const info = view.info[id];
+    if (!info) {
+      return;
+    }
+    task("刪除圖層", async () => {
+      const layer = findLayer(id);
+      if (!layer) {
+        return;
+      }
+      if (layer.isBackgroundLayer) {
+        await app.showAlert("背景圖層不能刪除");
+        return;
+      }
+      // 調黑的方塊：連同藏起來的原圖層一起刪
+      const record = toolStore.blocks.get(String(layer.name).toLowerCase());
+      await runModal(async () => {
+        app.activeDocument = toolStore.doc;
+        await layer.delete();
+        if (record && record.blockId === id) {
+          const original = findLayerById(toolStore.doc, record.originalId);
+          if (original) {
+            await original.delete();
+          }
+          toolStore.blocks.delete(String(record.name).toLowerCase());
+        }
+      }, "工具：刪除圖層");
+      toolStore.blackout.delete(id);
+      delete view.images[id];
+      delete view.imgCache[id];
+      if (view.textEdit && view.textEdit.id === id) {
+        closeTextEditor();
+      }
+      view.selectedId = null;
+      await reload();
+      await showToast(`已刪除 ${info.name}（可按「還原預設值」救回）`);
+    });
+  }
+
+  ["tool-outline-check", "tool-size-check", "tool-grid-check"].forEach((id) => {
+    $(id).addEventListener("change", render);
+  });
+  $("btn-tool-grid").addEventListener("click", () => {
+    if ($("tool-grid-check").checked) {
+      view.gridIndex = (view.gridIndex + 1) % GRID_STEPS.length;
+    } else {
+      $("tool-grid-check").checked = true;
+    }
+    render();
+  });
+  // 面板寬度改變才重畫：捲軸出現／消失（寬度差十幾 px）不重畫，不然高度一變又出現捲軸，會一直重畫閃爍
+  let resizeTimer = null;
+  window.addEventListener("resize", () => {
+    clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(() => {
+      if ($("tool-blackout").style.display === "none" || !docOpen()) {
+        return;
+      }
+      const width = stage.clientWidth || 0;
+      if (Math.abs(width - view.renderedWidth) > 24) {
+        render();
+      }
+    }, 200);
+  });
+
+  // ----- 拖曳：點圖層選取、拖曳移動；拉控制點縮放（四角等比、四邊單向） -----
+
+  function hitTest(x, y) {
+    // 由上往下找第一個包含這點的圖層；$BG 最後才選
+    const hits = view.layers.filter((layer) => {
+      const info = view.info[layer.id];
+      if (!info || !info.visible || !info.bounds || !view.nodes[layer.id]) {
+        return false;
+      }
+      const r = toStage(info.bounds);
+      return x >= r.left && x <= r.left + r.width && y >= r.top && y <= r.top + r.height;
+    });
+    const nonBg = hits.find((layer) => !sameLayerName(view.info[layer.id].name, "$BG"));
+    return nonBg || hits[0] || null;
+  }
+
+  function stagePoint(event) {
+    const rect = stage.getBoundingClientRect();
+    return { x: event.clientX - rect.left, y: event.clientY - rect.top };
+  }
+
+  stage.addEventListener("mousedown", (event) => {
+    if (view.busy) {
+      return;
+    }
+    const p = stagePoint(event);
+    const hit = hitTest(p.x, p.y);
+    if (!hit) {
+      return;
+    }
+    event.preventDefault();
+    // 同一個圖層點兩下：開文字編輯
+    const now = Date.now();
+    const last = view.lastClick;
+    view.lastClick = { id: hit.id, time: now };
+    if (last && last.id === hit.id && now - last.time < DOUBLE_CLICK_MS) {
+      view.lastClick = null;
+      openTextEditor(hit.id);
+      return;
+    }
+    select(hit.id);
+    startDrag(event, null);
+  });
+
+  function startDrag(event, corner) {
+    if (view.busy) {
+      return;
+    }
+    const id = view.selectedId;
+    const info = view.info[id];
+    if (!info || !info.bounds) {
+      return;
+    }
+    const start = { x: event.clientX, y: event.clientY };
+    const orig = { ...info.bounds };
+    let next = orig;
+    const onMove = (e) => {
+      const dx = (e.clientX - start.x) / view.scale;
+      const dy = (e.clientY - start.y) / view.scale;
+      next = corner ? resizedBounds(orig, corner, dx, dy) : {
+        left: orig.left + dx,
+        top: orig.top + dy,
+        right: orig.right + dx,
+        bottom: orig.bottom + dy,
+      };
+      const node = view.nodes[id];
+      if (node) {
+        place(node, toStage(next));
+      }
+      placeSelection(next);
+    };
+    const onUp = () => {
+      document.removeEventListener("mousemove", onMove);
+      document.removeEventListener("mouseup", onUp);
+      const moved =
+        Math.abs(next.left - orig.left) >= 0.5 ||
+        Math.abs(next.top - orig.top) >= 0.5 ||
+        Math.abs(next.right - orig.right) >= 0.5 ||
+        Math.abs(next.bottom - orig.bottom) >= 0.5;
+      if (!moved) {
+        return;
+      }
+      task(corner ? "縮放" : "移動", async () => {
+        const layer = findLayer(id);
+        if (!layer) {
+          return;
+        }
+        await runModal(() => setLayerBounds(layer, next), corner ? "縮放圖層" : "移動圖層");
+        await reload(corner ? [id] : null);
+      });
+    };
+    document.addEventListener("mousemove", onMove);
+    document.addEventListener("mouseup", onUp);
+  }
+
+  function resizedBounds(b, corner, dx, dy) {
+    let { left, top, right, bottom } = b;
+    if (corner.includes("w")) left += dx;
+    if (corner.includes("e")) right += dx;
+    if (corner.includes("n")) top += dy;
+    if (corner.includes("s")) bottom += dy;
+    const minSize = 2;
+    if (right - left < minSize) {
+      if (corner.includes("w")) left = right - minSize;
+      else right = left + minSize;
+    }
+    if (bottom - top < minSize) {
+      if (corner.includes("n")) top = bottom - minSize;
+      else bottom = top + minSize;
+    }
+    // 四個角：等比縮放（以對角為基準）
+    if (corner.length === 2) {
+      const w0 = b.right - b.left;
+      const h0 = b.bottom - b.top;
+      const scale = Math.max((right - left) / w0, (bottom - top) / h0);
+      const w = w0 * scale;
+      const h = h0 * scale;
+      if (corner.includes("w")) left = right - w;
+      else right = left + w;
+      if (corner.includes("n")) top = bottom - h;
+      else bottom = top + h;
+    }
+    return { left, top, right, bottom };
+  }
+
+  // 把圖層縮放、移到指定範圍（在 modal 裡呼叫）。prepareLayerForTransform 會把圖層打開，改完照原本的顯示狀態
+  async function setLayerBounds(layer, target) {
+    app.activeDocument = toolStore.doc;
+    const visible = layer.visible;
+    const b = readLayerBounds(layer);
+    const w = b.right - b.left;
+    const h = b.bottom - b.top;
+    const tw = target.right - target.left;
+    const th = target.bottom - target.top;
+    if (w >= 1 && h >= 1 && (Math.abs(tw - w) >= 0.5 || Math.abs(th - h) >= 0.5)) {
+      await scaleLayerXY(layer, tw / w, th / h);
+    }
+    const nb = readLayerBounds(layer);
+    await translateLayer(layer, target.left - nb.left, target.top - nb.top);
+    if (!visible) {
+      layer.visible = false;
+    }
+  }
+
+  async function rotateLayer(layer, degrees) {
+    const visible = layer.visible;
+    await prepareLayerForTransform(layer);
+    await action.batchPlay(
+      [
+        {
+          _obj: "transform",
+          _target: [{ _ref: "layer", _id: layer.id }],
+          freeTransformCenterState: { _enum: "quadCenterState", _value: "QCSAverage" },
+          angle: { _unit: "angleUnit", _value: degrees },
+        },
+      ],
+      { synchronousExecution: true },
+    );
+    if (!visible) {
+      layer.visible = false;
+    }
+  }
+
+  // ----- 數值欄位 -----
+
+  function fieldInput(key) {
+    return document.querySelector(`[data-tool-field="${key}"]`);
+  }
+
+  function round(value, digits) {
+    const f = 10 ** digits;
+    return Math.round(value * f) / f;
+  }
+
+  function currentFieldValues() {
+    const info = view.info[view.selectedId];
+    if (!info || !info.bounds || !docOpen()) {
+      return null;
+    }
+    const { W, H } = docSize();
+    const b = info.bounds;
+    return {
+      left: round((b.left / W) * 100, 2),
+      top: round((b.top / H) * 100, 2),
+      width: round(b.right - b.left, 1),
+      height: round(b.bottom - b.top, 1),
+      rotation: round(view.rotation[view.selectedId] || 0, 2),
+    };
+  }
+
+  function showFields() {
+    const values = currentFieldValues();
+    view.shownFields = values;
+    FIELD_KEYS.forEach((key) => {
+      fieldInput(key).value = values ? String(values[key]) : "";
+    });
+    const info = view.info[view.selectedId];
+    $("tool-field-hidden").checked = Boolean(info && !info.visible);
+  }
+
+  function readField(key) {
+    const n = parseFloat(String(fieldInput(key).value).trim());
+    return Number.isFinite(n) ? n : null;
+  }
+
+  // 「儲存設定值」：只套用有改過的欄位
+  async function applyFields() {
+    const shown = view.shownFields;
+    const id = view.selectedId;
+    if (!shown || id == null) {
+      return;
+    }
+    const values = {};
+    FIELD_KEYS.forEach((key) => {
+      values[key] = readField(key);
+    });
+    const changed = (key) => values[key] != null && Math.abs(values[key] - shown[key]) > 1e-6;
+    const hidden = $("tool-field-hidden").checked;
+    const info = view.info[id];
+    const visibilityChanged = Boolean(info) && hidden === info.visible;
+    if (!FIELD_KEYS.some(changed) && !visibilityChanged) {
+      return;
+    }
+    if ((changed("width") && values.width < 1) || (changed("height") && values.height < 1)) {
+      await app.showAlert("寬度、長度至少 1px");
+      showFields();
+      return;
+    }
+    await task("儲存設定值", async () => {
+      const layer = findLayer(id);
+      if (!layer) {
+        return;
+      }
+      const { W, H } = docSize();
+      let rescaled = false;
+      await runModal(async () => {
+        app.activeDocument = toolStore.doc;
+        if (changed("rotation")) {
+          await rotateLayer(layer, values.rotation - shown.rotation);
+          view.rotation[id] = values.rotation;
+          rescaled = true;
+        }
+        if (["left", "top", "width", "height"].some(changed)) {
+          const b = readLayerBounds(layer);
+          const w0 = b.right - b.left;
+          const h0 = b.bottom - b.top;
+          let w = changed("width") ? values.width : w0;
+          let h = changed("height") ? values.height : h0;
+          // 只改其中一邊：另一邊跟著等比
+          if (changed("width") && !changed("height") && w0 > 0) {
+            h = (h0 * w) / w0;
+          } else if (changed("height") && !changed("width") && h0 > 0) {
+            w = (w0 * h) / h0;
+          }
+          const left = changed("left") ? (values.left / 100) * W : b.left;
+          const top = changed("top") ? (values.top / 100) * H : b.top;
+          await setLayerBounds(layer, { left, top, right: left + w, bottom: top + h });
+          rescaled = rescaled || changed("width") || changed("height");
+        }
+        if (visibilityChanged) {
+          layer.visible = !hidden;
+        }
+      }, "工具：儲存設定值");
+      await reload(rescaled || visibilityChanged ? [id] : null);
+    });
+  }
+
+  $("btn-tool-apply").addEventListener("click", () => applyFields());
+  $("tool-field-hidden").addEventListener("change", () => applyFields());
+  FIELD_KEYS.forEach((key) => {
+    fieldInput(key).addEventListener("keydown", (event) => {
+      if (event.key === "Enter") {
+        applyFields();
+      }
+    });
+  });
+
+  document.querySelectorAll("[data-tool-step]").forEach((button) => {
+    button.addEventListener("click", () => {
+      const key = button.getAttribute("data-tool-step");
+      const dir = Number(button.getAttribute("data-dir")) || 1;
+      const current = readField(key);
+      if (current == null) {
+        return;
+      }
+      fieldInput(key).value = String(round(current + dir * FIELD_STEPS[key], 2));
+      applyFields();
+    });
+  });
+
+  // ----- 層級（同一個群組裡往前／往後） -----
+
+  document.querySelectorAll("[data-tool-move]").forEach((button) => {
+    button.addEventListener("click", () => {
+      const where = button.getAttribute("data-tool-move");
+      task("調整層級", async () => {
+        const layer = selectedLayer();
+        if (!layer) {
+          return;
+        }
+        await runModal(async () => {
+          app.activeDocument = toolStore.doc;
+          await selectOnlyLayer(layer);
+          await action.batchPlay(
+            [
+              {
+                _obj: "move",
+                _target: [{ _ref: "layer", _enum: "ordinal", _value: "targetEnum" }],
+                to: { _ref: "layer", _enum: "ordinal", _value: where },
+                _options: { dialogOptions: "dontDisplay" },
+              },
+            ],
+            { synchronousExecution: true },
+          );
+        }, "工具：調整層級");
+        await reload();
+      });
+    });
+  });
+
+  // ----- 調黑 -----
+
+  function syncButtons() {
+    $("btn-tool-blackout-all").textContent = toolStore.blackoutAll ? "psd原色" : "psd調黑";
+    const layer = selectedLayer();
+    $("btn-tool-layer-blackout").textContent =
+      layer && isLayerBlackedOut(layer, toolStore) ? "圖層原色" : "圖層調黑";
+  }
+
+  $("btn-tool-blackout-all").addEventListener("click", () =>
+    task(toolStore.blackoutAll ? "psd原色" : "psd調黑", async () => {
+      const doc = toolStore.doc;
+      const restoring = toolStore.blackoutAll;
+      const failed = restoring
+        ? await restoreBlackout(doc, null, toolStore)
+        : await applyBlackout(doc, null, toolStore);
+      toolStore.blackoutAll = !restoring;
+      await reload("all");
+      if (failed.length) {
+        await app.showAlert(`有些圖層沒處理到：\n${failed.join("\n")}`);
+      }
+    }),
+  );
+
+  $("btn-tool-layer-blackout").addEventListener("click", () =>
+    task("圖層調黑", async () => {
+      const layer = selectedLayer();
+      if (!layer) {
+        return;
+      }
+      const doc = toolStore.doc;
+      const name = String(layer.name);
+      if (isLayerBlackedOut(layer, toolStore)) {
+        const record = toolStore.blocks.get(name.toLowerCase());
+        await unblockLayer(doc, name, toolStore);
+        refreshLayers();
+        view.selectedId = record ? record.originalId : null;
+        await reload(view.selectedId != null ? [view.selectedId] : null);
+      } else {
+        await blockOutLayer(doc, layer, toolStore);
+        const record = toolStore.blocks.get(name.toLowerCase());
+        refreshLayers();
+        view.selectedId = record ? record.blockId : null;
+        await reload(view.selectedId != null ? [view.selectedId] : null);
+      }
+    }),
+  );
+
+  // ----- 文字：雙擊改文字、「編輯」改字型／大小／對齊／顏色（只改工具複本） -----
+
+  // 對圖層裡的文字做事（在 modal 裡呼叫）：文字圖層、群組裡的文字、智慧型物件裡的文字都可以
+  async function withToolTexts(layer, work, write) {
+    const doc = toolStore.doc;
+    app.activeDocument = doc;
+    if (isTextLayer(layer) || (!isSmartObject(layer) && canSearchChildren(layer))) {
+      return work(doc, isTextLayer(layer) ? [layer] : collectTextLayers(layer));
+    }
+    if (!isSmartObject(layer)) {
+      return work(doc, []);
+    }
+    const inner = await openSmartObjectContents(doc, layer);
+    try {
+      const result = await work(inner, collectTextLayers(inner));
+      if (write) {
+        // 字變長時智慧型物件的畫布要放大，不然會被裁掉
+        await revealAllCanvas();
+        await inner.save();
+      }
+      return result;
+    } finally {
+      await closeDocumentQuietly(inner);
+      if (isDocumentOpen(doc)) {
+        app.activeDocument = doc;
+      }
+    }
+  }
+
+  const textBox = $("tool-text-editor");
+  const textInputs = $("tool-text-inputs");
+
+  function closeTextEditor() {
+    view.textEdit = null;
+    textBox.style.display = "none";
+    textInputs.innerHTML = "";
+  }
+
+  function insertBreak(input) {
+    const value = input.value;
+    const start = Number.isFinite(input.selectionStart) ? input.selectionStart : value.length;
+    const end = Number.isFinite(input.selectionEnd) ? input.selectionEnd : start;
+    input.value = `${value.slice(0, start)}\n${value.slice(end)}`;
+    try {
+      input.selectionStart = input.selectionEnd = start + 1;
+    } catch (_error) {
+      // 游標停在最後
+    }
+    input.rows = input.value.split("\n").length + 1;
+  }
+
+  async function openTextEditor(id) {
+    if (view.busy || view.textOpening) {
+      return;
+    }
+    view.textOpening = true;
+    try {
+      await openTextEditorNow(id);
+    } finally {
+      view.textOpening = false;
+    }
+  }
+
+  async function openTextEditorNow(id) {
+    select(id);
+    closeTextEditor();
+    let texts = [];
+    await task("讀取文字", async () => {
+      const layer = findLayer(id);
+      if (!layer) {
+        return;
+      }
+      await runModal(async () => {
+        texts = await withToolTexts(layer, async (doc, layers) => {
+          const out = [];
+          for (const item of layers) {
+            out.push({ name: String(item.name), text: await readLayerText(doc, item) });
+          }
+          return out;
+        }, false);
+      }, "工具：讀取文字");
+    });
+    if (!texts.length) {
+      const info = view.info[id];
+      await app.showAlert(`${info ? info.name : "這個圖層"} 沒有文字可以編輯`);
+      return;
+    }
+    const inputs = texts.map((item) => {
+      if (texts.length > 1) {
+        const label = document.createElement("div");
+        label.className = "text-editor-label";
+        label.textContent = item.name;
+        textInputs.appendChild(label);
+      }
+      const value = item.text.replace(/\r\n?|\n/g, "\n");
+      const input = document.createElement("textarea");
+      input.className = "text-input text-editor-input";
+      input.value = value;
+      input.rows = Math.max(value.split("\n").length, 1) + 1;
+      input.addEventListener("keydown", (event) => {
+        if (event.key === "Escape") {
+          closeTextEditor();
+        } else if (event.key === "Enter" && (event.shiftKey || event.altKey)) {
+          event.preventDefault();
+          insertBreak(input);
+        } else if (event.key === "Enter") {
+          event.preventDefault();
+          confirmTextEditor();
+        }
+      });
+      textInputs.appendChild(input);
+      return input;
+    });
+    view.textEdit = { id, texts, inputs };
+    textBox.style.display = "block";
+    try {
+      inputs[0].focus();
+    } catch (_error) {
+      // 無法聚焦就略過
+    }
+  }
+
+  function textChanged(edit) {
+    return edit.inputs.some((input, i) => !sameText(input.value, edit.texts[i].text));
+  }
+
+  async function confirmTextEditor() {
+    const edit = view.textEdit;
+    if (!edit) {
+      return;
+    }
+    const values = edit.inputs.map((input) => input.value.replace(/\r\n?|\n/g, "\r"));
+    closeTextEditor();
+    if (!values.some((value, i) => !sameText(value, edit.texts[i].text))) {
+      return;
+    }
+    await task("更新文字", async () => {
+      const layer = findLayer(edit.id);
+      if (!layer) {
+        return;
+      }
+      await runModal(async () => {
+        await withToolTexts(layer, async (_doc, layers) => {
+          if (layers.length !== values.length) {
+            throw new Error("文字圖層數量已改變，請重新雙擊編輯");
+          }
+          for (let i = 0; i < layers.length; i++) {
+            await writeLayerText(layers[i], values[i]);
+          }
+        }, true);
+      }, "工具：更新文字");
+      await reload([edit.id]);
+    });
+  }
+
+  // UXP 有 dblclick 時也接（跟自己算的雙擊二擇一，不會開兩次）
+  stage.addEventListener("dblclick", () => {
+    if (view.selectedId != null && !view.textEdit && !view.textOpening) {
+      openTextEditor(view.selectedId);
+    }
+  });
+  $("btn-tool-text-style-top").addEventListener("click", () => {
+    if (view.selectedId == null) {
+      app.showAlert("請先選擇圖層");
+      return;
+    }
+    openTextStyle(view.selectedId);
+  });
+  $("btn-tool-text-ok").addEventListener("click", () => confirmTextEditor());
+  $("btn-tool-text-cancel").addEventListener("click", closeTextEditor);
+  $("btn-tool-text-style").addEventListener("click", async () => {
+    const edit = view.textEdit;
+    if (!edit) {
+      return;
+    }
+    if (textChanged(edit)) {
+      await confirmTextEditor();
+    } else {
+      closeTextEditor();
+    }
+    await openTextStyle(edit.id);
+  });
+
+  // 文字樣式視窗
+  const fontState = { fonts: null, families: [], styles: [], weights: [], available: [], align: "left", swatchClick: 0 };
+
+  function fillToolFontStyles(family, preferred) {
+    const available = (fontState.fonts || [])
+      .filter((font) => font.family === family)
+      .map((font) => font.style)
+      .sort((a, b) => fontWeightOf(a) - fontWeightOf(b) || a.localeCompare(b));
+    const styles = [];
+    const weights = [];
+    const labels = [];
+    if (available.length) {
+      FONT_WEIGHTS.forEach(([weight, name]) => {
+        const matches = available.filter((style) => fontWeightOf(style) === weight);
+        if (matches.length) {
+          matches.forEach((style) => {
+            styles.push(style);
+            weights.push(weight);
+            labels.push(`${weight}　${style}`);
+          });
+        } else {
+          styles.push(null);
+          weights.push(weight);
+          labels.push(`${weight}　${name}（此字型沒有）`);
+        }
+      });
+    }
+    fontState.styles = styles;
+    fontState.weights = weights;
+    fontState.available = available;
+    const picker = $("tool-font-style");
+    fillPicker(picker, labels.length ? labels : ["—"]);
+    picker.querySelectorAll("sp-menu-item").forEach((item, i) => {
+      if (styles[i] === null) {
+        item.setAttribute("disabled", "");
+      }
+    });
+    let index = styles.indexOf(preferred);
+    if (index < 0) index = styles.indexOf("Regular");
+    if (index < 0) index = Math.max(styles.findIndex((style) => style !== null), 0);
+    setPickerIndex(picker, index);
+  }
+
+  function pickedToolFontStyle() {
+    const index = $("tool-font-style").selectedIndex;
+    const style = fontState.styles[index];
+    if (style || !fontState.available.length) {
+      return style || "";
+    }
+    const target = fontState.weights[index] || 400;
+    return fontState.available.reduce((best, s) =>
+      Math.abs(fontWeightOf(s) - target) < Math.abs(fontWeightOf(best) - target) ? s : best,
+    );
+  }
+
+  function renderToolAlign() {
+    document.querySelectorAll("[data-tool-align]").forEach((button) => {
+      const value = button.getAttribute("data-tool-align");
+      const label = { left: "靠左", center: "置中", right: "靠右" }[value];
+      button.textContent = value === fontState.align ? `✓ ${label}` : label;
+    });
+  }
+
+  function updateToolSwatch() {
+    const value = $("tool-text-color").value.trim();
+    const parsed = parseColor(value);
+    $("tool-text-color-swatch").style.background = parsed ? parsed.hex : "transparent";
+    let hint = "";
+    if (!parsed) {
+      hint = value ? "看不懂這個顏色，可輸入 #RGB、#RRGGBB、rgb()、rgba()、hsl()、hsla()、hsb()" : "";
+    } else if (parsed.alpha < 1) {
+      hint = `會套用 ${parsed.hex}（Photoshop 文字顏色沒有透明度，透明度會忽略）`;
+    } else if (parsed.hex.toLowerCase() !== value.toLowerCase()) {
+      hint = `會套用 ${parsed.hex}`;
+    }
+    $("tool-text-color-hint").textContent = hint;
+  }
+
+  $("tool-font-family").addEventListener("change", (event) => {
+    const family = fontState.families[readPickerIndex(event)];
+    fillToolFontStyles(family, pickedToolFontStyle());
+  });
+  document.querySelectorAll("[data-tool-align]").forEach((button) => {
+    button.addEventListener("click", () => {
+      fontState.align = button.getAttribute("data-tool-align");
+      renderToolAlign();
+    });
+  });
+  $("tool-text-color").addEventListener("input", updateToolSwatch);
+  $("tool-text-color-swatch").addEventListener("click", async () => {
+    const now = Date.now();
+    const last = fontState.swatchClick;
+    fontState.swatchClick = now;
+    if (now - last >= DOUBLE_CLICK_MS) {
+      return;
+    }
+    fontState.swatchClick = 0;
+    try {
+      const picked = await pickColorInPhotoshop($("tool-text-color").value.trim());
+      if (picked) {
+        $("tool-text-color").value = picked;
+        updateToolSwatch();
+      }
+    } catch (error) {
+      await app.showAlert(`無法開啟檢色器：${describeModalError(error)}`);
+    }
+  });
+  $("btn-tool-style-cancel").addEventListener("click", () => $("tool-text-style-dialog").close("cancel"));
+  $("btn-tool-style-ok").addEventListener("click", () => $("tool-text-style-dialog").close("confirm"));
+
+  async function openTextStyle(id) {
+    if (view.busy || !docOpen()) {
+      return;
+    }
+    const layer = findLayer(id);
+    if (!layer) {
+      return;
+    }
+    const loading = startLoading("讀取文字樣式…");
+    let style = null;
+    try {
+      await runModal(async () => {
+        style = await withToolTexts(layer, async (_doc, layers) => (layers.length ? textStyleOf(layers[0]) : null), false);
+      }, "工具：讀取文字樣式");
+      loading.update(10, "載入字型清單…");
+      fontState.fonts = fontState.fonts || (await loadFonts((ratio) => loading.update(10 + ratio * 80)));
+    } catch (error) {
+      await loading.done();
+      await app.showAlert(`無法讀取文字樣式：${describeModalError(error)}`);
+      return;
+    }
+    if (!style) {
+      await loading.done();
+      await app.showAlert(`${layer.name} 沒有文字`);
+      return;
+    }
+    const families = [...new Set(fontState.fonts.map((font) => font.family))].sort((a, b) => a.localeCompare(b));
+    const current = fontState.fonts.find((font) => font.postScriptName === style.font) || null;
+    fontState.families = current ? families : [`（目前字型）${style.font || "未知"}`, ...families];
+    fillPicker($("tool-font-family"), fontState.families);
+    setPickerIndex($("tool-font-family"), current ? Math.max(fontState.families.indexOf(current.family), 0) : 0);
+    fillToolFontStyles(current ? current.family : "", current ? current.style : "");
+    $("tool-font-size").value = style.size > 0 ? String(style.size) : "";
+    $("tool-text-color").value = style.color;
+    fontState.align = style.align;
+    renderToolAlign();
+    updateToolSwatch();
+    loading.update(100);
+    await loading.done();
+
+    if (!(await showDialog($("tool-text-style-dialog"), `文字樣式：${layer.name}`))) {
+      return;
+    }
+    const size = parseFloat($("tool-font-size").value);
+    const color = parseColor($("tool-text-color").value);
+    if (!(size > 0)) {
+      await app.showAlert("請輸入大於 0 的文字大小（pt）。");
+      return;
+    }
+    if (!color) {
+      await app.showAlert("看不懂這個顏色，例如 #000000、#000、rgb(0, 0, 0)、hsl(0, 0%, 0%)。");
+      return;
+    }
+    const family = fontState.families[$("tool-font-family").selectedIndex];
+    const styleName = pickedToolFontStyle();
+    const picked = fontState.fonts.find((font) => font.family === family && font.style === styleName);
+    const next = { font: picked ? picked.postScriptName : "", size, color: color.hex, align: fontState.align };
+    await task("更新文字樣式", async () => {
+      const target = findLayer(id);
+      if (!target) {
+        return;
+      }
+      await runModal(async () => {
+        await withToolTexts(target, async (_doc, layers) => {
+          for (const item of layers) {
+            await applyTextStyle(item, next);
+          }
+        }, true);
+      }, "工具：更新文字樣式");
+      await reload([id]);
+    });
+  }
+
+  // ----- 預覽下方的按鈕 -----
+
+  $("btn-tool-canvas-size").addEventListener("click", async () => {
+    if (view.busy || !docOpen()) {
+      return;
+    }
+    const { W, H } = docSize();
+    $("tool-canvas-w").value = String(Math.round(W));
+    $("tool-canvas-h").value = String(Math.round(H));
+    $("tool-canvas-error").textContent = "";
+    const ok = await showDialog($("tool-canvas-dialog"), "調整版面尺寸");
+    if (!ok) {
+      return;
+    }
+    const w = parseInt($("tool-canvas-w").value, 10);
+    const h = parseInt($("tool-canvas-h").value, 10);
+    if (!(w > 0 && h > 0 && w <= MAX_CANVAS_SIZE && h <= MAX_CANVAS_SIZE)) {
+      await app.showAlert("請輸入正確的寬度、高度（像素）");
+      return;
+    }
+    await task("調整版面尺寸", async () => {
+      await runModal(async () => {
+        app.activeDocument = toolStore.doc;
+        await toolStore.doc.resizeCanvas(w, h, constants.AnchorPosition.MIDDLECENTER);
+      }, "工具：調整版面尺寸");
+      await reload("all");
+    });
+  });
+  $("btn-tool-canvas-cancel").addEventListener("click", () => $("tool-canvas-dialog").close("cancel"));
+  $("btn-tool-canvas-ok").addEventListener("click", () => $("tool-canvas-dialog").close("confirm"));
+
+  $("btn-tool-add-text").addEventListener("click", () =>
+    task("新增文字", async () => {
+      const doc = toolStore.doc;
+      const { W, H } = docSize();
+      const before = allLayerIdsIn(doc);
+      await runModal(async () => {
+        app.activeDocument = doc;
+        let text = null;
+        try {
+          text = await doc.createTextLayer({
+            contents: "新文字",
+            fontSize: Math.max(Math.round(Math.min(W, H) * 0.08), 8),
+            position: { x: W * 0.4, y: H / 2 },
+          });
+        } catch (_error) {
+          text = null;
+        }
+        text = text || findLayerWhere(doc, (item) => !before.has(item.id));
+        if (!text) {
+          throw new Error("無法建立文字圖層");
+        }
+        text.name = "$Text";
+      }, "工具：新增文字");
+      refreshLayers();
+      const added = view.layers.find((layer) => !before.has(layer.id));
+      view.selectedId = added ? added.id : view.selectedId;
+      await reload(added ? [added.id] : null);
+    }),
+  );
+
+  function duplicateName(name) {
+    const used = new Set(view.layers.map((layer) => String(layer.name).toLowerCase()));
+    if (!name.startsWith("$")) {
+      return `${name} 拷貝`;
+    }
+    const base = name.replace(/\d+$/, "");
+    let n = 2;
+    while (used.has(`${base}${n}`.toLowerCase())) {
+      n += 1;
+    }
+    return `${base}${n}`;
+  }
+
+  $("btn-tool-duplicate").addEventListener("click", () =>
+    task("複製圖層", async () => {
+      const layer = selectedLayer();
+      if (!layer) {
+        return;
+      }
+      const doc = toolStore.doc;
+      const before = allLayerIdsIn(doc);
+      const name = duplicateName(String(layer.name));
+      await runModal(async () => {
+        app.activeDocument = doc;
+        let copy = null;
+        try {
+          copy = await layer.duplicate();
+        } catch (_error) {
+          copy = null;
+        }
+        copy = copy || findLayerWhere(doc, (item) => !before.has(item.id));
+        if (!copy) {
+          throw new Error("複製失敗");
+        }
+        copy.name = name;
+      }, "工具：複製圖層");
+      refreshLayers();
+      const added = view.layers.find((item) => !before.has(item.id));
+      view.selectedId = added ? added.id : view.selectedId;
+      await reload(added ? [added.id] : null);
+    }),
+  );
+
+  $("btn-tool-mirror").addEventListener("click", () =>
+    task("左右對調", async () => {
+      const { W } = docSize();
+      await runModal(async () => {
+        app.activeDocument = toolStore.doc;
+        for (const layer of view.layers) {
+          if (sameLayerName(layer.name, "$BG") || layer.isBackgroundLayer) {
+            continue;
+          }
+          const visible = layer.visible;
+          const b = readLayerBounds(layer);
+          await translateLayer(layer, W - b.right - b.left, 0);
+          if (!visible) {
+            layer.visible = false;
+          }
+        }
+      }, "工具：左右對調");
+      await reload();
+    }),
+  );
+
+  // ----- 儲存／還原預設值：用 Photoshop 的快照 -----
+
+  async function saveSnapshot() {
+    view.snapshotCount += 1;
+    const name = `${SNAPSHOT_PREFIX}${view.snapshotCount}`;
+    await runModal(async () => {
+      app.activeDocument = toolStore.doc;
+      await action.batchPlay(
+        [
+          {
+            _obj: "make",
+            _target: [{ _ref: "snapshotClass" }],
+            from: { _ref: "historyState", _property: "currentHistoryState" },
+            name,
+            using: { _enum: "historyState", _value: "fullDocument" },
+            _options: { dialogOptions: "dontDisplay" },
+          },
+        ],
+        { synchronousExecution: true },
+      );
+    }, "工具：儲存預設值");
+    view.snapshot = {
+      name,
+      blackout: new Map(toolStore.blackout),
+      blackoutAll: toolStore.blackoutAll,
+      blocks: new Map(toolStore.blocks),
+      rotation: { ...view.rotation },
+    };
+  }
+
+  $("btn-tool-save-defaults").addEventListener("click", () =>
+    task("儲存預設值", async () => {
+      await saveSnapshot();
+      await showToast("已儲存預設值");
+    }),
+  );
+
+  $("btn-tool-reset-defaults").addEventListener("click", () =>
+    task("還原預設值", async () => {
+      const snap = view.snapshot;
+      if (!snap) {
+        await app.showAlert("還沒有預設值");
+        return;
+      }
+      await runModal(async () => {
+        app.activeDocument = toolStore.doc;
+        await action.batchPlay(
+          [
+            {
+              _obj: "select",
+              _target: [{ _ref: "snapshotClass", _name: snap.name }],
+              _options: { dialogOptions: "dontDisplay" },
+            },
+          ],
+          { synchronousExecution: true },
+        );
+      }, "工具：還原預設值");
+      toolStore.blackout = new Map(snap.blackout);
+      toolStore.blackoutAll = snap.blackoutAll;
+      toolStore.blocks = new Map(snap.blocks);
+      view.rotation = { ...snap.rotation };
+      await reload("all");
+    }),
+  );
+
+  // ----- 下載 -----
+
+  $("btn-tool-download").addEventListener("click", async () => {
+    const wanted = {
+      psd: $("tool-export-psd").checked,
+      png: $("tool-export-png").checked,
+      jpg: $("tool-export-jpg").checked,
+    };
+    if (!wanted.psd && !wanted.png && !wanted.jpg) {
+      await app.showAlert("請至少勾選一種格式（PSD／PNG／JPG）");
+      return;
+    }
+    if (!docOpen()) {
+      resetAll();
+      await app.showAlert("工具的 PSD 已經關閉，請重新上傳圖檔");
+      return;
+    }
+    let folder = null;
+    try {
+      folder = await localFileSystem.getFolder();
+    } catch (_error) {
+      folder = null;
+    }
+    if (!folder) {
+      return;
+    }
+    await task("下載圖檔", async () => {
+      const doc = toolStore.doc;
+      const base = `${toolStore.baseName || "圖檔"}${toolStore.blackoutAll ? "_調黑" : ""}`;
+      const saved = [];
+      await runModal(async () => {
+        app.activeDocument = doc;
+        if (wanted.psd) {
+          const file = await folder.createFile(`${base}.psd`, { overwrite: true });
+          await doc.saveAs.psd(file, { embedColorProfile: true, maximizeCompatibility: true }, true);
+          saved.push(file.name);
+        }
+        if (wanted.png) {
+          const file = await folder.createFile(`${base}.png`, { overwrite: true });
+          await doc.saveAs.png(file, { compression: 6 }, true);
+          saved.push(file.name);
+        }
+        if (wanted.jpg) {
+          const file = await folder.createFile(`${base}.jpg`, { overwrite: true });
+          await doc.saveAs.jpg(file, { quality: 12 }, true);
+          saved.push(file.name);
+        }
+      }, "工具：下載圖檔");
+      await showToast(`已下載：${saved.join("、")}`);
+    });
+  });
+
+  // ----- 下載版面.json：每個圖層的位置大小（% ＝ 佔畫布寬／高的百分比，同 Resize 模組的格式） -----
+
+  function layerType(layer) {
+    if (isTextLayer(layer)) {
+      return "text";
+    }
+    if (isLayerGroup(layer)) {
+      return "group";
+    }
+    return "image";
+  }
+
+  function buildLayoutJson() {
+    refreshLayers();
+    const { W, H } = docSize();
+    const pct = (value, total) => roundTo((value / total) * 100, 2);
+    const elements = {};
+    const order = [];
+    const used = new Set();
+    // 由下往上：order 第一個＝最底層
+    view.layers
+      .slice()
+      .reverse()
+      .forEach((layer) => {
+        const info = view.info[layer.id];
+        if (!info || !info.bounds) {
+          return;
+        }
+        const b = info.bounds;
+        if (!(b.right - b.left >= 1 && b.bottom - b.top >= 1)) {
+          return; // 空圖層
+        }
+        // 名稱重複時加編號，key 才不會互相蓋掉
+        let key = info.name;
+        let n = 2;
+        while (used.has(key.toLowerCase())) {
+          key = `${info.name} #${n}`;
+          n += 1;
+        }
+        used.add(key.toLowerCase());
+        const spec = {
+          x: Math.round(b.left),
+          y: Math.round(b.top),
+          w: Math.round(b.right - b.left),
+          h: Math.round(b.bottom - b.top),
+          leftPercent: pct(b.left, W),
+          topPercent: pct(b.top, H),
+          widthPercent: pct(b.right - b.left, W),
+          heightPercent: pct(b.bottom - b.top, H),
+          type: layerType(layer),
+        };
+        if (!info.visible) {
+          spec.hidden = true;
+        }
+        if (view.rotation[layer.id]) {
+          spec.rotation = view.rotation[layer.id];
+        }
+        elements[key] = spec;
+        order.push(key);
+      });
+    return {
+      source: toolStore.fileName.replace(/（複本）$/, ""),
+      width: Math.round(W),
+      height: Math.round(H),
+      unit: "x、y、w、h＝像素（左上角座標與寬高，以 width×height 的畫布為準）；leftPercent／widthPercent＝佔畫布寬度的 %；topPercent／heightPercent＝佔畫布高度的 %。兩種都有時以像素為準",
+      order,
+      elements,
+    };
+  }
+
+  $("btn-tool-download-json").addEventListener("click", async () => {
+    if (view.busy) {
+      return;
+    }
+    if (!docOpen()) {
+      resetAll();
+      await app.showAlert("工具的 PSD 已經關閉，請重新上傳圖檔");
+      return;
+    }
+    let text = "";
+    try {
+      text = JSON.stringify(buildLayoutJson(), null, 2);
+    } catch (error) {
+      await app.showAlert(`產生 json 失敗：${describeModalError(error)}`);
+      return;
+    }
+    let file = null;
+    try {
+      file = await localFileSystem.getFileForSaving(`${toolStore.baseName || "banner"}_layout.json`, {
+        types: ["json"],
+      });
+    } catch (_error) {
+      file = null;
+    }
+    if (!file) {
+      return;
+    }
+    await file.write(text, { format: formats.utf8 });
+    await showToast(`已下載 ${file.name}`);
+  });
+
+  // ----- 匯入版面.json：畫布改成 json 的寬高，每個圖層照 % 放好 -----
+  // fit：contain＝等比放進框裡置中（預設）；stretch＝拉伸填滿（$BG 預設）；
+  //      nineSlice＝九宮格拉伸，四角不變形（$Border 預設）。json 裡可以自己寫 "fit" 覆蓋
+
+  function defaultFit(name) {
+    if (sameLayerName(name, "$Border")) return "nineSlice";
+    if (sameLayerName(name, "$BG")) return "stretch";
+    return "contain";
+  }
+
+  // 在作用中的圖層上選一個矩形（文件座標）
+  function rectSelection(left, top, right, bottom) {
+    const px = (value) => ({ _unit: "pixelsUnit", _value: value });
+    return {
+      _obj: "set",
+      _target: [{ _ref: "channel", _property: "selection" }],
+      to: { _obj: "rectangle", top: px(top), left: px(left), bottom: px(bottom), right: px(right) },
+    };
+  }
+  const DESELECT = {
+    _obj: "set",
+    _target: [{ _ref: "channel", _property: "selection" }],
+    to: { _enum: "ordinal", _value: "none" },
+  };
+
+  // 切段：src 原本的長度、dst 目標長度、c 兩端固定的長度、mid 中間固定的長度（0＝不固定）
+  // 回傳 [[srcStart, srcEnd, dstStart, dstEnd], …]
+  function sliceAxis(src, dst, c, mid) {
+    if (mid > 0 && dst >= src && src - 2 * c - mid > 4) {
+      const a = Math.floor((src - 2 * c - mid) / 2);
+      const b = src - 2 * c - mid - a;
+      const extra = dst - src;
+      const ea = Math.floor(extra / 2);
+      const eb = extra - ea;
+      const s = [0, c, c + a, c + a + mid, src - c, src];
+      const d = [0, c, c + a + ea, c + a + ea + mid, dst - c, dst];
+      void b;
+      return [0, 1, 2, 3, 4].map((i) => [s[i], s[i + 1], d[i], d[i + 1]]);
+    }
+    return [
+      [0, c, 0, c],
+      [c, src - c, c, dst - c],
+      [src - c, src, dst - c, dst],
+    ];
+  }
+
+  // 九宮格拉伸（在 modal 裡呼叫）：四角原尺寸；上下邊只拉寬、左右邊只拉高；
+  // 上下邊中間一段（例如「即日起 - 10/31」）也維持原寬度，不會被拉扁
+  async function nineSliceLayer(layer, target) {
+    const doc = toolStore.doc;
+    const name = String(layer.name);
+    const visible = layer.visible;
+    // 先做一份可以切的點陣圖層（群組先合併、智慧型物件／形狀先點陣化）
+    await selectOnlyLayer(layer);
+    let work = await layer.duplicate();
+    if (!work) {
+      throw new Error(`${name} 複製失敗`);
+    }
+    await selectOnlyLayer(work);
+    if (isLayerGroup(work)) {
+      await playSync([{ _obj: "mergeLayersNew" }]);
+      work = doc.activeLayers[0];
+    } else {
+      try {
+        await playSync([{ _obj: "rasterizeLayer", _target: [{ _ref: "layer", _enum: "ordinal", _value: "targetEnum" }] }]);
+      } catch (_error) {
+        // 本來就是點陣圖層
+      }
+    }
+    work.visible = true;
+    const b = readLayerBounds(work);
+    const sl = Math.floor(b.left);
+    const st = Math.floor(b.top);
+    const sw = Math.ceil(b.right) - sl;
+    const sh = Math.ceil(b.bottom) - st;
+    const tl = Math.round(target.left);
+    const tt = Math.round(target.top);
+    const tw = Math.max(Math.round(target.right - target.left), 3);
+    const th = Math.max(Math.round(target.bottom - target.top), 3);
+    const c = Math.max(
+      1,
+      Math.min(Math.round(Math.min(sw, sh) * 0.35), Math.floor(sw / 2) - 1, Math.floor(sh / 2) - 1, Math.floor(tw / 2) - 1, Math.floor(th / 2) - 1),
+    );
+    const cols = sliceAxis(sw, tw, c, Math.round(sw * 0.45));
+    const rows = sliceAxis(sh, th, c, 0);
+    const pieces = [];
+    for (const [sx0, sx1, dx0, dx1] of cols) {
+      for (const [sy0, sy1, dy0, dy1] of rows) {
+        if (sx1 - sx0 < 1 || sy1 - sy0 < 1 || dx1 - dx0 < 1 || dy1 - dy0 < 1) {
+          continue;
+        }
+        await selectOnlyLayer(work);
+        const piece = await work.duplicate();
+        await selectOnlyLayer(piece);
+        const L = sl + sx0;
+        const T = st + sy0;
+        const R = sl + sx1;
+        const B = st + sy1;
+        const anchor = (x, y) => [
+          rectSelection(x, y, x + 1, y + 1),
+          {
+            _obj: "fill",
+            using: { _enum: "fillContents", _value: "black" },
+            opacity: { _unit: "percentUnit", _value: 1 },
+            mode: { _enum: "blendMode", _value: "normal" },
+          },
+        ];
+        // 只留這一塊；兩個對角各點一個 1% 透明的點，圖層範圍才會剛好是這一塊（空白的地方也算）
+        const sliced = await playSync([
+          rectSelection(L, T, R, B),
+          { _obj: "inverse" },
+          { _obj: "delete" },
+          ...anchor(L, T),
+          ...anchor(R - 1, B - 1),
+          DESELECT,
+        ]);
+        if (batchPlayFailed(sliced)) {
+          throw new Error(`${name} 切九宮格失敗`);
+        }
+        const scaleX = (dx1 - dx0) / (sx1 - sx0);
+        const scaleY = (dy1 - dy0) / (sy1 - sy0);
+        if (Math.abs(scaleX - 1) > 0.001 || Math.abs(scaleY - 1) > 0.001) {
+          await scaleLayerXY(piece, scaleX, scaleY);
+        }
+        const nb = readLayerBounds(piece);
+        await translateLayer(piece, tl + dx0 - nb.left, tt + dy0 - nb.top);
+        pieces.push(piece.id);
+      }
+    }
+    if (!pieces.length) {
+      throw new Error(`${name} 九宮格切不出來`);
+    }
+    // 合併成一個圖層，換掉原本的
+    await playSync([
+      { _obj: "select", _target: [{ _ref: "layer", _id: pieces[0] }], makeVisible: false },
+      ...pieces.slice(1).map((id) => ({
+        _obj: "select",
+        _target: [{ _ref: "layer", _id: id }],
+        selectionModifier: { _enum: "selectionModifierType", _value: "addToSelection" },
+        makeVisible: false,
+      })),
+    ]);
+    if (pieces.length > 1) {
+      await playSync([{ _obj: "mergeLayersNew" }]);
+    }
+    const merged = doc.activeLayers[0];
+    await work.delete();
+    await layer.delete();
+    merged.name = name;
+    merged.visible = visible;
+    return merged;
+  }
+
+  // 等比放進框裡置中／拉伸填滿（在 modal 裡呼叫）
+  async function fitLayer(layer, box, fit) {
+    const b = readLayerBounds(layer);
+    const w = b.right - b.left;
+    const h = b.bottom - b.top;
+    if (!(w >= 1 && h >= 1)) {
+      return;
+    }
+    if (fit === "stretch") {
+      await setLayerBounds(layer, box);
+      return;
+    }
+    const bw = box.right - box.left;
+    const bh = box.bottom - box.top;
+    const s = Math.min(bw / w, bh / h);
+    const nw = w * s;
+    const nh = h * s;
+    const left = box.left + (bw - nw) / 2;
+    const top = box.top + (bh - nh) / 2;
+    await setLayerBounds(layer, { left, top, right: left + nw, bottom: top + nh });
+  }
+
+  // json 的 key（"$Title1"、重複名稱的 "$Title1 #2"）對到圖層
+  function matchJsonLayers(elements) {
+    const groups = {};
+    view.layers
+      .slice()
+      .reverse()
+      .forEach((layer) => {
+        const key = String(layer.name).toLowerCase();
+        (groups[key] = groups[key] || []).push(layer);
+      });
+    const out = [];
+    const missing = [];
+    Object.keys(elements).forEach((key) => {
+      const m = /^(.*) #(\d+)$/.exec(key);
+      const base = (m ? m[1] : key).toLowerCase();
+      const index = m ? Number(m[2]) - 1 : 0;
+      const layer = (groups[base] || [])[index];
+      if (layer) {
+        out.push({ key, layer, spec: elements[key] });
+      } else {
+        missing.push(key);
+      }
+    });
+    return { matched: out, missing };
+  }
+
+  $("btn-tool-import-json").addEventListener("click", async () => {
+    if (view.busy) {
+      return;
+    }
+    if (!docOpen()) {
+      resetAll();
+      await app.showAlert("請先上傳圖檔（.psd），再匯入版面.json");
+      return;
+    }
+    let file = null;
+    try {
+      file = await localFileSystem.getFileForOpening({ types: ["json"] });
+    } catch (_error) {
+      file = null;
+    }
+    if (!file) {
+      return;
+    }
+    let data = null;
+    try {
+      // AI 有時會把 json 包在 ``` 裡，先去掉
+      const raw = String(await file.read({ format: formats.utf8 }))
+        .replace(/^﻿/, "")
+        .replace(/^\s*```[a-z]*\s*/i, "")
+        .replace(/\s*```\s*$/, "");
+      data = JSON.parse(raw);
+    } catch (error) {
+      await app.showAlert(`讀不懂這個 json：${error.message || error}`);
+      return;
+    }
+    const jsonW = Math.round(Number(data && data.width));
+    const jsonH = Math.round(Number(data && data.height));
+    const elements = data && data.elements;
+    if (!(jsonW > 0 && jsonH > 0) || !elements || typeof elements !== "object") {
+      await app.showAlert("json 要有 width、height（像素）和 elements（每個圖層的 x／y／w／h 或 leftPercent／topPercent／widthPercent／heightPercent）");
+      return;
+    }
+    // 先問版面尺寸：預設＝json 寫的；AI 常忘了改 width／height，或想換比例（例如 300×336）就在這裡改
+    const { W: curW, H: curH } = docSize();
+    $("tool-canvas-w").value = String(jsonW);
+    $("tool-canvas-h").value = String(jsonH);
+    $("tool-canvas-error").textContent =
+      `json 寫的版面是 ${jsonW}×${jsonH}（目前圖檔 ${Math.round(curW)}×${Math.round(curH)}）。` +
+      "可以改成要的尺寸；圖層位置會照比例換算。";
+    if (!(await showDialog($("tool-canvas-dialog"), "匯入版面：版面尺寸"))) {
+      return;
+    }
+    const W = parseInt($("tool-canvas-w").value, 10);
+    const H = parseInt($("tool-canvas-h").value, 10);
+    if (!(W > 0 && H > 0 && W <= MAX_CANVAS_SIZE && H <= MAX_CANVAS_SIZE)) {
+      await app.showAlert("請輸入正確的寬度、高度（像素）");
+      return;
+    }
+    // json 的像素換算到實際版面
+    const sx = W / jsonW;
+    const sy = H / jsonH;
+    closeTextEditor();
+    await task("匯入版面.json", async () => {
+      refreshLayers();
+      const { matched, missing } = matchJsonLayers(elements);
+      const failed = [];
+      const jsonKeys = new Set(matched.map((item) => item.layer.id));
+      const untouched = view.layers
+        .filter((layer) => !jsonKeys.has(layer.id) && !layer.isBackgroundLayer)
+        .map((layer) => String(layer.name));
+      await runModal(async () => {
+        const doc = toolStore.doc;
+        app.activeDocument = doc;
+        const { W: oldW, H: oldH } = docSize();
+        if (Math.round(oldW) !== W || Math.round(oldH) !== H) {
+          await doc.resizeCanvas(W, H, constants.AnchorPosition.MIDDLECENTER);
+        }
+        for (const { key, layer, spec } of matched) {
+          try {
+            if (layer.isBackgroundLayer) {
+              continue; // 背景圖層不能移動
+            }
+            const n = (value, fallback) => (Number.isFinite(Number(value)) ? Number(value) : fallback);
+            const hasPx = ["x", "y", "w", "h"].every((k) => Number.isFinite(Number(spec[k])));
+            // 有像素（x、y、w、h）就用像素，比 % 準；沒有才用 %
+            const left = hasPx ? n(spec.x, 0) * sx : (n(spec.leftPercent, 0) / 100) * W;
+            const top = hasPx ? n(spec.y, 0) * sy : (n(spec.topPercent, 0) / 100) * H;
+            const width = hasPx ? n(spec.w, 0) * sx : (n(spec.widthPercent, 0) / 100) * W;
+            const height = hasPx ? n(spec.h, 0) * sy : (n(spec.heightPercent, 0) / 100) * H;
+            if (!(width >= 1 && height >= 1)) {
+              failed.push(`${key}：寬高太小`);
+              continue;
+            }
+            const box = { left, top, right: left + width, bottom: top + height };
+            const fit = spec.fit || defaultFit(key);
+            let placed = layer;
+            const visible = layer.visible;
+            if (fit === "nineSlice") {
+              const oldId = layer.id;
+              placed = await nineSliceLayer(layer, box);
+              toolStore.blackout.delete(oldId);
+              view.rotation[placed.id] = view.rotation[oldId];
+              delete view.rotation[oldId];
+            } else {
+              await fitLayer(layer, box, fit);
+            }
+            const hidden = spec.hidden === true ? true : spec.hidden === false ? false : !visible;
+            placed.visible = !hidden;
+          } catch (error) {
+            failed.push(`${key}：${describeModalError(error)}`);
+          }
+        }
+        // synchronousExecution 的 batchPlay 回傳的是陣列、不是 Promise，不能接 .catch
+        try {
+          await playSync([DESELECT]);
+        } catch (_error) {
+          // 本來就沒有選取範圍
+        }
+      }, "工具：匯入版面.json");
+      view.imgCache = {};
+      await reload("all");
+      const lines = [`已套用 ${matched.length} 個圖層，版面 ${W}×${H}`];
+      if (missing.length) lines.push(`json 有、PSD 找不到：${missing.join("、")}`);
+      if (untouched.length) lines.push(`PSD 有、json 沒寫（沒動）：${untouched.join("、")}`);
+      if (failed.length) lines.push(`沒套用成功：\n${failed.join("\n")}`);
+      if (missing.length || untouched.length || failed.length) {
+        await app.showAlert(lines.join("\n\n"));
+      } else {
+        await showToast(lines[0]);
+      }
+    });
+  });
+
+  // ----- 上傳真實素材：原圖 PSD 裡同名的圖層，照目前的位置大小換掉調黑的圖層 -----
+
+  $("btn-tool-upload-real").addEventListener("click", async () => {
+    if (view.busy) {
+      return;
+    }
+    if (!docOpen()) {
+      resetAll();
+      await app.showAlert("請先上傳圖檔（.psd）");
+      return;
+    }
+    let file = null;
+    try {
+      file = await localFileSystem.getFileForOpening({ types: ["psd", "psb"] });
+    } catch (_error) {
+      file = null;
+    }
+    if (!file) {
+      return;
+    }
+    closeTextEditor();
+    await task("上傳真實素材", async () => {
+      const doc = toolStore.doc;
+      refreshLayers();
+      const replaced = [];
+      const failed = [];
+      const notInReal = [];
+      await runModal(async () => {
+        const opened = findOpenDocumentByPath(file.nativePath);
+        const real = opened || (await app.open(file));
+        try {
+          for (const target of view.layers.slice()) {
+            const name = String(target.name);
+            if (target.isBackgroundLayer) {
+              continue;
+            }
+            const source = findLayerByName(real, name);
+            if (!source) {
+              notInReal.push(name);
+              continue;
+            }
+            try {
+              const box = readLayerBounds(target);
+              const visible = target.visible;
+              // 原圖複製到工具複本，放在舊圖層正上方
+              app.activeDocument = real;
+              const before = allLayerIdsIn(doc);
+              await real.duplicateLayers([source], doc);
+              app.activeDocument = doc;
+              const copy =
+                findLayerWhere(doc, (item) => !before.has(item.id) && sameLayerName(item.name, name)) ||
+                findLayerWhere(doc, (item) => !before.has(item.id));
+              if (!copy) {
+                throw new Error("複製失敗");
+              }
+              try {
+                await copy.move(target, constants.ElementPlacement.PLACEBEFORE);
+              } catch (_error) {
+                // 搬不動就留在最上層
+              }
+              copy.visible = true;
+              let placed = copy;
+              const fit = defaultFit(name);
+              if (fit === "nineSlice") {
+                placed = await nineSliceLayer(copy, box);
+              } else {
+                await fitLayer(copy, box, fit);
+              }
+              // 刪掉調黑的圖層（圖層調黑的話連藏起來的原色圖層一起）
+              const record = toolStore.blocks.get(name.toLowerCase());
+              const oldId = target.id;
+              await target.delete();
+              if (record) {
+                const original = findLayerById(doc, record.originalId);
+                if (original) {
+                  await original.delete();
+                }
+                toolStore.blocks.delete(name.toLowerCase());
+              }
+              toolStore.blackout.delete(oldId);
+              delete view.rotation[oldId];
+              placed.name = name;
+              placed.visible = visible;
+              if (view.selectedId === oldId) {
+                view.selectedId = placed.id;
+              }
+              replaced.push(name);
+            } catch (error) {
+              failed.push(`${name}：${describeModalError(error)}`);
+            }
+          }
+        } finally {
+          if (!opened) {
+            await closeDocumentQuietly(real);
+          }
+          if (isDocumentOpen(doc)) {
+            app.activeDocument = doc;
+          }
+        }
+      }, "工具：上傳真實素材");
+      if (replaced.length) {
+        // 換成原圖了：整份不再是調黑狀態
+        toolStore.blackoutAll = toolStore.blackout.size > 0 && toolStore.blackoutAll;
+      }
+      view.imgCache = {};
+      await reload("all");
+      const lines = [`已換成原圖：${replaced.length ? replaced.join("、") : "（沒有）"}`];
+      if (notInReal.length) lines.push(`原圖 PSD 沒有、維持原樣：${notInReal.join("、")}`);
+      if (failed.length) lines.push(`換圖失敗：\n${failed.join("\n")}`);
+      if (notInReal.length || failed.length || !replaced.length) {
+        await app.showAlert(lines.join("\n\n"));
+      } else {
+        await showToast(lines[0]);
+      }
+    });
+  });
+})();

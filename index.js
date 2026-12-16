@@ -5088,12 +5088,14 @@ const BLACK_FILL_EFFECTS = {
 };
 
 // 還沒調黑的圖層才處理。only：只處理這個圖層（圖層調黑）；沒給＝所有 $ 圖層（psd調黑）
-async function applyBlackout(doc, only) {
-  const originals = realMaterial.blackout;
+// store：記錄調黑狀態的物件（預設＝真實素材；工具分頁有自己的一份）
+async function applyBlackout(doc, only, store = realMaterial) {
+  const originals = store.blackout;
   const failed = [];
   await runModal(async () => {
     app.activeDocument = doc;
-    for (const layer of only ? [only] : blackoutTargets(doc)) {
+    const targets = only ? [only] : store.targets ? store.targets(doc) : blackoutTargets(doc);
+    for (const layer of targets) {
       if (originals.has(layer.id)) {
         continue;
       }
@@ -5110,8 +5112,8 @@ async function applyBlackout(doc, only) {
 }
 
 // only：只還原這個圖層；沒給＝還原所有調黑的圖層
-async function restoreBlackout(doc, only) {
-  const originals = realMaterial.blackout;
+async function restoreBlackout(doc, only, store = realMaterial) {
+  const originals = store.blackout;
   const failed = [];
   await runModal(async () => {
     app.activeDocument = doc;
@@ -5151,15 +5153,15 @@ async function restoreBlackout(doc, only) {
 // 在原圖層正上方建一個同名（例如 $Headline）的黑色方塊圖層，原圖層改名「原色_…」並隱藏；
 // 外掛找圖層靠名稱，預覽和產出就會用黑色方塊。「圖層原色」刪掉方塊、原圖層改回原名並顯示
 
-function isLayerBlackedOut(layer) {
-  return Boolean(layer && realMaterial.blocks.has(String(layer.name).toLowerCase()));
+function isLayerBlackedOut(layer, store = realMaterial) {
+  return Boolean(layer && store.blocks.has(String(layer.name).toLowerCase()));
 }
 
 function findLayerById(doc, id) {
   return findLayerWhere(doc, (item) => item.id === id);
 }
 
-async function blockOutLayer(doc, layer) {
+async function blockOutLayer(doc, layer, store = realMaterial) {
   const name = String(layer.name);
   await runModal(async () => {
     app.activeDocument = doc;
@@ -5184,13 +5186,13 @@ async function blockOutLayer(doc, layer) {
     block.name = name;
     layer.name = `原色_${name.replace(/^\$/, "")}`;
     layer.visible = false;
-    realMaterial.blocks.set(name.toLowerCase(), { blockId: block.id, originalId: layer.id, name });
+    store.blocks.set(name.toLowerCase(), { blockId: block.id, originalId: layer.id, name });
   }, "圖層調黑");
 }
 
-async function unblockLayer(doc, name) {
+async function unblockLayer(doc, name, store = realMaterial) {
   const key = String(name).toLowerCase();
-  const record = realMaterial.blocks.get(key);
+  const record = store.blocks.get(key);
   if (!record) {
     return;
   }
@@ -5206,15 +5208,15 @@ async function unblockLayer(doc, name) {
       original.visible = true;
     }
   }, "圖層原色");
-  realMaterial.blocks.delete(key);
-  realMaterial.blackout.delete(record.blockId); // 方塊已刪掉，不用再還原它的樣式
+  store.blocks.delete(key);
+  store.blackout.delete(record.blockId); // 方塊已刪掉，不用再還原它的樣式
   // 圖層回來後要跟整份 PSD 的狀態一致：psd調黑中＝維持黑色樣式；psd原色＝把殘留的黑色樣式拿掉
   const original = findLayerById(doc, record.originalId);
   if (original) {
-    if (realMaterial.blackoutAll) {
-      await applyBlackout(doc, original);
-    } else if (realMaterial.blackout.has(original.id)) {
-      await restoreBlackout(doc, original);
+    if (store.blackoutAll) {
+      await applyBlackout(doc, original, store);
+    } else if (store.blackout.has(original.id)) {
+      await restoreBlackout(doc, original, store);
     }
   }
 }
