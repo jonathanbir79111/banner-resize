@@ -433,6 +433,92 @@
     }.json`;
   }
 
+  // ----- 情境一：每一組 layout 要排的結構（外掛先分配好，AI 只算座標，才不會 10 組排成一樣） -----
+  // 順序就是分配順序：橫幅 A、B、C 輪流；直式前 7 組 $CTA 置中（70%），後面才靠邊。
+  // stack：要在 $KV 正下方再放東西（超扁的尺寸放不下，會跳過）
+
+  // 「左右並排」的排法（$Headline、$CTA 放在 $KV 旁邊）：$KV、$Headline、$CTA 中心點同一條水平線，
+  // $CTA 和 $Headline 高度差不多；同一欄有 3 個（$Logo、$CTA、$URL）時垂直平均分配
+  const WIDE_RECIPES = [
+    { code: "A1", text: "A 左圖右字：$KV 在左；右欄由上到下 $Headline、$CTA（置中於右欄），$Logo 右上角、$URL 右下角" },
+    { code: "B1", text: "B 右圖左字：$KV 在右；左欄由上到下 $Headline、$CTA（置中於左欄），$Logo 左上角、$URL 左下角" },
+    { code: "C1", text: "C 中間圖、字在兩邊：$KV 置中；左邊 $Headline、右邊 $CTA，兩個都垂直置中，跟 $KV 中心點在同一條水平線；$Logo 左上角、$URL 左下角" },
+    { code: "A2", stack: true, text: "A 左圖右字：$KV 在左（偏上），$KV 正下方放 $Headline；右邊 $Logo 右上角、$CTA 在右側中間、$URL 右下角" },
+    { code: "B2", stack: true, text: "B 右圖左字：$KV 在右（偏上），$KV 正下方放 $Headline；左邊 $Logo 左上角、$CTA 在左側中間、$URL 左下角" },
+    { code: "C2", text: "C 中間圖、字在兩邊：$KV 置中；左邊 $CTA、右邊 $Headline，兩個都垂直置中，跟 $KV 中心點在同一條水平線；$Logo 左上角、$URL 左下角" },
+    { code: "A5", text: "A 左圖右字（三欄）：$KV 在左；中間 $Headline 垂直置中；最右一欄由上到下 $Logo、$CTA、$URL 垂直平均分配；$KV、$Headline、$CTA 中心點在同一條水平線" },
+    { code: "B5", text: "B 右圖左字（三欄）：$KV 在右；中間 $Headline 垂直置中；最左一欄由上到下 $Logo、$CTA、$URL 垂直平均分配；$KV、$Headline、$CTA 中心點在同一條水平線" },
+    { code: "C3", text: "C 中間圖、字在兩邊：$KV 置中；左邊 $CTA、右邊 $Headline，兩個都垂直置中，跟 $KV 中心點在同一條水平線；$Logo 右上角、$URL 右下角" },
+    { code: "C4", text: "C 中間圖、字在兩邊：$KV 置中；左邊 $Headline、右邊 $CTA，兩個都垂直置中，跟 $KV 中心點在同一條水平線；$Logo 右上角、$URL 右下角" },
+    { code: "A3", stack: true, text: "A 左圖右字：$KV 在左（偏上），$KV 正下方放 $CTA；右邊 $Logo 右上角、$Headline 在右側中間、$URL 右下角" },
+    { code: "B3", stack: true, text: "B 右圖左字：$KV 在右（偏上），$KV 正下方放 $CTA；左邊 $Logo 左上角、$Headline 在左側中間、$URL 左下角" },
+    { code: "C5", stack: true, text: "C 中間圖、字在兩邊：$KV 置中（偏上），$KV 正下方放 $CTA；左邊 $Logo 左上角、$URL 左下角；右邊 $Headline 垂直置中" },
+    { code: "A4", text: "A 左圖右字：$KV 在左、比 A1 小 20%；右欄 $Headline、$CTA 靠右對齊，$Logo 右上角、$URL 右下角" },
+    { code: "B4", text: "B 右圖左字：$KV 在右、比 B1 小 20%；左欄 $Headline、$CTA 靠左對齊，$Logo 左上角、$URL 左下角" },
+  ];
+
+  const TALL_RECIPES = [
+    { code: "V1", text: "標準版：由上到下 $Logo 右上角 → $Headline 置中 → $KV 置中 → $CTA 置中 → $URL 右下角" },
+    { code: "V2", text: "$Logo 左上角；$KV 置中；$KV 正下方 $Headline 置中；再下面 $CTA 置中；$URL 右下角" },
+    { code: "V3", text: "$Logo 右上角；$Headline 置中；$KV 置中；$CTA 置中；$URL 左下角（對角對稱）" },
+    { code: "V4", text: "$Logo 左上角；$Headline 置中；$KV 置中；$CTA 置中；$URL 左下角（同側對稱）" },
+    { code: "V5", text: "$Logo 右上角；$KV 置中（偏上）；$KV 正下方 $Headline 置中；$CTA 置中；$URL 左下角" },
+    { code: "V6", text: "$Logo 左上角；$Headline 置中；$KV 置中；$CTA 置中；$URL 右下角（對角對稱）" },
+    { code: "V7", text: "$Logo 右上角；$KV 置中（偏上）；$KV 正下方 $Headline 置中；$CTA 置中；$URL 右下角" },
+    { code: "V8", text: "$Logo 左上角；$Headline 靠左；$KV 置中；$CTA 靠右；$URL 左下角（左右對稱）" },
+    { code: "V9", text: "$Logo 左上角；$KV 置中；$KV 下方同一列：$Headline 靠左、$CTA 靠右；$URL 正下方置中" },
+    { code: "V10", text: "$Logo 右上角；$Headline 置中；$KV 置中；最下面同一列：$CTA 靠左、$URL 右下角" },
+    { code: "V11", text: "$Logo 右上角；$Headline 靠右；$KV 置中；$CTA 靠左；$URL 右下角（左右對稱）" },
+    { code: "V12", text: "$Logo 右上角；$KV 置中；$KV 下方同一列：$Headline 靠左、$CTA 靠右；$URL 正下方置中" },
+  ];
+
+  // $Headline 和 $CTA 的排法：垂直＝同一欄上下疊（$CTA 在下）；水平＝分在 $KV 兩邊或同一列並排（中心點同一水平線）。
+  // 標在分配表上，AI 才知道這一組要套哪一條規則（兩條不是衝突）
+  const RECIPE_MODES = {
+    垂直排列: ["A1", "B1", "A4", "B4", "V1", "V2", "V3", "V4", "V5", "V6", "V7", "V8", "V10", "V11"],
+    水平排列: ["C1", "C2", "C3", "C4", "A5", "B5", "V9", "V12"],
+  };
+  function recipeMode(code) {
+    return Object.keys(RECIPE_MODES).find((mode) => RECIPE_MODES[mode].includes(code)) || "";
+  }
+
+  // 寬 ÷ 高：> 1.2 用橫幅表（≥ 4 的超扁尺寸跳過要在 $KV 下面疊東西的），≤ 1.2 用直式表
+  function recipesFor(m) {
+    const ratio = m.w / m.h;
+    if (ratio <= 1.2) {
+      return TALL_RECIPES;
+    }
+    return ratio >= 4 ? WIDE_RECIPES.filter((r) => !r.stack) : WIDE_RECIPES;
+  }
+
+  // 同一種分配表的尺寸放一起列，_1～_count 各一行；表不夠長時從頭再用，但註明要換大小、對齊
+  function layoutPlanLines(modules, count) {
+    const groups = [];
+    modules.forEach((m) => {
+      const recipes = recipesFor(m);
+      const group = groups.find((g) => g.recipes === recipes);
+      if (group) {
+        group.names.push(m.name);
+      } else {
+        groups.push({ recipes, names: [m.name] });
+      }
+    });
+    const lines = [];
+    groups.forEach(({ recipes, names }) => {
+      lines.push(`   - ${names.join("、")}：`);
+      for (let i = 0; i < count; i++) {
+        const recipe = recipes[i % recipes.length];
+        const round = Math.floor(i / recipes.length);
+        lines.push(
+          `     _${i + 1}：${recipe.code}${recipeMode(recipe.code) ? `【${recipeMode(recipe.code)}】` : ""}　${recipe.text}${
+            round ? `（跟 _${i + 1 - recipes.length} 同結構，但 $KV 大小差 20% 以上，文字欄換對齊方式）` : ""
+          }`,
+        );
+      }
+    });
+    return lines;
+  }
+
   // ----- 三個情境：公版文字（prompttemplates.js，可在「編輯Prompt模板」改）代入這次的資料 -----
 
   async function buildSame(name, w, h) {
@@ -468,6 +554,7 @@
         模組清單: list.join("\n"),
         圖層對照: layerMapLines().join("\n"),
         CTA置中組數: Math.ceil(count * 0.7),
+        版型分配: layoutPlanLines(modules, Math.max(count, 1)).join("\n"),
         JSON範例: arraySkeleton(modules[0], n).join("\n"),
         下載檔名: downloadFileName(fileName),
       },
