@@ -634,6 +634,69 @@ function sameLayerName(a, b) {
   return layerNameKey(a) === layerNameKey(b);
 }
 
+// ---------- 長版圖層：「$名稱_L」是「$名稱」的長版（例如 $KV_L 是直式用的 $KV） ----------
+// 素材同時有兩張時，模組一律寫「$名稱」，預覽和產出挑「放進框裡比較大」的那張：
+// 框有高度時比框的形狀（扁框用原圖、高框用長圖），框沒有高度時比畫布的形狀
+// （不能一律比畫布：640x720 接近方形，但 $KV 框是扁的，換成長圖會縮得很小）
+
+function longLayerNameOf(name) {
+  return `${name}_L`;
+}
+
+// name 是不是 names 裡某個圖層的長版（$KV_L，而且 $KV 也在）
+function isLongLayerName(name, names) {
+  const m = /^(.*)_L$/i.exec(String(name || ""));
+  return Boolean(m && m[1] && (names || []).some((item) => sameLayerName(item, m[1])));
+}
+
+// 比較的區域（boxW x boxH）跟長版的形狀比較接近時回傳 true；任何一個尺寸不明就用原本那張
+function prefersLongLayer(boxW, boxH, mainW, mainH, longW, longH) {
+  if (!(boxW > 0 && boxH > 0 && mainW > 0 && mainH > 0 && longW > 0 && longH > 0)) {
+    return false;
+  }
+  const ratio = boxW / boxH;
+  return Math.abs(Math.log(ratio / (longW / longH))) < Math.abs(Math.log(ratio / (mainW / mainH)));
+}
+
+// 要比較的區域：框有高度就用框，否則用整個畫布
+function longChoiceBox(spec, canvasW, canvasH) {
+  return hasFrameHeight(spec)
+    ? { w: (spec.widthPercent / 100) * canvasW, h: (spec.heightPercent / 100) * canvasH }
+    : { w: canvasW, h: canvasH };
+}
+
+// 產出的文件（需在 modal 內）：比較適合長版的圖層，刪掉原本那張、長版改名成原本的名稱，
+// 後面排版、借圖（$KV2）就都用長版；沒用到的長版沒有設定，排版時會被隱藏
+async function swapLongLayers(doc, variant, canvasW, canvasH) {
+  for (const name of Object.keys(variant.elements || {})) {
+    const spec = variant.elements[name];
+    if (!spec || spec.hidden || name === "$BG") {
+      continue;
+    }
+    const main = findLayerByName(doc, name);
+    const long = main ? findLayerByName(doc, longLayerNameOf(name)) : null;
+    if (!long) {
+      continue;
+    }
+    const a = readLayerBounds(main);
+    const b = readLayerBounds(long);
+    const box = longChoiceBox(spec, canvasW, canvasH);
+    const useLong = prefersLongLayer(
+      box.w,
+      box.h,
+      a.right - a.left,
+      a.bottom - a.top,
+      b.right - b.left,
+      b.bottom - b.top,
+    );
+    if (useLong) {
+      const mainName = main.name;
+      await main.delete();
+      long.name = mainName;
+    }
+  }
+}
+
 // 名稱清單裡跟 name 同名（先找完全相同，再找只差大小寫）的那一個；沒有回傳 null
 function matchLayerName(names, name) {
   if (names.includes(name)) {
@@ -3787,6 +3850,7 @@ async function buildResizeVariantDocument(
     canvasH,
     variant.order,
   );
+  await swapLongLayers(newDoc, variant, canvasW, canvasH); // $KV_L：框是高的就換成長版
   await addAliasLayers(newDoc, variant);
   if (isIndependentVariant(variant) && variant.textOverrides) {
     // 獨立樣板自己的文字只改在這份文件
@@ -5180,10 +5244,23 @@ async function toggleLayerBlackout(layer) {
     return;
   }
   try {
-    if (isLayerBlackedOut(layer)) {
+    const wasBlack = isLayerBlackedOut(layer);
+    const longName = longLayerNameOf(layer.name);
+    if (wasBlack) {
       await unblockLayer(doc, layer.name);
     } else {
       await blockOutLayer(doc, layer);
+    }
+    // 長版（$KV_L）跟著一起調黑／原色
+    if (matchLayerName(dollarLayerNames(doc), longName)) {
+      const long = findLayerByName(doc, longName);
+      if (long && isLayerBlackedOut(long) === wasBlack) {
+        if (wasBlack) {
+          await unblockLayer(doc, long.name);
+        } else {
+          await blockOutLayer(doc, long);
+        }
+      }
     }
   } catch (error) {
     await app.showAlert(`${isLayerBlackedOut(layer) ? "圖層原色" : "圖層調黑"}失敗：${describeModalError(error)}`);
@@ -5341,10 +5418,40 @@ function createListManager(config, ctx) {
     }
   }
 
-  function groupHead(text) {
+  // 分組標題：「固定模組(N組)　全選 ☐」，全選＝勾起／取消這一組每一列最左邊的勾選框
+  function groupHead(text, groupRows) {
     const head = document.createElement("div");
     head.className = "manager-group-head";
-    head.textContent = text;
+    const title = document.createElement("span");
+    title.textContent = text;
+    head.appendChild(title);
+    if (groupRows && groupRows.length) {
+      const label = document.createElement("label");
+      label.className = "manager-group-all";
+      const name = document.createElement("span");
+      name.style.color = "#ffffff"; // UXP 的 label 裡文字預設是灰的
+      name.textContent = "全選";
+      const box = document.createElement("input");
+      box.type = "checkbox";
+      const allChecked = groupRows.every((row) => row.checked);
+      box.addEventListener("change", () => {
+        groupRows.forEach((row) => {
+          row.checked = box.checked;
+          if (!row.checked) {
+            row.editing = false;
+          }
+        });
+        renderList();
+      });
+      label.appendChild(name);
+      label.appendChild(box);
+      head.appendChild(label);
+      // UXP：還沒放進畫面前設 checked 有時不會顯示，放進去後再設一次
+      box.checked = allChecked;
+      setTimeout(() => {
+        box.checked = allChecked;
+      }, 0);
+    }
     return head;
   }
 
@@ -5362,11 +5469,19 @@ function createListManager(config, ctx) {
       if (config.pinned) {
         const prev = rows[rowIndex - 1];
         if (rowIndex === 0 && row.pinned) {
-          ui.list.appendChild(groupHead(`${config.pinned.groups[0]}(${pinnedCount}組)`));
+          ui.list.appendChild(
+            groupHead(
+              `${config.pinned.groups[0]}(${pinnedCount}組)`,
+              rows.filter((other) => other.pinned),
+            ),
+          );
         }
         if (!row.pinned && (!prev || prev.pinned)) {
           ui.list.appendChild(
-            groupHead(`${config.pinned.groups[1]}(${rows.length - pinnedCount}組)`),
+            groupHead(
+              `${config.pinned.groups[1]}(${rows.length - pinnedCount}組)`,
+              rows.filter((other) => !other.pinned),
+            ),
           );
         }
       }
@@ -5688,7 +5803,10 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
 
   // 「圖層」下拉：有 PSD 時只列 PSD 裡有的 $ 圖層（預設清單的順序在前，其餘照 PSD 順序）
   function editableNames() {
-    const present = state.extraNames || [];
+    // 長版（$KV_L）不列在圖層清單：選 $KV 就好，用哪一張依框的形狀自動決定
+    const present = (state.extraNames || []).filter(
+      (name, _i, all) => !isLongLayerName(name, all),
+    );
     const base = mode.editableNames();
     if (!present.length) {
       return base;
@@ -6005,7 +6123,36 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
     if (own) {
       return own;
     }
-    return (cache && cache.images[name]) || null;
+    return longImageFor(name) || (cache && cache.images[name]) || null;
+  }
+
+  // 素材有長版（$KV_L）、而且這個版型的框（沒框高就看畫布）比較適合長版時，回傳長版的圖；否則 null
+  function longImageFor(name) {
+    const cache = state.previewCache;
+    if (isApply || !cache || name === "$BG") {
+      return null;
+    }
+    const main = cache.images[name];
+    const longKey = Object.keys(cache.images).find((key) =>
+      sameLayerName(key, longLayerNameOf(name)),
+    );
+    const long = longKey ? cache.images[longKey] : null;
+    if (!main || !long) {
+      return null;
+    }
+    const canvas = canvasSize();
+    const spec = name === state.elementName ? readFieldsAsSpec() : elementSpec(currentVariant(), name);
+    const box = longChoiceBox(spec || {}, canvas.width, canvas.height);
+    return prefersLongLayer(
+      box.w,
+      box.h,
+      main.width,
+      main.height,
+      long.width,
+      long.height,
+    )
+      ? long
+      : null;
   }
 
   // ----- 獨立樣板自己的文字 -----
@@ -6695,7 +6842,15 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
       elementPicker,
       editableNames().map((name) => {
         const spec = variant && variant.elements[name];
-        return spec && spec.hidden ? `${name}（此樣板隱藏）` : name;
+        if (spec && spec.hidden) {
+          return `${name}（此樣板隱藏）`;
+        }
+        const longKey =
+          state.previewCache &&
+          Object.keys(state.previewCache.images).find((key) =>
+            sameLayerName(key, longLayerNameOf(name)),
+          );
+        return longKey && longImageFor(name) ? `${name}（使用 ${longKey}）` : name;
       }),
     );
     setPickerIndex(elementPicker, editableNames().indexOf(state.elementName));
@@ -7590,6 +7745,10 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
     const variant = currentVariant();
     snapContainFrames(variant);
     cache.order.forEach((name, index) => {
+      // 長版（$KV_L）不單獨畫：由 $KV 依框的形狀決定要不要改用它的圖
+      if (isLongLayerName(name, cache.order)) {
+        return;
+      }
       // 借圖的編號圖層（$KV2 用 $KV 的圖）只畫在有設定它、而且沒隱藏的樣板
       if (cache.aliases && cache.aliases.has(name)) {
         const spec = variant && variant.elements[name];

@@ -670,12 +670,27 @@
       }
 
       .manager-group-head {
+        display: flex;
+        flex-direction: row;
+        align-items: center;
         margin: 10px 0 6px;
         padding-bottom: 2px;
         border-bottom: 1px solid #666666;
         font-size: 12px;
         font-weight: bold;
         color: #ffffff;
+      }
+
+      .manager-group-all {
+        display: flex;
+        flex-direction: row;
+        align-items: center;
+        margin-left: 12px;
+        font-weight: normal;
+      }
+
+      .manager-group-all input {
+        margin-left: 4px;
       }
 
       /* 清單太長時在清單裡捲動，下面的「關閉」「儲存」一直看得到 */
@@ -1234,22 +1249,26 @@
         margin-bottom: 6px;
       }
 
+      /* 提示文字太長時自己換行，不要擠壓右邊的按鈕 */
       .prompt-attach-row .prompt-hint {
-        flex-shrink: 0;
+        flex: 1 1 0;
+        min-width: 0;
+        white-space: normal;
       }
 
-      /* 提示右邊剩下的空白區域；按鈕佔一半寬、靠右（對齊上面下拉選單的右邊） */
+      /* 按鈕照文字寬度、靠右（對齊上面下拉選單的右邊），文字不換行 */
       .prompt-attach-side {
-        flex: 1;
+        flex: 0 0 auto;
         display: flex;
         flex-direction: row;
         justify-content: flex-end;
       }
 
       .prompt-attach-side sp-button {
-        width: 50%;
-        min-width: 0;
+        width: 230px;
+        min-width: 230px;
         margin: 0;
+        white-space: nowrap;
       }
 
       #prompt-reference-status:empty {
@@ -1293,7 +1312,7 @@
         min-width: 340px;
         max-height: 480px;
         overflow-y: auto;
-        padding: 30px 24px 20px;
+        padding: 20px 24px;
       }
 
       .excel-sizes-title-row {
@@ -1421,7 +1440,6 @@
         <!-- 上傳 Excel 後：Excel 中的尺寸跟現有尺寸模組比對（見 excelsizes.js） -->
         <dialog id="excel-sizes-dialog">
           <div class="excel-sizes-frame">
-          <div class="excel-sizes-close" id="btn-excel-sizes-close" title="關閉">✕</div>
           <div class="dialog-body excel-sizes-dialog-body">
             <div class="excel-sizes-title-row">
               <span class="excel-sizes-title">excel中尺寸：</span>

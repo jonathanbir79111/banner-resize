@@ -580,7 +580,6 @@
     return choice === "yes" ? true : choice === "no" ? false : null;
   }
 
-  document.getElementById("btn-excel-sizes-close").addEventListener("click", () => dialog.close());
   document.getElementById("excel-sizes-sheet").addEventListener("change", (event) => {
     const index = event.target.selectedIndex;
     if (excel && typeof index === "number" && index >= 0 && index !== excel.sheetIndex) {
