@@ -635,9 +635,12 @@ function sameLayerName(a, b) {
 }
 
 // ---------- 長版圖層：「$名稱_L」是「$名稱」的長版（例如 $KV_L 是直式用的 $KV） ----------
-// 素材同時有兩張時，模組一律寫「$名稱」，預覽和產出挑「放進框裡比較大」的那張：
-// 框有高度時比框的形狀（扁框用原圖、高框用長圖），框沒有高度時比畫布的形狀
-// （不能一律比畫布：640x720 接近方形，但 $KV 框是扁的，換成長圖會縮得很小）
+// 素材同時有兩張時，模組一律寫「$名稱」，預覽和產出依「畫布」的寬高比決定用哪一張：
+//   橫幅（寬 ÷ 高 ≥ 1.7）、方形（0.75 ～ 1.7）→ 原本的寬圖 $KV
+//   直式（寬 ÷ 高 < 0.75）                    → 長圖 $KV_L
+// 不看框的形狀：$KV 置中的橫幅版型框常常偏高，比框會誤挑長圖（2560x960_3 那種）
+
+const LONG_LAYER_MAX_RATIO = 0.75;
 
 function longLayerNameOf(name) {
   return `${name}_L`;
@@ -649,25 +652,17 @@ function isLongLayerName(name, names) {
   return Boolean(m && m[1] && (names || []).some((item) => sameLayerName(item, m[1])));
 }
 
-// 比較的區域（boxW x boxH）跟長版的形狀比較接近時回傳 true；任何一個尺寸不明就用原本那張
-function prefersLongLayer(boxW, boxH, mainW, mainH, longW, longH) {
-  if (!(boxW > 0 && boxH > 0 && mainW > 0 && mainH > 0 && longW > 0 && longH > 0)) {
-    return false;
-  }
-  const ratio = boxW / boxH;
-  return Math.abs(Math.log(ratio / (longW / longH))) < Math.abs(Math.log(ratio / (mainW / mainH)));
+// 這個畫布要不要用長版
+function useLongLayerFor(canvasW, canvasH) {
+  return canvasW > 0 && canvasH > 0 && canvasW / canvasH < LONG_LAYER_MAX_RATIO;
 }
 
-// 要比較的區域：框有高度就用框，否則用整個畫布
-function longChoiceBox(spec, canvasW, canvasH) {
-  return hasFrameHeight(spec)
-    ? { w: (spec.widthPercent / 100) * canvasW, h: (spec.heightPercent / 100) * canvasH }
-    : { w: canvasW, h: canvasH };
-}
-
-// 產出的文件（需在 modal 內）：比較適合長版的圖層，刪掉原本那張、長版改名成原本的名稱，
+// 產出的文件（需在 modal 內）：直式畫布就刪掉原本那張、長版改名成原本的名稱，
 // 後面排版、借圖（$KV2）就都用長版；沒用到的長版沒有設定，排版時會被隱藏
 async function swapLongLayers(doc, variant, canvasW, canvasH) {
+  if (!useLongLayerFor(canvasW, canvasH)) {
+    return;
+  }
   for (const name of Object.keys(variant.elements || {})) {
     const spec = variant.elements[name];
     if (!spec || spec.hidden || name === "$BG") {
@@ -678,22 +673,9 @@ async function swapLongLayers(doc, variant, canvasW, canvasH) {
     if (!long) {
       continue;
     }
-    const a = readLayerBounds(main);
-    const b = readLayerBounds(long);
-    const box = longChoiceBox(spec, canvasW, canvasH);
-    const useLong = prefersLongLayer(
-      box.w,
-      box.h,
-      a.right - a.left,
-      a.bottom - a.top,
-      b.right - b.left,
-      b.bottom - b.top,
-    );
-    if (useLong) {
-      const mainName = main.name;
-      await main.delete();
-      long.name = mainName;
-    }
+    const mainName = main.name;
+    await main.delete();
+    long.name = mainName;
   }
 }
 
@@ -3850,7 +3832,7 @@ async function buildResizeVariantDocument(
     canvasH,
     variant.order,
   );
-  await swapLongLayers(newDoc, variant, canvasW, canvasH); // $KV_L：框是高的就換成長版
+  await swapLongLayers(newDoc, variant, canvasW, canvasH); // $KV_L：直式畫布就換成長版
   await addAliasLayers(newDoc, variant);
   if (isIndependentVariant(variant) && variant.textOverrides) {
     // 獨立樣板自己的文字只改在這份文件
@@ -6126,33 +6108,20 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
     return longImageFor(name) || (cache && cache.images[name]) || null;
   }
 
-  // 素材有長版（$KV_L）、而且這個版型的框（沒框高就看畫布）比較適合長版時，回傳長版的圖；否則 null
+  // 素材有長版（$KV_L）、而且這個版型是直式畫布時，回傳長版的圖；否則 null
   function longImageFor(name) {
     const cache = state.previewCache;
-    if (isApply || !cache || name === "$BG") {
-      return null;
-    }
-    const main = cache.images[name];
-    const longKey = Object.keys(cache.images).find((key) =>
-      sameLayerName(key, longLayerNameOf(name)),
-    );
-    const long = longKey ? cache.images[longKey] : null;
-    if (!main || !long) {
+    if (isApply || !cache || name === "$BG" || !cache.images[name]) {
       return null;
     }
     const canvas = canvasSize();
-    const spec = name === state.elementName ? readFieldsAsSpec() : elementSpec(currentVariant(), name);
-    const box = longChoiceBox(spec || {}, canvas.width, canvas.height);
-    return prefersLongLayer(
-      box.w,
-      box.h,
-      main.width,
-      main.height,
-      long.width,
-      long.height,
-    )
-      ? long
-      : null;
+    if (!useLongLayerFor(canvas.width, canvas.height)) {
+      return null;
+    }
+    const longKey = Object.keys(cache.images).find((key) =>
+      sameLayerName(key, longLayerNameOf(name)),
+    );
+    return longKey ? cache.images[longKey] : null;
   }
 
   // ----- 獨立樣板自己的文字 -----

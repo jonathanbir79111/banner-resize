@@ -482,10 +482,10 @@
     return Object.keys(RECIPE_MODES).find((mode) => RECIPE_MODES[mode].includes(code)) || "";
   }
 
-  // 寬 ÷ 高：> 1.2 用橫幅表（≥ 4 的超扁尺寸跳過要在 $KV 下面疊東西的），≤ 1.2 用直式表
+  // 寬 ÷ 高：≥ 1.7 橫幅用橫幅表（≥ 4 的超扁尺寸跳過要在 $KV 下面疊東西的）；< 1.7 方形和直式用直式表
   function recipesFor(m) {
     const ratio = m.w / m.h;
-    if (ratio <= 1.2) {
+    if (ratio < 1.7) {
       return TALL_RECIPES;
     }
     return ratio >= 4 ? WIDE_RECIPES.filter((r) => !r.stack) : WIDE_RECIPES;
