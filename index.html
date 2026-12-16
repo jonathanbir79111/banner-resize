@@ -1271,6 +1271,52 @@
         white-space: nowrap;
       }
 
+      .prompt-edit-template-row {
+        display: flex;
+        flex-direction: row;
+        justify-content: flex-end;
+        margin-top: 6px;
+      }
+
+      .prompt-edit-template-row sp-button {
+        width: 230px;
+        min-width: 230px;
+        margin: 0;
+        white-space: nowrap;
+      }
+
+      /* 編輯Prompt模板跳窗：上面選情境、中間大文字框、下面按鈕 */
+      .prompt-template-body {
+        width: 680px;
+        display: flex;
+        flex-direction: column;
+      }
+
+      .prompt-template-text {
+        width: 100%;
+        height: 420px;
+        min-height: 420px;
+        margin-top: 8px;
+        font-size: 12px;
+        line-height: 18px;
+      }
+
+      .prompt-template-vars {
+        margin-top: 6px;
+        font-size: 11px;
+        line-height: 16px;
+        color: #bbbbbb;
+        white-space: normal;
+        word-break: break-all;
+      }
+
+      .prompt-template-status {
+        min-height: 16px;
+        margin-top: 4px;
+        font-size: 12px;
+        color: #6fdc8c;
+      }
+
       #prompt-reference-status:empty {
         display: none;
       }
@@ -3103,6 +3149,12 @@
         <sp-picker id="prompt-plan" size="m" style="width: 100%">
           <sp-menu slot="options"></sp-menu>
         </sp-picker>
+        <!-- 編輯三個情境的 prompt 公版（存到存取資料夾的 prompt_templates.json） -->
+        <div class="prompt-edit-template-row">
+          <sp-button id="btn-edit-prompt-template" size="s" variant="secondary"
+            >編輯Prompt模板</sp-button
+          >
+        </div>
         <div class="prompt-attach-row">
           <span class="prompt-hint" id="prompt-attach-hint"></span>
           <div
@@ -3243,6 +3295,31 @@
         >
         <span class="prompt-hint" id="prompt-copy-status"></span>
       </div>
+        <!-- 編輯Prompt模板：選情境 → 編輯公版文字 → 儲存 -->
+        <dialog id="prompt-template-dialog">
+          <div class="dialog-body prompt-template-body">
+            <span class="prompt-label">選擇模板</span>
+            <sp-picker id="prompt-template-plan" size="m" style="width: 100%">
+              <sp-menu slot="options"></sp-menu>
+            </sp-picker>
+            <textarea
+              id="prompt-template-text"
+              class="prompt-textarea prompt-template-text"
+              spellcheck="false"
+            ></textarea>
+            <div class="prompt-template-vars" id="prompt-template-vars"></div>
+            <div class="prompt-template-status" id="prompt-template-status"></div>
+            <div class="settings-row">
+              <sp-button id="btn-prompt-template-reset" variant="secondary"
+                >還原預設</sp-button
+              >
+              <sp-button id="btn-prompt-template-save" variant="cta"
+                >儲存</sp-button
+              >
+            </div>
+          </div>
+        </dialog>
+
     </div>
 
     <!-- ===== 工具分頁：之後再加功能 ===== -->
@@ -3294,6 +3371,7 @@
       </div>
     </dialog>
     <script src="index.js"></script>
+    <script src="prompttemplates.js"></script>
     <script src="prompt.js"></script>
     <script src="excelsizes.js"></script>
   </body>
