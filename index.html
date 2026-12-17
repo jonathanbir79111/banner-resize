@@ -1456,6 +1456,23 @@
         margin-top: 6px;
       }
 
+      .tool-stage-empty {
+        position: absolute;
+        left: 0;
+        right: 0;
+        top: 70px;
+        text-align: center;
+        font-size: 12px;
+        color: #888888;
+      }
+
+      .prompt-layout-fields {
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+        width: 100%;
+      }
+
       .tools-empty {
         width: 100%;
         padding: 40px 0;
@@ -3292,6 +3309,53 @@
         ></textarea>
       </div>
 
+      <!-- 圖層製作：工具分頁「下載版面.json」匯出的版面 → 換成新尺寸的版面 JSON（見 prompt.js） -->
+      <div class="prompt-layout-fields" id="prompt-layout-fields" style="display: none">
+        <div class="prompt-field">
+          <span class="prompt-label">原圖尺寸</span>
+          <div class="prompt-inline">
+            <span class="prompt-unit">寬</span>
+            <input id="prompt-layout-src-w" class="prompt-input prompt-input-size" type="number" min="1" />
+            <span class="prompt-unit">px　高</span>
+            <input id="prompt-layout-src-h" class="prompt-input prompt-input-size" type="number" min="1" />
+            <span class="prompt-unit">px</span>
+          </div>
+        </div>
+        <div class="prompt-field">
+          <span class="prompt-label">新圖尺寸</span>
+          <div class="prompt-inline">
+            <span class="prompt-unit">寬</span>
+            <input id="prompt-layout-dst-w" class="prompt-input prompt-input-size" type="number" min="1" />
+            <span class="prompt-unit">px　高</span>
+            <input id="prompt-layout-dst-h" class="prompt-input prompt-input-size" type="number" min="1" />
+            <span class="prompt-unit">px</span>
+          </div>
+        </div>
+        <div class="prompt-field">
+          <div class="prompt-attach-row">
+            <span class="prompt-label">【圖層說明】每行一個圖層，冒號後面寫它是什麼（可留空）</span>
+            <sp-button id="btn-layout-fill-layers" size="s" variant="secondary">帶入目前 PSD 圖層</sp-button>
+          </div>
+          <textarea
+            id="prompt-layout-layers"
+            class="prompt-textarea"
+            rows="10"
+            style="height: 200px; min-height: 200px"
+          ></textarea>
+          <span class="prompt-hint" id="prompt-layout-layers-status"></span>
+        </div>
+        <div class="prompt-field">
+          <span class="prompt-label">【版面規則】怎麼排（寫越具體越準：位置、對齊、間距、大小）</span>
+          <textarea
+            id="prompt-layout-rules"
+            class="prompt-textarea"
+            rows="8"
+            style="height: 170px; min-height: 170px"
+            placeholder="例：&#10;1. $Title 放在左側上方，寬度佔畫布 50%&#10;2. $W1~$W4 在 $Title 正下方由左到右緊貼排列，中間空一格，再接 $W5~$W8&#10;3. $KV 放在右側，垂直置中"
+          ></textarea>
+        </div>
+      </div>
+
       <div class="prompt-error" id="prompt-error"></div>
       <sp-button id="btn-generate-prompt" variant="cta"
         >產生prompt指令</sp-button
@@ -3350,7 +3414,7 @@
         <span class="picker-title">選擇工具</span>
         <sp-picker id="tool-picker" size="m" label="請選擇工具" style="width: 100%">
           <sp-menu slot="options">
-            <sp-menu-item value="blackout" selected>psd調黑</sp-menu-item>
+            <sp-menu-item value="blackout" selected>圖層製作</sp-menu-item>
           </sp-menu>
         </sp-picker>
       </div>
@@ -3366,12 +3430,15 @@
             上傳真實素材
           </button>
           <span id="tool-file-label" class="real-material-label"></span>
+          <button type="button" id="btn-tool-new-prompt" class="small-btn" title="到「Prompt模板」的「圖層製作」，帶入目前 PSD 的尺寸和圖層名稱">
+            新增Prompt模板
+          </button>
           <button type="button" id="btn-tool-blackout-all" class="small-btn" style="display: none" title="把所有圖層（$BG 除外）蓋成黑色剪影；再按一次還原">
             psd調黑
           </button>
         </div>
 
-        <div id="tool-editor" style="display: none">
+        <div id="tool-editor">
           <div class="picker-title-row">
             <span class="picker-title">圖層</span>
             <div class="title-buttons">

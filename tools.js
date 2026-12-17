@@ -60,7 +60,7 @@
     }
   }
   toolPicker.addEventListener("change", (event) => showTool(readPickerIndex(event)));
-  // 目前只有一個工具：預選「psd調黑」、直接顯示
+  // 目前只有一個工具：預選「圖層製作」、直接顯示
   setPickerIndex(toolPicker, 0);
   showTool(0);
   // 切到「工具」分頁時預覽區才有寬度，重畫一次
@@ -189,7 +189,7 @@
     }
     if (!docOpen()) {
       resetAll();
-      await app.showAlert("工具的 PSD 已經關閉，請重新上傳圖檔");
+      await app.showAlert("還沒有上傳圖檔（或工具的 PSD 已經關閉），請先上傳圖檔（.psd）");
       return;
     }
     view.busy = true;
@@ -227,7 +227,6 @@
     view.selectedId = null;
     view.snapshot = null;
     closeTextEditor();
-    $("tool-editor").style.display = "none";
     $("btn-tool-blackout-all").style.display = "none";
     $("btn-tool-upload-real").style.display = "none";
     setStatus("");
@@ -280,7 +279,6 @@
       toolStore.doc = copy;
       toolStore.fileName = `${file.name}（複本）`;
       toolStore.baseName = stripExtension(file.name);
-      $("tool-editor").style.display = "";
       $("btn-tool-blackout-all").style.display = "";
       $("btn-tool-upload-real").style.display = "";
       setStatus("擷取預覽中…");
@@ -294,6 +292,70 @@
     } finally {
       view.busy = false;
     }
+  });
+
+  // ----- 新增Prompt模板：帶 PSD 尺寸和圖層名稱到 Prompt模板的「圖層製作」 -----
+
+  // { width, height, names（上層在前，名稱重複時跟「下載版面.json」一樣加「 #2」）, source }；
+  // 有工具複本用工具複本，沒有就用 Photoshop 目前的文件；都沒有回傳 null
+  function layoutInfo() {
+    let doc = docOpen() ? toolStore.doc : null;
+    if (!doc) {
+      try {
+        doc = app.activeDocument || null;
+      } catch (_error) {
+        doc = null;
+      }
+    }
+    if (!doc) {
+      return null;
+    }
+    const keys = [];
+    const used = new Set();
+    // 由下往上編號，才跟 buildLayoutJson 的 key 一樣
+    toolLayers(doc)
+      .slice()
+      .reverse()
+      .forEach((layer) => {
+        let bounds = null;
+        try {
+          bounds = readLayerBounds(layer);
+        } catch (_error) {
+          bounds = null;
+        }
+        if (!bounds || !(bounds.right - bounds.left >= 1 && bounds.bottom - bounds.top >= 1)) {
+          return; // 空圖層（版面.json 也不會有）
+        }
+        const name = String(layer.name || "").trim();
+        let key = name;
+        let n = 2;
+        while (used.has(key.toLowerCase())) {
+          key = `${name} #${n}`;
+          n += 1;
+        }
+        used.add(key.toLowerCase());
+        keys.push(key);
+      });
+    return {
+      width: Math.round(unitNumber(doc.width)),
+      height: Math.round(unitNumber(doc.height)),
+      names: keys.reverse(),
+      source: doc === toolStore.doc ? toolStore.fileName || doc.name : doc.name,
+    };
+  }
+  window.getToolLayoutInfo = layoutInfo;
+
+  $("btn-tool-new-prompt").addEventListener("click", () => {
+    if (typeof window.openPromptLayout !== "function") {
+      return;
+    }
+    let info = null;
+    try {
+      info = layoutInfo();
+    } catch (_error) {
+      info = null;
+    }
+    window.openPromptLayout(info);
   });
 
   // ----- 圖層下拉 -----
@@ -370,7 +432,12 @@
     view.nodes = {};
     view.selection = null;
     if (!docOpen()) {
-      stage.style.height = "0px";
+      // 還沒上傳：跟 Resize 面板一樣先顯示預覽區和下面的工具，預覽區放提示
+      stage.style.height = "160px";
+      const empty = document.createElement("div");
+      empty.className = "tool-stage-empty";
+      empty.textContent = "請先按「上傳圖檔」選一份 .psd";
+      stage.appendChild(empty);
       return;
     }
     const { W, H } = docSize();
@@ -1515,7 +1582,7 @@
     }
     if (!docOpen()) {
       resetAll();
-      await app.showAlert("工具的 PSD 已經關閉，請重新上傳圖檔");
+      await app.showAlert("還沒有上傳圖檔（或工具的 PSD 已經關閉），請先上傳圖檔（.psd）");
       return;
     }
     let folder = null;
@@ -1629,7 +1696,7 @@
     }
     if (!docOpen()) {
       resetAll();
-      await app.showAlert("工具的 PSD 已經關閉，請重新上傳圖檔");
+      await app.showAlert("還沒有上傳圖檔（或工具的 PSD 已經關閉），請先上傳圖檔（.psd）");
       return;
     }
     let text = "";

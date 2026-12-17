@@ -1,7 +1,8 @@
 // ---------- 最上方導覽：Resize面板／Prompt模板／工具 ----------
 //
 // Prompt 分頁：把「Banner Resize下Prompt公版.docx」做成填單，選方案、填資料後產生可複製的 prompt。
-//   情境一 延伸Demo圖尺寸、情境二 1:1還原Demo圖、情境三 無Demo延伸尺寸（下拉順序＝PLANS 順序，邏輯看 key）
+//   情境一 延伸Demo圖尺寸、情境二 1:1還原Demo圖、情境三 無Demo延伸尺寸、
+//   圖層製作（工具分頁匯出的版面.json → 新尺寸的版面.json）（下拉順序＝PLANS 順序，邏輯看 key）
 
 (function setupMainNav() {
   const views = {
@@ -44,6 +45,7 @@
     { key: "extend", label: "有Demo圖延伸尺寸（情境一）" },
     { key: "same", label: "有Demo圖1:1還原（情境二）" },
     { key: "nodemo", label: "無Demo延伸尺寸（情境三）" },
+    { key: "layout", label: "圖層製作" },
   ];
   const MAX_VARIANTS = 20;
 
@@ -312,10 +314,12 @@
 
   function applyPlanFields() {
     const key = currentPlan().key;
-    const multi = key !== "same"; // 情境一、三：好幾組尺寸，每組自己的模組名稱
+    const layout = key === "layout"; // 圖層製作：自己一組欄位，其他欄位都不用
+    const multi = key === "extend" || key === "nodemo"; // 情境一、三：好幾組尺寸，每組自己的模組名稱
     // 模組名稱：情境一、三填在每組尺寸前面，上面這個欄位只有情境二用
-    $("prompt-name-label").parentNode.style.display = multi ? "none" : "";
-    $("prompt-demo-size-field").style.display = key === "nodemo" ? "none" : "";
+    $("prompt-name-label").parentNode.style.display = key === "same" ? "" : "none";
+    $("prompt-demo-size-field").style.display = key === "extend" || key === "same" ? "" : "none";
+    $("prompt-layout-fields").style.display = layout ? "" : "none";
     $("prompt-size-count-field").style.display = multi ? "" : "none";
     $("prompt-size-list-field").style.display = multi ? "" : "none";
     $("prompt-size-title").textContent = key === "extend" ? "要產出的尺寸" : "需要的尺寸";
@@ -331,14 +335,15 @@
     $("prompt-count-suffix").style.display = key === "extend" ? "" : "none";
     countInput.value = String(readCount()); // 情境一最少 1
     // 方案三沒有 Demo 圖，不用圖層對照
-    $("prompt-layer-fields").style.display = key === "nodemo" ? "none" : "";
-    $("prompt-attach-hint").textContent =
-      key === "nodemo"
+    $("prompt-layer-fields").style.display = key === "extend" || key === "same" ? "" : "none";
+    $("prompt-attach-hint").textContent = layout
+      ? "送出時附上 版面.json（工具分頁「下載版面.json」）＋ 反黑圖（png）"
+      : key === "nodemo"
         ? "送出時附上 template_reference.json"
         : key === "extend"
           ? "送出時附上 Demo 圖（png／jpg）＋ template_reference.json（只含固定模組）"
           : "送出時附上 Demo 圖（png／jpg）";
-    $("download-reference-box").style.display = key === "same" ? "none" : "";
+    $("download-reference-box").style.display = multi ? "" : "none";
     $("prompt-reference-status").textContent = "";
     setError("");
   }
@@ -652,6 +657,118 @@
     $("prompt-copy-status").textContent = "";
   }
 
+  // ----- 圖層製作：工具分頁的版面.json → 新尺寸的版面.json -----
+
+  const layoutLayers = $("prompt-layout-layers");
+  const layoutRules = $("prompt-layout-rules");
+  const LAYOUT_SIZE_IDS = ["prompt-layout-src-w", "prompt-layout-src-h", "prompt-layout-dst-w", "prompt-layout-dst-h"];
+  LAYOUT_SIZE_IDS.forEach((id) => $(id).addEventListener("input", () => $(id).classList.remove("is-invalid")));
+  layoutLayers.addEventListener("input", () => layoutLayers.classList.remove("is-invalid"));
+  layoutRules.addEventListener("input", () => layoutRules.classList.remove("is-invalid"));
+
+  // 「- $Title：說明」→ { name, desc }；不是這個格式的行 name 為 null
+  function parseLayoutLine(line) {
+    const m = /^\s*[-－•]?\s*(.+?)\s*[：:]\s*(.*)$/.exec(line);
+    return m ? { name: m[1], desc: m[2].trim() } : { name: null, desc: line.trim() };
+  }
+
+  // 帶入圖層名稱（上層在前）；已經寫過說明的同名圖層保留說明
+  function fillLayoutLayers(names) {
+    const kept = new Map();
+    String(layoutLayers.value || "")
+      .split(/\r?\n/)
+      .forEach((line) => {
+        const item = parseLayoutLine(line);
+        if (item.name && item.desc) {
+          kept.set(item.name.toLowerCase(), item.desc);
+        }
+      });
+    layoutLayers.value = names.map((name) => `- ${name}：${kept.get(name.toLowerCase()) || ""}`).join("\n");
+    layoutLayers.classList.remove("is-invalid");
+  }
+
+  // info：{ width, height, names（上層在前）, source }（tools.js 的 getToolLayoutInfo）
+  function applyLayoutInfo(info) {
+    const status = $("prompt-layout-layers-status");
+    if (!info) {
+      status.textContent = "目前沒有開啟的 PSD（先到「工具」分頁上傳圖檔，或在 Photoshop 開一份 PSD）";
+      return;
+    }
+    $("prompt-layout-src-w").value = String(info.width);
+    $("prompt-layout-src-h").value = String(info.height);
+    fillLayoutLayers(info.names);
+    status.textContent = `已帶入 ${info.source}：${info.width}×${info.height} px、${info.names.length} 個圖層`;
+  }
+
+  $("btn-layout-fill-layers").addEventListener("click", () => {
+    const info = typeof window.getToolLayoutInfo === "function" ? window.getToolLayoutInfo() : null;
+    applyLayoutInfo(info);
+  });
+
+  // 工具分頁「新增Prompt模板」：切到 Prompt模板、選「圖層製作」、帶入 PSD 尺寸和圖層
+  window.openPromptLayout = (info) => {
+    if (typeof window.showMainTab === "function") {
+      window.showMainTab("prompt");
+    }
+    selectPlan("layout");
+    $("prompt-output-section").style.display = "none";
+    if (info) {
+      applyLayoutInfo(info);
+    }
+  };
+
+  // 有錯放進 errors；沒錯回傳 prompt（Promise）
+  function buildLayout(errors) {
+    const size = {};
+    const names = { "prompt-layout-src-w": "原圖寬", "prompt-layout-src-h": "原圖高", "prompt-layout-dst-w": "新圖寬", "prompt-layout-dst-h": "新圖高" };
+    let badSize = false;
+    LAYOUT_SIZE_IDS.forEach((id) => {
+      const n = positiveInt($(id));
+      $(id).classList.toggle("is-invalid", !n);
+      if (!n) {
+        badSize = true;
+      }
+      size[names[id]] = n;
+    });
+    if (badSize) {
+      errors.push("原圖尺寸、新圖尺寸的寬、高都要填大於 0 的整數");
+    }
+    const lines = String(layoutLayers.value || "")
+      .split(/\r?\n/)
+      .filter((line) => line.trim())
+      .map((line) => {
+        const item = parseLayoutLine(line);
+        // 沒寫說明的圖層：請 AI 看反黑圖
+        return item.name ? `- ${item.name}：${item.desc || "（看反黑圖判斷）"}` : line.trim();
+      });
+    if (!lines.length) {
+      layoutLayers.classList.add("is-invalid");
+      errors.push("請填圖層說明（按「帶入目前 PSD 圖層」可以自動帶入圖層名稱）");
+    }
+    const rules = String(layoutRules.value || "").trim();
+    if (!rules) {
+      layoutRules.classList.add("is-invalid");
+      errors.push("請填版面規則");
+    }
+    if (errors.length) {
+      return null;
+    }
+    return promptTemplateText("layout").then((text) =>
+      renderPromptTemplate(
+        text,
+        {
+          原寬: size.原圖寬,
+          原高: size.原圖高,
+          新寬: size.新圖寬,
+          新高: size.新圖高,
+          圖層說明: lines.join("\n"),
+          版面規則: rules,
+        },
+        {},
+      ),
+    );
+  }
+
   const modulesFileName = (modules) =>
     modules.length === 1 ? modules[0].name : `新尺寸模組_${modules.length}組`;
 
@@ -662,6 +779,16 @@
       .forEach((node) => node.classList.remove("is-invalid"));
     const key = currentPlan().key;
     const errors = [];
+
+    if (key === "layout") {
+      const text = buildLayout(errors);
+      if (errors.length) {
+        setError(errors.join("\n"));
+        return;
+      }
+      showOutput(await text);
+      return;
+    }
 
     if (key === "nodemo") {
       const modules = collectModules(errors);

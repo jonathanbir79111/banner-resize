@@ -2521,6 +2521,12 @@ async function useInMemoryModuleStore() {
   notifyModuleStoreChanged(null);
 }
 
+// 最上方導覽切到 Prompt模板／工具分頁時，Resize 面板是藏起來的
+function resizeViewHidden() {
+  const view = document.getElementById("main-view-resize");
+  return Boolean(view && view.style.display === "none");
+}
+
 async function ensureModuleStore() {
   if (moduleStore.ready) {
     return;
@@ -5902,7 +5908,8 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
 
   // 預覽要的小圖（旋轉、拉伸、獨立文字）還沒產生、複本又關著：在背景重開一次
   function requestReopen() {
-    if (state.reopening || isApply || usingRealMaterial() || !currentSnapshot()) {
+    // Resize 面板藏起來時不在背景開 PSD（切回來重排時才開）
+    if (state.reopening || isApply || usingRealMaterial() || !currentSnapshot() || resizeViewHidden()) {
       return;
     }
     state.reopening = true;
@@ -10987,10 +10994,21 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
     closeResizeSettingsPanel();
   });
 
+  // Resize 面板沒在畫面上（切到 Prompt模板／工具分頁）時不重排：那邊的版面變動（例如產生 prompt 後出現捲軸）
+  // 也會觸發 resize，重排時會在背景重開已經關掉的樣板複本。切回 Resize 面板時再重排一次
   window.addEventListener("resize", () => {
-    if (state.previewCache) {
+    if (state.previewCache && !resizeViewHidden()) {
       layoutPreview();
     }
+  });
+  document.querySelectorAll('[data-main-tab="resize"]').forEach((button) => {
+    button.addEventListener("click", () =>
+      setTimeout(() => {
+        if (state.previewCache) {
+          layoutPreview();
+        }
+      }, 0),
+    );
   });
 
   // 上傳／取消真實素材：Resize 的預覽改用真圖（或改回母版）
