@@ -56,8 +56,12 @@
   // ----- 選工具 -----
 
   function showTool(index) {
-    $("tools-empty").style.display = index === 0 ? "none" : "";
+    $("tools-empty").style.display = index === 0 || index === 1 ? "none" : "";
     $("tool-blackout").style.display = index === 0 ? "" : "none";
+    const claudeView = $("tool-claude");
+    if (claudeView) {
+      claudeView.style.display = index === 1 ? "" : "none";
+    }
     if (index === 0) {
       setTimeout(render, 0);
     }

@@ -3318,9 +3318,11 @@
 
       <!-- 方案一、二：圖層對照（方案三沒有 Demo 圖，不用） -->
       <div class="prompt-field" id="prompt-layer-fields">
-        <span class="prompt-label">請勾選會出現的圖層：</span>
+        <span class="prompt-label" id="prompt-layer-check-label"
+          >請勾選會出現的圖層：</span
+        >
         <div class="prompt-layer-checks" id="prompt-layer-checks"></div>
-        <span class="prompt-label"
+        <span class="prompt-label" id="prompt-layer-map-label"
           >圖層對照（每行一個；把【】換成 Demo
           圖裡對應的那一塊，沒有就寫「無」）</span
         >
@@ -3472,6 +3474,7 @@
         >
           <sp-menu slot="options">
             <sp-menu-item value="blackout" selected>圖層製作</sp-menu-item>
+            <sp-menu-item value="claude">AI API 測試</sp-menu-item>
           </sp-menu>
         </sp-picker>
       </div>
@@ -3847,6 +3850,51 @@
           </div>
         </div>
       </div>
+
+      <!-- AI API 測試：在 UXP 直接送 prompt 給 Gemini／Claude API，看回傳（claude.js） -->
+      <div id="tool-claude" class="prompt-layout-fields" style="display: none">
+        <div class="prompt-field">
+          <span class="prompt-label">AI 服務</span>
+          <sp-picker id="ai-provider" size="m" label="請選擇 AI 服務" style="width: 100%">
+            <sp-menu slot="options">
+              <sp-menu-item value="gemini" selected>Google Gemini（有免費方案）</sp-menu-item>
+              <sp-menu-item value="claude">Anthropic Claude</sp-menu-item>
+            </sp-menu>
+          </sp-picker>
+        </div>
+        <div class="prompt-field">
+          <span class="prompt-label">API Key（只存在這台電腦的 UXP 安全儲存區，不會寫進程式碼；每個服務各存一把）</span>
+          <div class="real-material-row">
+            <input id="claude-api-key" class="prompt-input" type="password" style="flex: 1" placeholder="貼上 API Key" />
+            <button type="button" id="btn-claude-save-key" class="small-btn">儲存 Key</button>
+            <button type="button" id="btn-claude-clear-key" class="small-btn">清除</button>
+          </div>
+          <span id="claude-key-status" class="prompt-unit"></span>
+        </div>
+        <div class="prompt-field">
+          <span class="prompt-label">模型</span>
+          <div class="real-material-row">
+            <input id="claude-model" class="prompt-input" style="flex: 1" value="gemini-3.8-flash" />
+            <button type="button" id="btn-ai-list-models" class="small-btn" title="列出這把 Key 能用的模型（顯示在下面的回傳框）">列出可用模型</button>
+          </div>
+        </div>
+        <div class="prompt-field">
+          <span class="prompt-label">Prompt</span>
+          <textarea id="claude-prompt" class="prompt-textarea" rows="6" style="height: 130px; min-height: 130px">請用一句話跟我打招呼，並告訴我你是哪個模型。</textarea>
+          <label class="prompt-unit" title="把目前工具 PSD（或作用中文件）的寬高與圖層名稱附在 prompt 後面">
+            <input type="checkbox" id="claude-attach-layers" /> 附上目前 PSD 的尺寸＋圖層名稱
+          </label>
+        </div>
+        <div class="settings-row">
+          <sp-button id="btn-claude-send" variant="cta">送出</sp-button>
+          <sp-button id="btn-ai-cancel" variant="secondary" style="display: none">取消</sp-button>
+        </div>
+        <span id="claude-status" class="prompt-unit"></span>
+        <div class="prompt-field">
+          <span class="prompt-label">AI回傳內容：</span>
+          <textarea id="claude-output" class="prompt-textarea" rows="12" style="height: 240px; min-height: 240px" readonly></textarea>
+        </div>
+      </div>
     </div>
     <dialog id="json-editor-dialog">
       <div class="dialog-body manager-body json-editor-body">
@@ -3897,5 +3945,6 @@
     <script src="prompt.js"></script>
     <script src="excelsizes.js"></script>
     <script src="tools.js"></script>
+    <script src="claude.js"></script>
   </body>
 </html>

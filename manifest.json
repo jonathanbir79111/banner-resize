@@ -13,7 +13,10 @@
   "manifestVersion": 5,
   "requiredPermissions": {
     "localFileSystem": "request",
-    "clipboard": "readAndWrite"
+    "clipboard": "readAndWrite",
+    "network": {
+      "domains": ["https://api.anthropic.com", "https://generativelanguage.googleapis.com"]
+    }
   },
   "entrypoints": [
     {
