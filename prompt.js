@@ -111,7 +111,31 @@
     layerChecks.set(option.name, box);
   });
 
+  // 勾選狀態分兩組記：情境一、二（預設勾 on 的，連動圖層對照）；情境三（預設全不勾，有勾才寫進 prompt）
+  const checkStates = {
+    demo: new Map(LAYER_OPTIONS.map((option) => [option.name, Boolean(option.on)])),
+    nodemo: new Map(LAYER_OPTIONS.map((option) => [option.name, false])),
+  };
+  let checkGroup = "demo";
+  function useCheckGroup(group) {
+    if (group === checkGroup) {
+      return;
+    }
+    layerChecks.forEach((box, name) => checkStates[checkGroup].set(name, box.checked));
+    checkGroup = group;
+    layerChecks.forEach((box, name) => {
+      box.checked = Boolean(checkStates[group].get(name));
+    });
+  }
+  // 情境三勾的圖層（照勾選框順序）
+  function checkedLayerNames() {
+    return LAYER_OPTIONS.filter((option) => layerChecks.get(option.name).checked).map((option) => option.name);
+  }
+
   function syncLayerMapFromChecks() {
+    if (checkGroup !== "demo") {
+      return; // 情境三沒有圖層對照
+    }
     const existing = new Map();
     const others = [];
     String(layerMap.value || "")
@@ -335,7 +359,13 @@
     $("prompt-count-suffix").style.display = key === "extend" ? "" : "none";
     countInput.value = String(readCount()); // 情境一最少 1
     // 方案三沒有 Demo 圖，不用圖層對照
-    $("prompt-layer-fields").style.display = key === "extend" || key === "same" ? "" : "none";
+    // 圖層勾選：情境一、二、三都有；圖層對照只有情境一、二（情境三沒有 Demo 圖）
+    $("prompt-layer-fields").style.display = layout ? "none" : "";
+    useCheckGroup(key === "nodemo" ? "nodemo" : "demo");
+    $("prompt-layer-map-label").style.display = key === "nodemo" ? "none" : "";
+    layerMap.style.display = key === "nodemo" ? "none" : "";
+    $("prompt-layer-check-label").textContent =
+      key === "nodemo" ? "請勾選會出現的圖層（可不勾；有勾才會寫進 prompt，沒勾＝圖層照範本）：" : "請勾選會出現的圖層：";
     $("prompt-attach-hint").textContent = layout
       ? "送出時附上 版面.json（工具分頁「下載版面.json」）＋ 反黑圖（png）"
       : key === "nodemo"
@@ -568,27 +598,44 @@
   }
 
   // modules：[{ name, w, h }]；count：每個尺寸要產出幾個版型，0＝採用最相近模組的所有版型
+  // 排版邏輯跟情境一一樣（分配表、$KV 最小面積、主次、對稱），只是沒有 Demo 圖：圖層大小、寬高比以範本為準
   async function buildNoDemo(modules, count, fileName) {
     const n = modules.length;
     const list = moduleListLines(
       modules,
       (m) =>
-        count > 0
+        count > 1
           ? `"${m.w}x${m.h}_1"～"${m.w}x${m.h}_${count}"`
-          : `"${m.w}x${m.h}_1"、"${m.w}x${m.h}_2"…`,
-      (m) => `邊距 m = ${safeMargin(m.w, m.h)} px`,
+          : count === 1
+            ? `"${m.w}x${m.h}_1"`
+            : `"${m.w}x${m.h}_1"、"${m.w}x${m.h}_2"…（照採用的模組有幾個版型）`,
+      (m) => {
+        const margin = safeMargin(m.w, m.h);
+        return `邊距 m = ${margin} px；可用區域 = ${m.w - 2 * margin} x ${m.h - 2 * margin} px（所有圖層都要在裡面）；$KV 面積至少 ${Math.round(m.w * m.h * 0.35)} px²（畫布 35%）`;
+      },
     );
+    const layers = checkedLayerNames();
     return renderPromptTemplate(
       await promptTemplateText("nodemo"),
       {
         尺寸數: n,
         版型數量: count,
-        每個模組版型說明: count > 0 ? `${count} 個 layout` : "最相近模組的所有 layout",
+        每個模組版型說明: count > 0 ? `${count} 組 layout` : "最相近模組的所有 layout",
         模組清單: list.join("\n"),
+        圖層清單: layers.join("、"),
+        CTA置中組數: Math.ceil(Math.max(count, 1) * 0.7),
+        版型分配: count > 0 ? layoutPlanLines(modules, count).join("\n") : "",
         JSON範例: arraySkeleton(modules[0], n).join("\n"),
         下載檔名: downloadFileName(fileName),
       },
-      { 有指定數量: count > 0, 全部版型: count <= 0 },
+      {
+        有指定數量: count > 0,
+        全部版型: count <= 0,
+        多組: count > 1,
+        單組: count === 1,
+        有圖層: layers.length > 0,
+        無圖層: layers.length === 0,
+      },
     );
   }
 
@@ -891,7 +938,7 @@
       $("prompt-template-vars").textContent =
         `可以用的變數：${PROMPT_TEMPLATE_VARS[key].join("、")}　｜　` +
         (key === "nodemo"
-          ? "[有指定數量] 開頭的行：版型數量 > 0 才出現；[全部版型] 開頭的行：版型數量 = 0 才出現"
+          ? "[有指定數量]／[全部版型]：版型數量 > 0／= 0 才出現；[多組]／[單組]：版型數量 > 1／= 1 才出現；[有圖層]／[無圖層]：有勾／沒勾圖層才出現"
           : key === "extend"
             ? "[多組] 開頭的行：layout > 1 組才出現；[單組] 開頭的行：只有 1 組才出現"
             : "這個情境沒有條件行");

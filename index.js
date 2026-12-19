@@ -5865,6 +5865,10 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
   // 需要 PSD 的動作前呼叫：複本已關掉就重新開一份。pin＝會改到 PSD，之後不自動關
   async function ensureMasterOpen(pin) {
     let doc = isDocumentOpen(state.master) ? state.master : null;
+    // 背景用途（pin＝false，只是要擷取預覽）且 Resize 面板藏著：不開 PSD
+    if (!doc && !pin && !isApply && resizeViewHidden()) {
+      return null;
+    }
     if (!doc && !isApply) {
       const template = currentTemplate();
       if (template && template !== state.draft && template.source) {
@@ -8282,6 +8286,11 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
         renderElementPicker();
         renderPreview();
         setStatus(`預覽來源：${snapshot.name}`);
+        return;
+      }
+      if (!isApply && resizeViewHidden()) {
+        // Resize 面板藏著（在 Prompt模板／工具分頁）：先不在背景開 PSD，切回 Resize 面板時再做
+        state.deferredRefresh = { force: Boolean(force) || Boolean(state.deferredRefresh && state.deferredRefresh.force) };
         return;
       }
       master = await ensureMasterOpen(false);
@@ -11004,7 +11013,11 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
   document.querySelectorAll('[data-main-tab="resize"]').forEach((button) => {
     button.addEventListener("click", () =>
       setTimeout(() => {
-        if (state.previewCache) {
+        const deferred = state.deferredRefresh;
+        state.deferredRefresh = null;
+        if (deferred) {
+          refreshPreview(deferred.force);
+        } else if (state.previewCache) {
           layoutPreview();
         }
       }, 0),

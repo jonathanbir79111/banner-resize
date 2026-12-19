@@ -166,14 +166,33 @@
     setStatus();
   }
 
+  // 擷取整段失敗（例如剛做完大動作，Photoshop 還在忙）：等一下再試一次；還是失敗就把原因顯示在檔名那一行，
+  // 不往外丟（不然圖層都排好了卻跳「失敗」，預覽也只剩外框）
+  async function captureWithRetry(ids) {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        await capture(ids);
+        return;
+      } catch (error) {
+        if (attempt === 0) {
+          await new Promise((resolve) => setTimeout(resolve, 400));
+          refreshLayers();
+          continue;
+        }
+        view.captureNote = `預覽擷取失敗（圖層已經套用）：${describeModalError(error)}`;
+        setStatus();
+      }
+    }
+  }
+
   // Photoshop 改完後：重讀圖層 → 擷取（給 ids 只擷取這些；"all"＝全部；不給＝不擷取）→ 重畫
   async function reload(captureIds) {
     refreshLayers();
     if (captureIds === "all") {
       view.images = {};
-      await capture();
+      await captureWithRetry();
     } else if (captureIds && captureIds.length) {
-      await capture(captureIds);
+      await captureWithRetry(captureIds);
     }
     refreshLayers();
     fillLayerPicker();
@@ -198,7 +217,8 @@
     } catch (error) {
       await app.showAlert(`${label}失敗：${describeModalError(error)}`);
       try {
-        await reload();
+        view.imgCache = {};
+        await reload("all"); // 做到一半的改動也要重新擷取，預覽才不會只剩外框
       } catch (_error) {
         // 重讀失敗就算了
       }
