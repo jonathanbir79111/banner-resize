@@ -32,7 +32,13 @@ const PROMPT_TEMPLATE_VARS = {
     "{{JSON範例}}",
     "{{下載檔名}}",
   ],
-  same: ["{{模組名稱}}", "{{Demo寬}}", "{{Demo高}}", "{{圖層對照}}", "{{下載檔名}}"],
+  same: [
+    "{{模組名稱}}",
+    "{{Demo寬}}",
+    "{{Demo高}}",
+    "{{圖層對照}}",
+    "{{下載檔名}}",
+  ],
   nodemo: [
     "{{尺寸數}}",
     "{{版型數量}}",
@@ -44,7 +50,14 @@ const PROMPT_TEMPLATE_VARS = {
     "{{JSON範例}}",
     "{{下載檔名}}",
   ],
-  layout: ["{{原寬}}", "{{原高}}", "{{新寬}}", "{{新高}}", "{{圖層說明}}", "{{版面規則}}"],
+  layout: [
+    "{{原寬}}",
+    "{{原高}}",
+    "{{新寬}}",
+    "{{新高}}",
+    "{{圖層說明}}",
+    "{{版面規則}}",
+  ],
 };
 
 const DEFAULT_PROMPT_TEMPLATES = {
@@ -364,7 +377,9 @@ function renderPromptTemplate(text, vars, flags) {
   return lines
     .join("\n")
     .replace(/\{\{([^{}]+)\}\}/g, (all, name) =>
-      Object.prototype.hasOwnProperty.call(vars || {}, name) ? String(vars[name]) : all,
+      Object.prototype.hasOwnProperty.call(vars || {}, name)
+        ? String(vars[name])
+        : all,
     );
 }
 
@@ -380,7 +395,9 @@ async function loadPromptTemplates(force) {
   try {
     await ensureModuleStore();
     if (moduleStore.folder) {
-      const entry = await moduleStore.folder.getEntry(PROMPT_TEMPLATE_FILE_NAME);
+      const entry = await moduleStore.folder.getEntry(
+        PROMPT_TEMPLATE_FILE_NAME,
+      );
       if (entry && entry.isFile) {
         const raw = JSON.parse(await entry.read({ format: formats.utf8 }));
         PROMPT_TEMPLATE_KEYS.forEach(({ key }) => {
@@ -410,7 +427,11 @@ async function savePromptTemplates(texts) {
   const out = {};
   PROMPT_TEMPLATE_KEYS.forEach(({ key }) => {
     const text = texts[key];
-    if (typeof text === "string" && text.trim() && text !== DEFAULT_PROMPT_TEMPLATES[key]) {
+    if (
+      typeof text === "string" &&
+      text.trim() &&
+      text !== DEFAULT_PROMPT_TEMPLATES[key]
+    ) {
       out[key] = text;
     }
   });
@@ -422,7 +443,9 @@ async function savePromptTemplates(texts) {
     entry = null;
   }
   if (!entry) {
-    entry = await moduleStore.folder.createFile(PROMPT_TEMPLATE_FILE_NAME, { overwrite: true });
+    entry = await moduleStore.folder.createFile(PROMPT_TEMPLATE_FILE_NAME, {
+      overwrite: true,
+    });
   }
   await entry.write(content, { format: formats.utf8 });
   customPromptTemplates = out;

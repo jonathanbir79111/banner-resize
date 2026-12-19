@@ -594,18 +594,24 @@ function canSearchChildren(layer) {
 function canonicalizeLayerKeys(elements, template) {
   const preferred = [];
   const fallback = [];
-  ((template && template.values && template.values.variants) || []).forEach((variant) => {
-    Object.keys(variant.elements || {}).forEach((name) => {
-      const spec = variant.elements[name];
-      const list = spec && spec.hidden && !(Number(spec.heightPercent) > 0) ? fallback : preferred;
-      if (!list.includes(name)) {
-        list.push(name);
-      }
-    });
-  });
+  ((template && template.values && template.values.variants) || []).forEach(
+    (variant) => {
+      Object.keys(variant.elements || {}).forEach((name) => {
+        const spec = variant.elements[name];
+        const list =
+          spec && spec.hidden && !(Number(spec.heightPercent) > 0)
+            ? fallback
+            : preferred;
+        if (!list.includes(name)) {
+          list.push(name);
+        }
+      });
+    },
+  );
   const out = {};
   Object.keys(elements).forEach((name) => {
-    const target = matchLayerName(preferred, name) || matchLayerName(fallback, name) || name;
+    const target =
+      matchLayerName(preferred, name) || matchLayerName(fallback, name) || name;
     out[target] = elements[name];
   });
   return out;
@@ -649,7 +655,9 @@ function longLayerNameOf(name) {
 // name 是不是 names 裡某個圖層的長版（$KV_L，而且 $KV 也在）
 function isLongLayerName(name, names) {
   const m = /^(.*)_L$/i.exec(String(name || ""));
-  return Boolean(m && m[1] && (names || []).some((item) => sameLayerName(item, m[1])));
+  return Boolean(
+    m && m[1] && (names || []).some((item) => sameLayerName(item, m[1])),
+  );
 }
 
 // 這個畫布要不要用長版
@@ -1248,8 +1256,21 @@ async function createBannerCanvasFromMaster(
   return newDoc;
 }
 
-const MCD_SMART_LAYER_NAMES = ["$BG", "$Prod", "$Headline", "$Logo", "$Thumb", "$CTA"];
-const MCD_POSITION_ELEMENT_NAMES = ["$Logo", "$Headline", "$Prod", "$Thumb", "$CTA"];
+const MCD_SMART_LAYER_NAMES = [
+  "$BG",
+  "$Prod",
+  "$Headline",
+  "$Logo",
+  "$Thumb",
+  "$CTA",
+];
+const MCD_POSITION_ELEMENT_NAMES = [
+  "$Logo",
+  "$Headline",
+  "$Prod",
+  "$Thumb",
+  "$CTA",
+];
 // 面板可選取的圖層；$BG 沒有設定值時自動 cover 鋪滿，拖拉或縮放後才記錄數值
 const EDITABLE_ELEMENT_NAMES = [...MCD_POSITION_ELEMENT_NAMES, "$BG"];
 const SPEC_KEYS = ["leftPercent", "topPercent", "widthPercent"];
@@ -1462,9 +1483,16 @@ function normalizeElements(raw) {
     // 不能補成預設位置（會變成畫面上多一個顯示中的 Logo）
     if (
       !(raw && raw[name]) &&
-      Object.keys(raw || {}).some((key) => key !== name && sameLayerName(key, name))
+      Object.keys(raw || {}).some(
+        (key) => key !== name && sameLayerName(key, name),
+      )
     ) {
-      out[name] = { leftPercent: 0, topPercent: 0, widthPercent: 10, hidden: true };
+      out[name] = {
+        leftPercent: 0,
+        topPercent: 0,
+        widthPercent: 10,
+        hidden: true,
+      };
       continue;
     }
     const src = raw && raw[name] ? raw[name] : {};
@@ -1536,7 +1564,9 @@ const DEFAULT_STACK_RANK = 3;
 
 function layerStackRank(name) {
   const base = String(name || "").replace(/\d+$/, "");
-  const key = Object.keys(LAYER_STACK_RANK).find((item) => sameLayerName(item, base));
+  const key = Object.keys(LAYER_STACK_RANK).find((item) =>
+    sameLayerName(item, base),
+  );
   return key ? LAYER_STACK_RANK[key] : DEFAULT_STACK_RANK;
 }
 
@@ -1548,7 +1578,10 @@ function defaultLayerOrder(names, masterOrder = []) {
   };
   return names
     .slice()
-    .sort((a, b) => layerStackRank(a) - layerStackRank(b) || position(a) - position(b));
+    .sort(
+      (a, b) =>
+        layerStackRank(a) - layerStackRank(b) || position(a) - position(b),
+    );
 }
 
 // 同一類只會出現一個的圖層：編號的（$Headline2…）跟沒編號的（$Headline）同時顯示時一定在不同位置、不會碰到。
@@ -1676,7 +1709,9 @@ const DEFAULT_FIT_BY_NAME = {
 
 function defaultFitFor(name) {
   const base = String(name || "").replace(/\d+$/, "");
-  const key = Object.keys(DEFAULT_FIT_BY_NAME).find((item) => sameLayerName(item, base));
+  const key = Object.keys(DEFAULT_FIT_BY_NAME).find((item) =>
+    sameLayerName(item, base),
+  );
   return key ? DEFAULT_FIT_BY_NAME[key] : "contain";
 }
 
@@ -1773,12 +1808,19 @@ function normalizeLayerOrder(raw) {
   const names = new Set(raw);
   const valid =
     names.size === raw.length &&
-    MCD_POSITION_ELEMENT_NAMES.every((name) => raw.some((item) => sameLayerName(item, name)));
+    MCD_POSITION_ELEMENT_NAMES.every((name) =>
+      raw.some((item) => sameLayerName(item, name)),
+    );
   return valid ? raw.slice() : null;
 }
 
 function normalizeSavedDefault(raw) {
-  if (!raw || typeof raw !== "object" || !raw.elements || typeof raw.elements !== "object") {
+  if (
+    !raw ||
+    typeof raw !== "object" ||
+    !raw.elements ||
+    typeof raw.elements !== "object"
+  ) {
     return null;
   }
   const out = { elements: normalizeElements(raw.elements) };
@@ -1908,7 +1950,8 @@ function pxSpecToPercent(spec, canvasW, canvasH) {
   }
   const { x, y, width, height, ...rest } = spec;
   const out = { ...rest };
-  const pct = (value, total) => Math.round((Number(value) / total) * 10000) / 100;
+  const pct = (value, total) =>
+    Math.round((Number(value) / total) * 10000) / 100;
   if (out.leftPercent == null && Number.isFinite(Number(x))) {
     out.leftPercent = pct(x, canvasW);
   }
@@ -1942,17 +1985,29 @@ function templatesFromImportedJson(data) {
     }
     const values = raw.values;
     const name = String(raw.name || "").trim();
-    if (!name || !values || !Array.isArray(values.variants) || !values.variants.length) {
+    if (
+      !name ||
+      !values ||
+      !Array.isArray(values.variants) ||
+      !values.variants.length
+    ) {
       continue;
     }
     const variants = values.variants
-      .filter((variant) => variant && variant.elements && typeof variant.elements === "object")
+      .filter(
+        (variant) =>
+          variant && variant.elements && typeof variant.elements === "object",
+      )
       .map((variant) => {
         const canvasW = Number(variant.width) || Number(values.width) || 0;
         const canvasH = Number(variant.height) || Number(values.height) || 0;
         const elements = {};
         Object.keys(variant.elements).forEach((layerName) => {
-          const spec = pxSpecToPercent(variant.elements[layerName], canvasW, canvasH);
+          const spec = pxSpecToPercent(
+            variant.elements[layerName],
+            canvasW,
+            canvasH,
+          );
           // 匯入時不管 JSON 寫什麼 fit，一律依圖層名稱的預設（DEFAULT_FIT_BY_NAME），需要時再到面板改；
           // $BG 本來就自動滿版
           if (spec && typeof spec === "object") {
@@ -1963,8 +2018,15 @@ function templatesFromImportedJson(data) {
         hideOverlappingDuplicates(elements); // 例如 AI 把 $Headline2 疊在 $Headline 上
         for (const fixed of MCD_POSITION_ELEMENT_NAMES) {
           // 已有只差大小寫的同名圖層（例如 JSON 寫 $Logo）就不補 $LOGO，免得兩個名稱對到同一個 PSD 圖層
-          if (!Object.keys(elements).some((name) => sameLayerName(name, fixed))) {
-            elements[fixed] = { leftPercent: 0, topPercent: 0, widthPercent: 10, hidden: true };
+          if (
+            !Object.keys(elements).some((name) => sameLayerName(name, fixed))
+          ) {
+            elements[fixed] = {
+              leftPercent: 0,
+              topPercent: 0,
+              widthPercent: 10,
+              hidden: true,
+            };
           }
         }
         // 匯入的數值就是這個樣板的預設值：「還原預設值」回到 JSON 的位置，
@@ -1981,7 +2043,11 @@ function templatesFromImportedJson(data) {
       continue;
     }
     const { source: _source, builtin: _builtin, ...rest } = raw;
-    const template = normalizeTemplate({ ...rest, name, values: { ...values, variants } });
+    const template = normalizeTemplate({
+      ...rest,
+      name,
+      values: { ...values, variants },
+    });
     if (template) {
       out.push(template);
     }
@@ -2237,12 +2303,14 @@ function serializeModuleFile() {
   return JSON.stringify(
     moduleFileContent(),
     function (_key, value) {
-      const record = value && typeof value === "object" ? SNAPPED_FRAMES.get(value) : null;
+      const record =
+        value && typeof value === "object" ? SNAPPED_FRAMES.get(value) : null;
       if (!record) {
         return value;
       }
       const untouched = Object.keys(record.after).every(
-        (key) => Math.abs((Number(value[key]) || 0) - record.after[key]) <= 0.0001,
+        (key) =>
+          Math.abs((Number(value[key]) || 0) - record.after[key]) <= 0.0001,
       );
       if (!untouched) {
         return value;
@@ -2285,10 +2353,7 @@ function normalizeReference(raw) {
   // 舊資料用舊名稱（$LOGO、$SM…）存的寬度，對到新名稱
   const widthOf = (name) =>
     widths ? Number(widths[matchLayerName(Object.keys(widths), name)]) : NaN;
-  if (
-    widths &&
-    MCD_POSITION_ELEMENT_NAMES.every((name) => widthOf(name) > 0)
-  ) {
+  if (widths && MCD_POSITION_ELEMENT_NAMES.every((name) => widthOf(name) > 0)) {
     out.widths = {};
     MCD_POSITION_ELEMENT_NAMES.forEach((name) => {
       out.widths[name] = widthOf(name);
@@ -2456,7 +2521,9 @@ async function downloadTemplateReference({ pinnedOnly = false } = {}) {
   if (pinnedOnly) {
     const reference = buildTemplateReference({ pinnedOnly: true });
     if (!reference.templates.length) {
-      throw new Error("還沒有固定模組：請先在「編輯」把排得好的模組勾成固定模組，再下載。");
+      throw new Error(
+        "還沒有固定模組：請先在「編輯」把排得好的模組勾成固定模組，再下載。",
+      );
     }
     reference.說明 =
       "人工排好的固定模組版面，當排版結構的範本（px，相對於各版型畫布；$BG 一律滿版不列出；hidden 表示該版型隱藏這個圖層）。";
@@ -2475,7 +2542,9 @@ async function downloadTemplateReference({ pinnedOnly = false } = {}) {
   if (text === null) {
     const reference = buildTemplateReference();
     if (!reference.templates.length) {
-      throw new Error("存取資料夾裡沒有 template_reference.json，module.json 也沒有可用的 Resize 樣板。");
+      throw new Error(
+        "存取資料夾裡沒有 template_reference.json，module.json 也沒有可用的 Resize 樣板。",
+      );
     }
     text = JSON.stringify(reference, null, 2);
     generated = true;
@@ -2566,7 +2635,9 @@ const PENDING_SIZE_TOLERANCE_PX = 2;
 function readPendingExcelSizes() {
   try {
     const saved = JSON.parse(localStorage.getItem(PENDING_EXCEL_SIZES_KEY));
-    return Array.isArray(saved) ? saved.filter((s) => s && s.w > 0 && s.h > 0) : [];
+    return Array.isArray(saved)
+      ? saved.filter((s) => s && s.w > 0 && s.h > 0)
+      : [];
   } catch (_error) {
     return [];
   }
@@ -2582,12 +2653,16 @@ function writePendingExcelSizes(list) {
 
 // 模組的尺寸：名稱開頭「寬x高」優先，沒有就用模組的寬高
 function templateSizeOf(template) {
-  const m = /^\s*(\d{2,5})\s*[xX×*＊✕]\s*(\d{2,5})/.exec(String((template && template.name) || ""));
+  const m = /^\s*(\d{2,5})\s*[xX×*＊✕]\s*(\d{2,5})/.exec(
+    String((template && template.name) || ""),
+  );
   if (m) {
     return { w: parseInt(m[1], 10), h: parseInt(m[2], 10) };
   }
   const values = (template && template.values) || {};
-  return values.width > 0 && values.height > 0 ? { w: values.width, h: values.height } : null;
+  return values.width > 0 && values.height > 0
+    ? { w: values.width, h: values.height }
+    : null;
 }
 
 // 從 list（剛匯入的模組）挑出尺寸符合待新增尺寸的，符合的尺寸從待新增清單拿掉；回傳挑到的模組
@@ -2751,7 +2826,11 @@ async function createMcdDocumentFromMaster(
       sourceLayers,
     );
     const masterNames = fromMaster
-      .map((layer) => Object.keys(sourceLayers).find((key) => sourceLayers[key].id === layer.id))
+      .map((layer) =>
+        Object.keys(sourceLayers).find(
+          (key) => sourceLayers[key].id === layer.id,
+        ),
+      )
       .filter(Boolean);
     const names = Object.keys(sourceLayers).filter((key) => key !== "$BG");
     bottomToTop = ["$BG", ...defaultLayerOrder(names, masterNames)]
@@ -2813,7 +2892,11 @@ async function layoutInFrame(layer, frame, spec, name, overflow = null) {
     await scaleLayerXY(layer, scaleX, scaleY);
     // 群組裡的文字不要跟著變形：反向縮回來，改成等比縮放（倍率取寬高較小的那個），位置照比例
     if (isTextLayer(layer)) {
-      await scaleLayerXY(layer, Math.min(scaleX, scaleY) / scaleX, Math.min(scaleX, scaleY) / scaleY);
+      await scaleLayerXY(
+        layer,
+        Math.min(scaleX, scaleY) / scaleX,
+        Math.min(scaleX, scaleY) / scaleY,
+      );
     } else if (canSearchChildren(layer)) {
       const uniform = Math.min(scaleX, scaleY);
       for (const text of collectTextLayers(layer)) {
@@ -2835,8 +2918,10 @@ async function layoutInFrame(layer, frame, spec, name, overflow = null) {
     await addRectMask(layer, {
       left: frame.left + (canvasW * spec.leftPercent) / 100,
       top: frame.top + (canvasH * spec.topPercent) / 100,
-      right: frame.left + (canvasW * (spec.leftPercent + spec.widthPercent)) / 100,
-      bottom: frame.top + (canvasH * (spec.topPercent + spec.heightPercent)) / 100,
+      right:
+        frame.left + (canvasW * (spec.leftPercent + spec.widthPercent)) / 100,
+      bottom:
+        frame.top + (canvasH * (spec.topPercent + spec.heightPercent)) / 100,
     });
   }
   // 最後以圖層中心旋轉（跟預覽一樣）
@@ -2896,7 +2981,13 @@ async function rotateLayer(layer, degrees) {
   );
 }
 
-async function applyResizeVariantLayout(doc, variant, canvasW, canvasH, options = {}) {
+async function applyResizeVariantLayout(
+  doc,
+  variant,
+  canvasW,
+  canvasH,
+  options = {},
+) {
   const names = withExtraNames(MCD_SMART_LAYER_NAMES, dollarLayerNames(doc));
   // PSD 有哪些 $ 圖層就排哪些（不要求六個都有）
   const layers = requireMcdSmartLayers(doc, [], names);
@@ -2905,7 +2996,9 @@ async function applyResizeVariantLayout(doc, variant, canvasW, canvasH, options 
     if (variant.elements[name]) {
       return variant.elements[name];
     }
-    const key = Object.keys(variant.elements).find((item) => sameLayerName(item, name));
+    const key = Object.keys(variant.elements).find((item) =>
+      sameLayerName(item, name),
+    );
     return key ? variant.elements[key] : null;
   };
 
@@ -3310,9 +3403,23 @@ function pastelHex(hue) {
   const x = c * (1 - Math.abs(((h / 60) % 2) - 1));
   const m = l - c / 2;
   const [r, g, b] =
-    h < 60 ? [c, x, 0] : h < 120 ? [x, c, 0] : h < 180 ? [0, c, x] : h < 240 ? [0, x, c] : h < 300 ? [x, 0, c] : [c, 0, x];
+    h < 60
+      ? [c, x, 0]
+      : h < 120
+        ? [x, c, 0]
+        : h < 180
+          ? [0, c, x]
+          : h < 240
+            ? [0, x, c]
+            : h < 300
+              ? [x, 0, c]
+              : [c, 0, x];
   return [r, g, b]
-    .map((v) => Math.round((v + m) * 255).toString(16).padStart(2, "0"))
+    .map((v) =>
+      Math.round((v + m) * 255)
+        .toString(16)
+        .padStart(2, "0"),
+    )
     .join("")
     .toUpperCase();
 }
@@ -3345,7 +3452,11 @@ function buildColorsFor(names) {
     }
   });
   const gap = (h) =>
-    used.length ? Math.min(...used.map((u) => Math.min(Math.abs(h - u), 360 - Math.abs(h - u)))) : 360;
+    used.length
+      ? Math.min(
+          ...used.map((u) => Math.min(Math.abs(h - u), 360 - Math.abs(h - u))),
+        )
+      : 360;
   names.forEach((name) => {
     if (hues[name] != null) {
       return;
@@ -3390,20 +3501,39 @@ async function fillSelectionRect(rect, hex) {
   };
   const first = await playSync([
     select,
-    { _obj: "set", _target: [{ _ref: "color", _property: "foregroundColor" }], to: rgb },
-    { _obj: "fill", using: { _enum: "fillContents", _value: "foregroundColor" }, ...common },
+    {
+      _obj: "set",
+      _target: [{ _ref: "color", _property: "foregroundColor" }],
+      to: rgb,
+    },
+    {
+      _obj: "fill",
+      using: { _enum: "fillContents", _value: "foregroundColor" },
+      ...common,
+    },
   ]);
   if (batchPlayFailed(first)) {
     await playSync([
       select,
-      { _obj: "fill", using: { _enum: "fillContents", _value: "color" }, color: rgb, ...common },
+      {
+        _obj: "fill",
+        using: { _enum: "fillContents", _value: "color" },
+        color: rgb,
+        ...common,
+      },
     ]);
   }
   await playSync([deselect]);
 }
 
 async function makeNamedPixelLayer(name) {
-  await playSync([{ _obj: "make", _target: [{ _ref: "layer" }], using: { _obj: "layer", name } }]);
+  await playSync([
+    {
+      _obj: "make",
+      _target: [{ _ref: "layer" }],
+      using: { _obj: "layer", name },
+    },
+  ]);
 }
 
 // 新文件：createDocument 沒回傳時（部分版本）改用 batchPlay 建立，再拿作用中的文件
@@ -3454,7 +3584,10 @@ async function labelRectLayer(doc, rectLayer, rect, name) {
   let text = null;
   const before = allLayerIdsIn(doc);
   try {
-    const fontSize = Math.max(Math.min(rect.height * 0.35, rect.width / (label.length * 0.7), 72), 4);
+    const fontSize = Math.max(
+      Math.min(rect.height * 0.35, rect.width / (label.length * 0.7), 72),
+      4,
+    );
     text = await doc.createTextLayer({
       contents: label,
       fontSize,
@@ -3479,7 +3612,10 @@ async function labelRectLayer(doc, rectLayer, rect, name) {
       const b = text.bounds;
       const cx = (unitNumber(b.left) + unitNumber(b.right)) / 2;
       const cy = (unitNumber(b.top) + unitNumber(b.bottom)) / 2;
-      await text.translate(rect.left + rect.width / 2 - cx, rect.top + rect.height / 2 - cy);
+      await text.translate(
+        rect.left + rect.width / 2 - cx,
+        rect.top + rect.height / 2 - cy,
+      );
     } catch (_error) {
       // 置中失敗就留在原位
     }
@@ -3497,7 +3633,8 @@ async function labelRectLayer(doc, rectLayer, rect, name) {
       // 合併失敗
     }
     const left = findLayerWhere(doc, (item) => item.id === textId);
-    merged = !left && Boolean(findLayerWhere(doc, (item) => item.id === rectId));
+    merged =
+      !left && Boolean(findLayerWhere(doc, (item) => item.id === rectId));
     if (left) {
       try {
         await left.delete();
@@ -3512,7 +3649,8 @@ async function labelRectLayer(doc, rectLayer, rect, name) {
   }
   // 色塊（或合併後的圖層）改成 $ 名稱
   const target =
-    findLayerWhere(doc, (item) => item.id === rectId) || (doc.activeLayers && doc.activeLayers[0]);
+    findLayerWhere(doc, (item) => item.id === rectId) ||
+    (doc.activeLayers && doc.activeLayers[0]);
   if (target && target.name !== name) {
     target.name = name;
   }
@@ -3529,12 +3667,18 @@ async function buildMasterPsdFromJson(template, file) {
     doc = await createBlankDocument(W, H, stripExtension(file.name));
     app.activeDocument = doc;
     await makeNamedPixelLayer("$BG");
-    await fillSelectionRect({ left: 0, top: 0, width: W, height: H }, BUILD_BG_HEX);
+    await fillSelectionRect(
+      { left: 0, top: 0, width: W, height: H },
+      BUILD_BG_HEX,
+    );
     // 第一輪：每個圖層一塊色塊（名稱先不帶 $，免得群組前就被當成 $ 圖層）
     const rects = {};
     Object.keys(specs).forEach((name) => {
       const spec = specs[name];
-      const width = Math.max(Math.round((Number(spec.widthPercent) / 100) * W), 4);
+      const width = Math.max(
+        Math.round((Number(spec.widthPercent) / 100) * W),
+        4,
+      );
       const height =
         Number(spec.heightPercent) > 0
           ? Math.max(Math.round((Number(spec.heightPercent) / 100) * H), 4)
@@ -3548,7 +3692,8 @@ async function buildMasterPsdFromJson(template, file) {
     });
     // 圖層上下順序：面積大的在下面（主視覺 $KV 最底），小的（Logo、文字、標章）疊在上面，才不會被大色塊蓋住
     const names = Object.keys(specs).sort(
-      (a, b) => rects[b].width * rects[b].height - rects[a].width * rects[a].height,
+      (a, b) =>
+        rects[b].width * rects[b].height - rects[a].width * rects[a].height,
     );
     const colors = buildColorsFor(names);
     const rectLayers = {};
@@ -3570,7 +3715,9 @@ async function buildMasterPsdFromJson(template, file) {
       }
     }
     if (unlabeled.length) {
-      console.warn(`依 JSON 產生 PSD：這些圖層沒寫上名稱 ${unlabeled.join("、")}`);
+      console.warn(
+        `依 JSON 產生 PSD：這些圖層沒寫上名稱 ${unlabeled.join("、")}`,
+      );
     }
     await doc.saveAs.psd(file);
   }, "依 JSON 產生 PSD");
@@ -3732,7 +3879,12 @@ function layerFrameIn(doc, layer, name) {
   const container = getMcdSourceContainer(doc, [], dollarLayerNames(doc));
   const frame =
     container === doc
-      ? { left: 0, top: 0, right: unitNumber(doc.width), bottom: unitNumber(doc.height) }
+      ? {
+          left: 0,
+          top: 0,
+          right: unitNumber(doc.width),
+          bottom: unitNumber(doc.height),
+        }
       : readLayerBounds(container);
   const width = Math.max(frame.right - frame.left, 1);
   const height = Math.max(frame.bottom - frame.top, 1);
@@ -3771,7 +3923,9 @@ function planDuplicateDollarLayers(doc) {
     if (list.length < 2) {
       return;
     }
-    const position = new Map(list.map((layer) => [layer, readLayerBounds(layer)]));
+    const position = new Map(
+      list.map((layer) => [layer, readLayerBounds(layer)]),
+    );
     list.sort(
       (a, b) =>
         position.get(a).top - position.get(b).top ||
@@ -3882,8 +4036,11 @@ function canvasOverflowOf(doc, layer) {
       right: Math.max(0, b.right - docW) / w,
       bottom: Math.max(0, b.bottom - docH) / h,
     };
-    const any = overflow.left + overflow.top + overflow.right + overflow.bottom > 0;
-    const sane = overflow.left + overflow.right < 0.9 && overflow.top + overflow.bottom < 0.9;
+    const any =
+      overflow.left + overflow.top + overflow.right + overflow.bottom > 0;
+    const sane =
+      overflow.left + overflow.right < 0.9 &&
+      overflow.top + overflow.bottom < 0.9;
     return any && sane ? overflow : null;
   } catch (_error) {
     return null;
@@ -3899,13 +4056,23 @@ function visibleBoxOf(box, overflow) {
   const height = Math.max(box.height * (1 - overflow.top - overflow.bottom), 1);
   const left = box.left + box.width * overflow.left;
   const top = box.top + box.height * overflow.top;
-  return { left, top, right: left + width, bottom: top + height, width, height };
+  return {
+    left,
+    top,
+    right: left + width,
+    bottom: top + height,
+    width,
+    height,
+  };
 }
 
 // 產出的文件裡，「psd調黑」的圖層點陣化（含圖層樣式）：只剩黑色像素，打開 PSD 也看不到原圖
 // （真實素材複本維持可以「psd原色」還原，只有產出的檔案是永久全黑）。需在 modal 內
 async function rasterizeBlackedOutLayers(newDoc, source) {
-  if (typeof activeRealMaterial !== "function" || source !== activeRealMaterial()) {
+  if (
+    typeof activeRealMaterial !== "function" ||
+    source !== activeRealMaterial()
+  ) {
     return;
   }
   const blackedNames = [];
@@ -3922,7 +4089,9 @@ async function rasterizeBlackedOutLayers(newDoc, source) {
   const isBlacked = (name) => {
     const base = String(name).replace(/ copy( \d+)?$/, "");
     return blackedNames.some(
-      (blacked) => sameLayerName(base, blacked) || sameLayerName(base.replace(/\d+$/, ""), blacked),
+      (blacked) =>
+        sameLayerName(base, blacked) ||
+        sameLayerName(base.replace(/\d+$/, ""), blacked),
     );
   };
   const targets = [];
@@ -3942,7 +4111,9 @@ async function rasterizeBlackedOutLayers(newDoc, source) {
         [
           {
             _obj: "rasterizeLayer",
-            _target: [{ _ref: "layer", _enum: "ordinal", _value: "targetEnum" }],
+            _target: [
+              { _ref: "layer", _enum: "ordinal", _value: "targetEnum" },
+            ],
             what: { _enum: "rasterizeItem", _value: what },
             _options: { dialogOptions: "dontDisplay" },
           },
@@ -4037,7 +4208,9 @@ async function generateResizeDocuments(master, values, only, options = {}) {
     try {
       const formats = options.formats || {};
       const savePsd = formats.psd !== false; // 沒指定時照舊存 PSD
-      const file = savePsd ? await folder.createFile(fileName, { overwrite: true }) : null;
+      const file = savePsd
+        ? await folder.createFile(fileName, { overwrite: true })
+        : null;
       await runModal(async () => {
         const newDoc = await buildResizeVariantDocument(
           master,
@@ -4373,7 +4546,12 @@ function getPreviewCache(
   )
     .then((cache) => {
       // 有圖層沒擷取到（例如擷取途中被跳窗打斷）：這次的結果不留快取，下次重新擷取，不會一直沿用缺圖的預覽
-      if (cache && cache.failed && cache.failed.length && previewCacheByMaster.get(key) === pending) {
+      if (
+        cache &&
+        cache.failed &&
+        cache.failed.length &&
+        previewCacheByMaster.get(key) === pending
+      ) {
         previewCacheByMaster.delete(key);
       }
       return cache;
@@ -4647,10 +4825,16 @@ function missingRealLayers(names, only) {
           ) {
             return;
           }
-          const info = missing[name] || (missing[name] = { count: 0, width: 0, height: 0 });
+          const info =
+            missing[name] ||
+            (missing[name] = { count: 0, width: 0, height: 0 });
           info.count += 1;
-          const w = Math.round(((Number(spec.widthPercent) || 0) / 100) * canvasW);
-          const h = Math.round(((Number(spec.heightPercent) || 0) / 100) * canvasH);
+          const w = Math.round(
+            ((Number(spec.widthPercent) || 0) / 100) * canvasW,
+          );
+          const h = Math.round(
+            ((Number(spec.heightPercent) || 0) / 100) * canvasH,
+          );
           if (w * Math.max(h, 1) > info.width * Math.max(info.height, 1)) {
             info.width = w;
             info.height = h;
@@ -4665,7 +4849,9 @@ function describeMissingSize(info) {
   if (!info.width) {
     return "";
   }
-  return info.height ? `寬:${info.width}px；高:${info.height}px` : `寬:${info.width}px`;
+  return info.height
+    ? `寬:${info.width}px；高:${info.height}px`
+    : `寬:${info.width}px`;
 }
 
 // 跳窗列出缺少的圖層，每個可以選一個檔案（png／jpg／psd…）；按「套用」回傳 { 名稱: 檔案 }，略過回傳 null。
@@ -4681,7 +4867,8 @@ async function askMissingLayerFiles(missing, options = {}) {
   const skipButton = document.getElementById("btn-missing-layers-skip");
   const applyButton = document.getElementById("btn-missing-layers-apply");
   if (textNode) {
-    textNode.textContent = options.text || "真實素材缺少以下圖層，請上傳缺少的圖層";
+    textNode.textContent =
+      options.text || "真實素材缺少以下圖層，請上傳缺少的圖層";
   }
   if (skipButton) {
     skipButton.textContent = options.skip || "略過";
@@ -4711,7 +4898,17 @@ async function askMissingLayerFiles(missing, options = {}) {
     button.addEventListener("click", async () => {
       try {
         const file = await localFileSystem.getFileForOpening({
-          types: ["png", "jpg", "jpeg", "psd", "psb", "webp", "gif", "tif", "tiff"],
+          types: [
+            "png",
+            "jpg",
+            "jpeg",
+            "psd",
+            "psb",
+            "webp",
+            "gif",
+            "tif",
+            "tiff",
+          ],
         });
         if (file) {
           chosen[name] = file;
@@ -4766,11 +4963,17 @@ async function placeFileAsLayer(doc, file) {
     );
     if (tops.length > 1 || !isSmartObject(tops[0])) {
       await action.batchPlay(
-        [{ _obj: "newPlacedLayer", _options: { dialogOptions: "dontDisplay" } }],
+        [
+          {
+            _obj: "newPlacedLayer",
+            _options: { dialogOptions: "dontDisplay" },
+          },
+        ],
         { synchronousExecution: true },
       );
     }
-    const packed = (src.activeLayers && src.activeLayers[0]) || listLayers(src)[0];
+    const packed =
+      (src.activeLayers && src.activeLayers[0]) || listLayers(src)[0];
     await packed.duplicate(doc);
   } catch (error) {
     reason = reason || describeModalError(error);
@@ -4817,9 +5020,10 @@ async function placeMissingLayers(doc, files, missing, replace = false) {
         const info = missing[name] || {};
         if (info.width > 0) {
           const box = boundsBox(layer);
-          const scale = info.height > 0
-            ? Math.min(info.width / box.width, info.height / box.height)
-            : info.width / box.width;
+          const scale =
+            info.height > 0
+              ? Math.min(info.width / box.width, info.height / box.height)
+              : info.width / box.width;
           if (Number.isFinite(scale) && Math.abs(scale - 1) > 0.01) {
             await scaleLayerUniform(layer, Math.max(scale, 0.01));
           }
@@ -4827,7 +5031,12 @@ async function placeMissingLayers(doc, files, missing, replace = false) {
         // 置中在 $ 圖層所在的範圍（工作區域或整份文件）
         const frame =
           container === doc
-            ? { left: 0, top: 0, right: unitNumber(doc.width), bottom: unitNumber(doc.height) }
+            ? {
+                left: 0,
+                top: 0,
+                right: unitNumber(doc.width),
+                bottom: unitNumber(doc.height),
+              }
             : readLayerBounds(container);
         const fitted = boundsBox(layer);
         await translateLayer(
@@ -4921,13 +5130,17 @@ async function uploadRealMaterial(picked) {
     const still = Object.keys(missingRealLayers(realMaterial.names, template));
     const lines = [];
     if (placed.length) {
-      lines.push(`已放入：${placed.join("、")}（只加在真實素材的複本裡，原本的素材檔不會改到）`);
+      lines.push(
+        `已放入：${placed.join("、")}（只加在真實素材的複本裡，原本的素材檔不會改到）`,
+      );
     }
     if (failed.length) {
       lines.push(`放入失敗：\n${failed.join("\n")}`);
     }
     if (still.length) {
-      lines.push(`仍缺少：${still.join("、")}，預覽先用母版的假色圖代替，產出時會少這一塊`);
+      lines.push(
+        `仍缺少：${still.join("、")}，預覽先用母版的假色圖代替，產出時會少這一塊`,
+      );
     }
     if (failed.length || still.length) {
       await app.showAlert(lines.join("\n\n"));
@@ -4956,8 +5169,14 @@ async function uploadRealLayer(name, template) {
     return;
   }
   // 量尺寸：當作真實素材沒有這個圖層，看樣板要多大
-  const others = realMaterial.names.filter((item) => !sameLayerName(item, name));
-  const info = missingRealLayers(others, template)[name] || { count: 0, width: 0, height: 0 };
+  const others = realMaterial.names.filter(
+    (item) => !sameLayerName(item, name),
+  );
+  const info = missingRealLayers(others, template)[name] || {
+    count: 0,
+    width: 0,
+    height: 0,
+  };
   const exists = Boolean(matchLayerName(realMaterial.names, name));
   const files = await askMissingLayerFiles(
     { [name]: info },
@@ -4977,7 +5196,12 @@ async function uploadRealLayer(name, template) {
     if (realMaterial.blocks.has(String(name).toLowerCase())) {
       await unblockLayer(doc, name); // 圖層調黑中：先換回原圖層，換圖時一起取代
     }
-    const { placed, failed } = await placeMissingLayers(doc, files, { [name]: info }, true);
+    const { placed, failed } = await placeMissingLayers(
+      doc,
+      files,
+      { [name]: info },
+      true,
+    );
     if (realMaterial.blackoutAll) {
       await applyBlackout(doc); // psd調黑中換上的新圖層也蓋黑
     }
@@ -4985,7 +5209,9 @@ async function uploadRealLayer(name, template) {
     if (failed.length) {
       await app.showAlert(`放入失敗：\n${failed.join("\n")}`);
     } else if (placed.length) {
-      await showToast(`已${exists ? "取代" : "放入"} ${name}（只加在真實素材的複本裡，原本的素材檔不會改到）`);
+      await showToast(
+        `已${exists ? "取代" : "放入"} ${name}（只加在真實素材的複本裡，原本的素材檔不會改到）`,
+      );
     }
     // 提示關掉後才重新擷取預覽（強制重抓，換掉的圖層才會更新）
     notifyRealMaterialChanged(true);
@@ -5100,7 +5326,11 @@ async function applyBlackout(doc, only, store = realMaterial) {
   const failed = [];
   await runModal(async () => {
     app.activeDocument = doc;
-    const targets = only ? [only] : store.targets ? store.targets(doc) : blackoutTargets(doc);
+    const targets = only
+      ? [only]
+      : store.targets
+        ? store.targets(doc)
+        : blackoutTargets(doc);
     for (const layer of targets) {
       if (originals.has(layer.id)) {
         continue;
@@ -5192,7 +5422,11 @@ async function blockOutLayer(doc, layer, store = realMaterial) {
     block.name = name;
     layer.name = `原色_${name.replace(/^\$/, "")}`;
     layer.visible = false;
-    store.blocks.set(name.toLowerCase(), { blockId: block.id, originalId: layer.id, name });
+    store.blocks.set(name.toLowerCase(), {
+      blockId: block.id,
+      originalId: layer.id,
+      name,
+    });
   }, "圖層調黑");
 }
 
@@ -5253,7 +5487,9 @@ async function toggleLayerBlackout(layer) {
       }
     }
   } catch (error) {
-    await app.showAlert(`${isLayerBlackedOut(layer) ? "圖層原色" : "圖層調黑"}失敗：${describeModalError(error)}`);
+    await app.showAlert(
+      `${isLayerBlackedOut(layer) ? "圖層原色" : "圖層調黑"}失敗：${describeModalError(error)}`,
+    );
   }
   realMaterial.names = dollarLayerNames(doc);
   notifyRealMaterialChanged(true); // 重新擷取預覽
@@ -5270,7 +5506,9 @@ async function toggleRealMaterialBlackout() {
   }
   try {
     const restoring = realMaterial.blackoutAll;
-    const failed = restoring ? await restoreBlackout(doc) : await applyBlackout(doc);
+    const failed = restoring
+      ? await restoreBlackout(doc)
+      : await applyBlackout(doc);
     realMaterial.blackoutAll = !restoring;
     if (failed.length) {
       await app.showAlert(`有些圖層沒處理到：\n${failed.join("\n")}`);
@@ -5404,7 +5642,9 @@ function createListManager(config, ctx) {
   // 有「固定模組」勾選時：勾的排上面（固定模組）、沒勾的排下面（新模組），各自保持原本順序
   function sortPinned() {
     if (config.pinned) {
-      rows = rows.filter((row) => row.pinned).concat(rows.filter((row) => !row.pinned));
+      rows = rows
+        .filter((row) => row.pinned)
+        .concat(rows.filter((row) => !row.pinned));
     }
   }
 
@@ -5521,7 +5761,8 @@ function createListManager(config, ctx) {
           // 勾一個以上：按任何一列的「刪除」都是刪掉全部勾選的（不能刪的例如「預設」略過）
           const checked = rows.filter(
             (other) =>
-              other.checked && (!config.canDelete || config.canDelete(other.item)),
+              other.checked &&
+              (!config.canDelete || config.canDelete(other.item)),
           );
           pendingDelete = checked.length > 1 ? checked : [row];
           // 多個時：問句保持短短一行，名稱另外列在可捲動的清單裡。
@@ -5558,9 +5799,18 @@ function createListManager(config, ctx) {
           rows.splice(to, 0, row);
           renderList();
         };
-        const sameGroup = (other) => other && (!config.pinned || other.pinned === row.pinned);
-        const up = makeButton("▲", !sameGroup(rows[index - 1]), move(index - 1));
-        const down = makeButton("▼", !sameGroup(rows[index + 1]), move(index + 1));
+        const sameGroup = (other) =>
+          other && (!config.pinned || other.pinned === row.pinned);
+        const up = makeButton(
+          "▲",
+          !sameGroup(rows[index - 1]),
+          move(index - 1),
+        );
+        const down = makeButton(
+          "▼",
+          !sameGroup(rows[index + 1]),
+          move(index + 1),
+        );
         up.classList.add("move-btn");
         down.classList.add("move-btn");
         line.appendChild(up);
@@ -5588,7 +5838,10 @@ function createListManager(config, ctx) {
     showView(false);
     showDialog(ui.dialog, config.title, {
       resize: "both",
-      size: { width: config.reorder ? (config.pinned ? 580 : 540) : 460, height: 320 },
+      size: {
+        width: config.reorder ? (config.pinned ? 580 : 540) : 460,
+        height: 320,
+      },
     });
   }
 
@@ -5617,7 +5870,9 @@ function createListManager(config, ctx) {
       targets.length === 1
         ? config.deletedMessage(targets[0].item)
         : `已刪除 ${targets.length} 個${itemLabel}：${targets
-            .map((row) => `「${config.getName(row.item) || config.emptyLabel}」`)
+            .map(
+              (row) => `「${config.getName(row.item) || config.emptyLabel}」`,
+            )
             .join("、")}`;
     await ctx.persist(message);
     showDeleting(false);
@@ -5765,7 +6020,9 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
       names = withExtraNames(
         // 模組有設定的才列；模組用另一種大小寫（$Logo）時，只列模組的名稱
         realMaterial.names.filter(
-          (name) => used.has(name) && !keys.some((key) => key !== name && sameLayerName(key, name)),
+          (name) =>
+            used.has(name) &&
+            !keys.some((key) => key !== name && sameLayerName(key, name)),
         ),
         aliases,
       );
@@ -5780,7 +6037,10 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
     // 不然兩個名稱會對到同一個圖層，圖片被記在（隱藏的）$LOGO 底下，$Logo 反而沒有圖
     const base = mode
       .layerNames()
-      .filter((name) => !extras.some((extra) => extra !== name && sameLayerName(extra, name)));
+      .filter(
+        (name) =>
+          !extras.some((extra) => extra !== name && sameLayerName(extra, name)),
+      );
     return withExtraNames(base, extras);
   }
 
@@ -5839,7 +6099,9 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
   // ----- 樣板複本自動關閉（見 masterSnapshots） -----
 
   function snapshotKeyOf(template) {
-    return template && template.source ? templateCopyKey(template.source) : null;
+    return template && template.source
+      ? templateCopyKey(template.source)
+      : null;
   }
 
   // 目前模組的快照（複本已關掉時預覽用）；套圖、草稿沒有
@@ -5848,7 +6110,8 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
       return null;
     }
     const template = currentTemplate();
-    const key = template && template !== state.draft ? snapshotKeyOf(template) : null;
+    const key =
+      template && template !== state.draft ? snapshotKeyOf(template) : null;
     return (key && masterSnapshots.get(key)) || null;
   }
 
@@ -5913,7 +6176,13 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
   // 預覽要的小圖（旋轉、拉伸、獨立文字）還沒產生、複本又關著：在背景重開一次
   function requestReopen() {
     // Resize 面板藏起來時不在背景開 PSD（切回來重排時才開）
-    if (state.reopening || isApply || usingRealMaterial() || !currentSnapshot() || resizeViewHidden()) {
+    if (
+      state.reopening ||
+      isApply ||
+      usingRealMaterial() ||
+      !currentSnapshot() ||
+      resizeViewHidden()
+    ) {
       return;
     }
     state.reopening = true;
@@ -5942,8 +6211,13 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
   }
 
   function previewJobsPending() {
-    const pending = (map) => Object.values(map || {}).some((item) => item && item.pending);
-    return pending(state.rotatedImages) || pending(state.stretchParts) || pending(state.overrideImages);
+    const pending = (map) =>
+      Object.values(map || {}).some((item) => item && item.pending);
+    return (
+      pending(state.rotatedImages) ||
+      pending(state.stretchParts) ||
+      pending(state.overrideImages)
+    );
   }
 
   // 關掉沒在用的樣板複本（不存檔）；目前模組的複本先記住預覽再關
@@ -5962,7 +6236,8 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
       return;
     }
     const template = currentTemplate();
-    const currentKey = template && template !== state.draft ? snapshotKeyOf(template) : null;
+    const currentKey =
+      template && template !== state.draft ? snapshotKeyOf(template) : null;
     for (const id of [...autoCloseCopyIds]) {
       if (pinnedCopyIds.has(id)) {
         continue;
@@ -5987,7 +6262,9 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
             : null;
         const previous = masterSnapshots.get(key);
         const snapCache =
-          cache && !(cache.failed && cache.failed.length) ? cache : previous && previous.cache;
+          cache && !(cache.failed && cache.failed.length)
+            ? cache
+            : previous && previous.cache;
         if (!snapCache) {
           continue; // 預覽還沒擷取好，先不關
         }
@@ -6099,7 +6376,9 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
         return false;
       }
       const spec = variant && variant.elements[name];
-      const otherCase = variantKeys.some((key) => key !== name && sameLayerName(key, name));
+      const otherCase = variantKeys.some(
+        (key) => key !== name && sameLayerName(key, name),
+      );
       return !(otherCase && (!spec || spec.hidden));
     });
     return out;
@@ -6280,7 +6559,10 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
 
   function stretchPartsFor(name) {
     const masterKey = sourceKey();
-    if (!masterKey || (isApply && applyExtras && applyExtras.replacementFor(name))) {
+    if (
+      !masterKey ||
+      (isApply && applyExtras && applyExtras.replacementFor(name))
+    ) {
       return null;
     }
     const key = `${masterKey}|${name}`;
@@ -6297,7 +6579,12 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
     // 重新擷取（例如改完文字）之後，之前還在跑的結果是舊的，不要寫回來
     const generation = state.stretchGeneration;
     whilePhotoshopBusy(() =>
-      buildStretchParts(master, sourceLayerName(name), mode.required(), sourceLayerNames()),
+      buildStretchParts(
+        master,
+        sourceLayerName(name),
+        mode.required(),
+        sourceLayerNames(),
+      ),
     )
       .then((parts) => {
         if (generation !== state.stretchGeneration) {
@@ -6505,7 +6792,8 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
       state.elementName = editable[0];
     }
     // Resize 的空模組（還沒上傳樣板、沒有母版）維持空的，等「上傳」加樣板
-    const emptyResizeModule = !isApply && template && !template.source && !template.builtin;
+    const emptyResizeModule =
+      !isApply && template && !template.source && !template.builtin;
     if (template && !template.values.variants.length && !emptyResizeModule) {
       // 沒有任何版型時先放一個未命名草稿，讓使用者可以直接拖拉再命名
       template.values.variants.push(newDraftVariant());
@@ -6554,7 +6842,9 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
     const spec = currentSpec() || elementSpec(null, state.elementName);
     const out = {};
     for (const key of SPEC_KEYS) {
-      const n = PX_FIELDS[key] ? readPxField(key) : parseFloat(fields[key].value);
+      const n = PX_FIELDS[key]
+        ? readPxField(key)
+        : parseFloat(fields[key].value);
       out[key] = Number.isFinite(n) ? n : spec[key];
     }
     const h = readPxField("heightPercent");
@@ -6718,10 +7008,15 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
       let base = Number.isFinite(current) ? current : 0;
       if (key === "heightPercent" && !Number.isFinite(current)) {
         // 不限高度時從圖層目前的高度開始調
-        base = percentToPx(key, naturalHeightPercent(state.elementName, readFieldsAsSpec()));
+        base = percentToPx(
+          key,
+          naturalHeightPercent(state.elementName, readFieldsAsSpec()),
+        );
       }
       const max = canvasSize()[PX_FIELDS[key]];
-      input.value = String(roundTo(clampNumber(base + direction * SIZE_STEP_PX, 1, max), 1));
+      input.value = String(
+        roundTo(clampNumber(base + direction * SIZE_STEP_PX, 1, max), 1),
+      );
       return;
     }
     const base = Number.isFinite(current) ? current : 0;
@@ -6754,10 +7049,21 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
       entries.splice(
         0,
         entries.length,
-        { label: `── 固定模組(${pinned.length}組) ──`, index: -1, header: true },
+        {
+          label: `── 固定模組(${pinned.length}組) ──`,
+          index: -1,
+          header: true,
+        },
         ...pinned,
         ...(others.length
-          ? [{ label: `── 新模組(${others.length}組) ──`, index: -1, header: true }, ...others]
+          ? [
+              {
+                label: `── 新模組(${others.length}組) ──`,
+                index: -1,
+                header: true,
+              },
+              ...others,
+            ]
           : []),
       );
     }
@@ -6782,9 +7088,14 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
       }
     });
     if (entries.length) {
-      const found = entries.findIndex((entry) => !entry.header && entry.index === state.templateIndex);
+      const found = entries.findIndex(
+        (entry) => !entry.header && entry.index === state.templateIndex,
+      );
       const fallback = entries.findIndex((entry) => !entry.header);
-      setPickerIndex(templatePicker, Math.max(found >= 0 ? found : fallback, 0));
+      setPickerIndex(
+        templatePicker,
+        Math.max(found >= 0 ? found : fallback, 0),
+      );
     }
     updateTemplateHint();
   }
@@ -6801,7 +7112,9 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
     // UXP 的下拉一旦是空的，之後加進去的選項常常不會出現：沒有樣板時放一個提示項目
     fillPicker(
       variantPicker,
-      labels.length ? labels : [isApply ? "（尚無樣板）" : "（請按「上傳」加入樣板）"],
+      labels.length
+        ? labels
+        : [isApply ? "（尚無樣板）" : "（請按「上傳」加入樣板）"],
     );
     if (labels.length) {
       setPickerIndex(
@@ -6811,7 +7124,10 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
     }
     if (variantBasePicker) {
       // 母體預設跟著目前選的 Resize 樣板，可以另外選
-      fillPicker(variantBasePicker, labels.length ? labels : ["（請先上傳樣板）"]);
+      fillPicker(
+        variantBasePicker,
+        labels.length ? labels : ["（請先上傳樣板）"],
+      );
       setPickerIndex(variantBasePicker, labels.length ? state.variantIndex : 0);
     }
     updateVariantNameValidity();
@@ -6832,7 +7148,9 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
           Object.keys(state.previewCache.images).find((key) =>
             sameLayerName(key, longLayerNameOf(name)),
           );
-        return longKey && longImageFor(name) ? `${name}（使用 ${longKey}）` : name;
+        return longKey && longImageFor(name)
+          ? `${name}（使用 ${longKey}）`
+          : name;
       }),
     );
     setPickerIndex(elementPicker, editableNames().indexOf(state.elementName));
@@ -6892,7 +7210,10 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
     let box = state.outlines[name];
     const ratio = heightRatio(name);
     const shown =
-      readOutlinesVisible() && name !== "$BG" && !spec.hidden && state.images[name];
+      readOutlinesVisible() &&
+      name !== "$BG" &&
+      !spec.hidden &&
+      state.images[name];
     if (!shown) {
       if (box) {
         box.style.display = "none";
@@ -6916,11 +7237,15 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
       state.outlines[name] = box;
     }
     // 框的位置：有框高就畫框（裁切、拉伸）；等比放入畫實際看得到的範圍
-    const rect = hasFrameHeight(spec) && fitModeOf(name, spec) !== "contain"
-      ? frameRectOf(spec)
-      : ratio > 0
-        ? fitInFrame(name, spec, ratio)
-        : frameRectOf({ ...spec, heightPercent: frameHeightPercent(name, spec) });
+    const rect =
+      hasFrameHeight(spec) && fitModeOf(name, spec) !== "contain"
+        ? frameRectOf(spec)
+        : ratio > 0
+          ? fitInFrame(name, spec, ratio)
+          : frameRectOf({
+              ...spec,
+              heightPercent: frameHeightPercent(name, spec),
+            });
     box._label.textContent = name;
     box.style.display = "block";
     box.style.left = `${rect.left}%`;
@@ -6964,7 +7289,9 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
       state.sizeLabels[name] = labels;
     }
     // 裁切填滿時標框的大小（看得到的範圍），不是放大後的圖
-    const rect = isCovered(name, spec) ? frameRectOf(spec) : fitInFrame(name, spec, ratio);
+    const rect = isCovered(name, spec)
+      ? frameRectOf(spec)
+      : fitInFrame(name, spec, ratio);
     const canvas = canvasSize();
     const stageW = Math.max(stage.clientWidth, 1);
     const stageH = Math.max(stage.clientHeight, 1);
@@ -6982,7 +7309,9 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
     // 高度標在右緣外側（超出預覽區時改放在框內靠右）
     const outside = right + 2 + SIZE_LABEL_WIDTH <= stageW;
     labels.right.style.left = outside ? `${right + 2}px` : "auto";
-    labels.right.style.right = outside ? "auto" : `${Math.max(stageW - right, 0) + 2}px`;
+    labels.right.style.right = outside
+      ? "auto"
+      : `${Math.max(stageW - right, 0) + 2}px`;
     labels.right.style.top = `${clampNumber(middle - SIZE_LABEL_HEIGHT / 2, 0, stageH - SIZE_LABEL_HEIGHT)}px`;
   }
 
@@ -6999,7 +7328,8 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
     }
     let rect = fitInFrame(name, spec, heightRatio(name));
     // 裁切填滿：圖片放進跟框一樣大、超出就藏起來的盒子裡（旋轉時不裁）
-    const clip = isCovered(name, spec) && !spec.rotation ? frameRectOf(spec) : null;
+    const clip =
+      isCovered(name, spec) && !spec.rotation ? frameRectOf(spec) : null;
     placeInClip(img, clip);
     const stretched = isStretched(name, spec);
     let parts = stretched ? stretchPartsFor(name) : null;
@@ -7029,7 +7359,10 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
       const stageH = Math.max(stage.clientHeight, 1);
       const frameW = (rect.width / 100) * stageW;
       const frameH = (rect.height / 100) * stageH;
-      const unit = Math.min(frameW / parts.group.width, frameH / parts.group.height);
+      const unit = Math.min(
+        frameW / parts.group.width,
+        frameH / parts.group.height,
+      );
       const { textBox } = parts;
       const textW = textBox.w * parts.group.width * unit;
       const textH = textBox.h * parts.group.height * unit;
@@ -7070,8 +7403,10 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
       img.style.top = `${rect.top}%`;
       img.style.width = `${rect.width}%`;
       // 拉伸：高度也照框，不維持比例（含文字的群組在分開的圖還沒好之前先不拉伸，免得字變形）
-      const waiting = isStretched(name, spec) && (textOnly || isGroupLayerName(name));
-      img.style.height = isStretched(name, spec) && !waiting ? `${rect.height}%` : "auto";
+      const waiting =
+        isStretched(name, spec) && (textOnly || isGroupLayerName(name));
+      img.style.height =
+        isStretched(name, spec) && !waiting ? `${rect.height}%` : "auto";
       return;
     }
     img.style.height = "auto";
@@ -7129,14 +7464,17 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
     const ratio = heightRatio(state.elementName);
     // 沒有圖、或這個樣板勾了「隱藏這個圖層」：不顯示藍色選取框和控制點
     const hidden =
-      !ratio || (state.elementName !== "$BG" && Boolean(readFieldsAsSpec().hidden));
+      !ratio ||
+      (state.elementName !== "$BG" && Boolean(readFieldsAsSpec().hidden));
     sel.box.style.display = hidden ? "none" : "block";
     sel.handles.forEach(({ node }) => {
       node.style.display = hidden ? "none" : "block";
     });
     // 已在這個樣板隱藏的圖層不再顯示 ×
     const deletable =
-      !hidden && isDeletableLayer(state.elementName) && !readFieldsAsSpec().hidden;
+      !hidden &&
+      isDeletableLayer(state.elementName) &&
+      !readFieldsAsSpec().hidden;
     if (sel.remove) {
       sel.remove.style.display = deletable ? "block" : "none";
     }
@@ -7328,7 +7666,8 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
   // 預覽框最多能多高：面板可視高度扣掉預覽框上方的控制列與底部留白；
   // 面板很矮時至少保留可視高度的一半（再往下捲就看得到），最少 160px
   function previewMaxHeight(node) {
-    const viewHeight = window.innerHeight || document.documentElement.clientHeight || 0;
+    const viewHeight =
+      window.innerHeight || document.documentElement.clientHeight || 0;
     if (!viewHeight) {
       return Infinity;
     }
@@ -7631,7 +7970,10 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
       }
       const shown = readFieldsAsSpec();
       return SPEC_KEYS.concat("heightPercent").every(
-        (key) => Math.abs((Number(shown[key]) || 0) - (Number(currentStored[key]) || 0)) <= 0.05,
+        (key) =>
+          Math.abs(
+            (Number(shown[key]) || 0) - (Number(currentStored[key]) || 0),
+          ) <= 0.05,
       );
     })();
     let currentChanged = false;
@@ -7657,7 +7999,8 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
       const untouched =
         record &&
         Object.keys(record.after).every(
-          (key) => Math.abs((Number(spec[key]) || 0) - record.after[key]) <= 0.01,
+          (key) =>
+            Math.abs((Number(spec[key]) || 0) - record.after[key]) <= 0.01,
         );
       const base = untouched ? { ...spec, ...record.before } : spec;
       const rect = fitInFrame(name, base, ratio);
@@ -7700,7 +8043,9 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
       return null;
     }
     const source = sourceLayerName(state.elementName);
-    return matchLayerName(realMaterial.names, source) ? findLayerByName(doc, source) : null;
+    return matchLayerName(realMaterial.names, source)
+      ? findLayerByName(doc, source)
+      : null;
   }
 
   function updateLayerBlackoutButton() {
@@ -8168,9 +8513,11 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
   // ----- 格線：直 N 條、橫 N 條等分參考線（畫在圖層上面、選取框下面，不擋拖拉） -----
 
   function renderGrid() {
-    stage.querySelectorAll(".preview-grid-line, .preview-grid-image").forEach((line) => {
-      line.parentNode.removeChild(line);
-    });
+    stage
+      .querySelectorAll(".preview-grid-line, .preview-grid-image")
+      .forEach((line) => {
+        line.parentNode.removeChild(line);
+      });
     const grid = readGridSettings();
     if (el("grid-check")) {
       el("grid-check").checked = grid.visible;
@@ -8278,7 +8625,10 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
     }
     // 有真實素材就預覽真圖，否則預覽模組的母版
     let master = sourceDoc();
-    const snapshot = !isDocumentOpen(master) && !usingRealMaterial() ? currentSnapshot() : null;
+    const snapshot =
+      !isDocumentOpen(master) && !usingRealMaterial()
+        ? currentSnapshot()
+        : null;
     if (snapshot) {
       if (!force && snapshot.cache) {
         // 樣板複本已關掉：用記住的預覽
@@ -8290,7 +8640,11 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
       }
       if (!isApply && resizeViewHidden()) {
         // Resize 面板藏著（在 Prompt模板／工具分頁）：先不在背景開 PSD，切回 Resize 面板時再做
-        state.deferredRefresh = { force: Boolean(force) || Boolean(state.deferredRefresh && state.deferredRefresh.force) };
+        state.deferredRefresh = {
+          force:
+            Boolean(force) ||
+            Boolean(state.deferredRefresh && state.deferredRefresh.force),
+        };
         return;
       }
       master = await ensureMasterOpen(false);
@@ -8319,13 +8673,28 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
         real ? [] : mode.required(),
         sourceLayerNames(),
       );
-      if (cache && cache.failed && cache.failed.length && sourceDoc() && sourceDoc().id === master.id) {
+      if (
+        cache &&
+        cache.failed &&
+        cache.failed.length &&
+        sourceDoc() &&
+        sourceDoc().id === master.id
+      ) {
         // 有圖層沒擷取到：再重新擷取一次（常見是擷取途中被跳窗打斷）
-        cache = await getPreviewCache(master, true, real ? [] : mode.required(), sourceLayerNames());
+        cache = await getPreviewCache(
+          master,
+          true,
+          real ? [] : mode.required(),
+          sourceLayerNames(),
+        );
       }
       // 真實素材缺的圖層用母版的假色圖代替：母版有開著就一起擷取（失敗就不代替）
       state.fallbackCache = null;
-      if (real && isDocumentOpen(state.master) && state.master.id !== master.id) {
+      if (
+        real &&
+        isDocumentOpen(state.master) &&
+        state.master.id !== master.id
+      ) {
         try {
           state.fallbackCache = await getPreviewCache(
             state.master,
@@ -8494,29 +8863,35 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
 
   // 可以對齊的位置：畫布 0／50／100，加上其他看得到的圖層的左、中、右（上、中、下）
   function snapTargetsFor(movingName) {
-    const xs = [
-      { at: 0 },
-      { at: 50, center: true },
-      { at: 100 },
-    ];
-    const ys = [
-      { at: 0 },
-      { at: 50, center: true },
-      { at: 100 },
-    ];
+    const xs = [{ at: 0 }, { at: 50, center: true }, { at: 100 }];
+    const ys = [{ at: 0 }, { at: 50, center: true }, { at: 100 }];
     const variant = currentVariant();
     if (variant && variant.elements) {
       for (const name of Object.keys(variant.elements)) {
         const spec = variant.elements[name];
-        if (name === movingName || name === "$BG" || !spec || spec.hidden || !(heightRatio(name) > 0)) {
+        if (
+          name === movingName ||
+          name === "$BG" ||
+          !spec ||
+          spec.hidden ||
+          !(heightRatio(name) > 0)
+        ) {
           continue;
         }
         const r = visibleRectOf(name, spec);
         if (!(r.width > 0) || !(r.height > 0)) {
           continue;
         }
-        xs.push({ at: r.left }, { at: r.left + r.width / 2 }, { at: r.left + r.width });
-        ys.push({ at: r.top }, { at: r.top + r.height / 2 }, { at: r.top + r.height });
+        xs.push(
+          { at: r.left },
+          { at: r.left + r.width / 2 },
+          { at: r.left + r.width },
+        );
+        ys.push(
+          { at: r.top },
+          { at: r.top + r.height / 2 },
+          { at: r.top + r.height },
+        );
       }
     }
     return { xs, ys };
@@ -8529,7 +8904,10 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
     for (const target of targets) {
       for (const edge of edges) {
         const delta = target.at - edge;
-        if (Math.abs(delta) <= threshold && (!best || Math.abs(delta) < Math.abs(best.delta))) {
+        if (
+          Math.abs(delta) <= threshold &&
+          (!best || Math.abs(delta) < Math.abs(best.delta))
+        ) {
           best = { delta, at: target.at };
         }
       }
@@ -8542,7 +8920,10 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
     const edges = [start, start + size / 2, start + size];
     const lines = [];
     for (const target of targets) {
-      if (edges.some((edge) => Math.abs(target.at - edge) < 0.05) && !lines.includes(target.at)) {
+      if (
+        edges.some((edge) => Math.abs(target.at - edge) < 0.05) &&
+        !lines.includes(target.at)
+      ) {
         lines.push(target.at);
       }
     }
@@ -8611,8 +8992,18 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
       hideGuides();
       return { dx: dxPercent, dy: dyPercent, snapped: false };
     }
-    const sx = nearestSnap(left, r.width, drag.snapTargets.xs, (SNAP_PX / drag.stageW) * 100);
-    const sy = nearestSnap(top, r.height, drag.snapTargets.ys, (SNAP_PX / drag.stageH) * 100);
+    const sx = nearestSnap(
+      left,
+      r.width,
+      drag.snapTargets.xs,
+      (SNAP_PX / drag.stageW) * 100,
+    );
+    const sy = nearestSnap(
+      top,
+      r.height,
+      drag.snapTargets.ys,
+      (SNAP_PX / drag.stageH) * 100,
+    );
     if (sx) {
       left += sx.delta;
     }
@@ -8641,7 +9032,10 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
       const edges = [start, start + size / 2, start + size];
       return targets
         .map((t) => t.at)
-        .filter((at, i, all) => all.indexOf(at) === i && edges.some((e) => Math.abs(at - e) <= tol));
+        .filter(
+          (at, i, all) =>
+            all.indexOf(at) === i && edges.some((e) => Math.abs(at - e) <= tol),
+        );
     };
     showGuides(
       near(r.left, r.width, drag.snapTargets.xs, drag.stageW),
@@ -9211,14 +9605,18 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
     // 每個樣板：新圖層用原圖層在該樣板的位置；只有目前的樣板顯示，其他樣板先隱藏
     const path = readDocumentPath(master);
     const owners = templates().filter(
-      (template) => template === currentTemplate() || (template.source && path && template.source.path === path),
+      (template) =>
+        template === currentTemplate() ||
+        (template.source && path && template.source.path === path),
     );
     if (state.draft && !owners.includes(state.draft)) {
       owners.push(state.draft);
     }
     owners.forEach((template) => {
       (template.values ? template.values.variants : []).forEach((variant) => {
-        const spec = variant.elements[name] ? deepClone(variant.elements[name]) : null;
+        const spec = variant.elements[name]
+          ? deepClone(variant.elements[name])
+          : null;
         if (spec) {
           if (variant === current) {
             delete spec.hidden;
@@ -9228,7 +9626,9 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
           variant.elements[newName] = spec;
         }
         if (variant.textOverrides && variant.textOverrides[name]) {
-          variant.textOverrides[newName] = deepClone(variant.textOverrides[name]);
+          variant.textOverrides[newName] = deepClone(
+            variant.textOverrides[name],
+          );
         }
         if (Array.isArray(variant.order) && variant.order.includes(name)) {
           variant.order.splice(variant.order.indexOf(name) + 1, 0, newName);
@@ -9262,7 +9662,11 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
     commitFields();
     Object.keys(variant.elements).forEach((name) => {
       const spec = variant.elements[name];
-      if (!spec || !Number.isFinite(spec.leftPercent) || !Number.isFinite(spec.widthPercent)) {
+      if (
+        !spec ||
+        !Number.isFinite(spec.leftPercent) ||
+        !Number.isFinite(spec.widthPercent)
+      ) {
         return;
       }
       // 框的左右對調：新的靠左% ＝ 100 − 靠左% − 寬度%
@@ -9328,7 +9732,9 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
           const missing = templates().filter(
             (item) =>
               item === template ||
-              (!item.source && !item.builtin && item.values.variants.length &&
+              (!item.source &&
+                !item.builtin &&
+                item.values.variants.length &&
                 !state.offeredMaster.has(item)),
           );
           missing.forEach((item) => state.offeredMaster.add(item));
@@ -9487,8 +9893,11 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
 
   function isVariantNameTaken(name) {
     const template = currentTemplate();
-    return Boolean(template) && template.values.variants.some((variant) =>
-      isSameVariantName(variant.outputDocument || "", name),
+    return (
+      Boolean(template) &&
+      template.values.variants.some((variant) =>
+        isSameVariantName(variant.outputDocument || "", name),
+      )
     );
   }
 
@@ -9505,9 +9914,13 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
     }
     let imported;
     try {
-      imported = templatesFromImportedJson(JSON.parse(stripJsonComments(await file.read())));
+      imported = templatesFromImportedJson(
+        JSON.parse(stripJsonComments(await file.read())),
+      );
     } catch (error) {
-      await app.showAlert(`無法讀取 ${file.name}：JSON 格式有誤（${error.message || error}）`);
+      await app.showAlert(
+        `無法讀取 ${file.name}：JSON 格式有誤（${error.message || error}）`,
+      );
       return;
     }
     if (!imported.length) {
@@ -9518,8 +9931,12 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
     }
     // 已有同名模組的一律略過（不自動改名加「(2)」），
     // 避免選到整份 module.json 或重複匯入同一個檔時，整批模組又被複製一次
-    const skipped = imported.filter((template) => isTemplateNameTaken(template.name));
-    imported = imported.filter((template) => !isTemplateNameTaken(template.name));
+    const skipped = imported.filter((template) =>
+      isTemplateNameTaken(template.name),
+    );
+    imported = imported.filter(
+      (template) => !isTemplateNameTaken(template.name),
+    );
     if (!imported.length) {
       const list = skipped.map((template) => `「${template.name}」`).join("、");
       await app.showAlert(
@@ -9568,7 +9985,10 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
   // list：這次匯入的模組（一個或多個），選的方式套用到全部
   async function offerImportMaster(list) {
     const needs = (template) =>
-      template && !template.source && !template.builtin && templates().includes(template);
+      template &&
+      !template.source &&
+      !template.builtin &&
+      templates().includes(template);
     if (isApply || !(Array.isArray(list) ? list : [list]).some(needs)) {
       return;
     }
@@ -9595,16 +10015,26 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
     if (pending.length === 1) {
       para(`「${pending[0].name}」沒有樣板 PSD，預覽會是空白的。`);
     } else {
-      para(`這次匯入的 ${pending.length} 個模組沒有樣板 PSD，預覽會是空白的。下面的選擇會套用到全部：`);
-      pending.forEach((t) => para(`・${t.name}`).style.margin = "0 0 2px 12px");
+      para(
+        `這次匯入的 ${pending.length} 個模組沒有樣板 PSD，預覽會是空白的。下面的選擇會套用到全部：`,
+      );
+      pending.forEach(
+        (t) => (para(`・${t.name}`).style.margin = "0 0 2px 12px"),
+      );
     }
-    para("「上傳 PSD」：依 JSON 自動產生色塊樣板，並把你選的 PSD 當成真實素材（可隨時「取消真實素材」回到色塊樣板）。").style.marginTop = "8px";
+    para(
+      "「上傳 PSD」：依 JSON 自動產生色塊樣板，並把你選的 PSD 當成真實素材（可隨時「取消真實素材」回到色塊樣板）。",
+    ).style.marginTop = "8px";
     para("「套用假圖」：只產生色塊樣板（存在 module.json 同一個資料夾）。");
     openDialogCount += 1;
     let result;
     try {
       result = await (dialog.uxpShowModal
-        ? dialog.uxpShowModal({ title: "樣板 PSD", resize: "none", size: { width: 600, height: 400 } })
+        ? dialog.uxpShowModal({
+            title: "樣板 PSD",
+            resize: "none",
+            size: { width: 600, height: 400 },
+          })
         : dialog.showModal());
     } finally {
       releaseDialog();
@@ -9656,7 +10086,9 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
       );
     }
     if (failed.length) {
-      await app.showAlert(`以下模組的樣板 PSD 沒產生成功：\n${failed.join("\n")}`);
+      await app.showAlert(
+        `以下模組的樣板 PSD 沒產生成功：\n${failed.join("\n")}`,
+      );
     }
     return done;
   }
@@ -9671,8 +10103,15 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
     const psdNames = dollarLayerNames(doc).filter((name) => name !== "$BG");
     template.values.variants.forEach((variant) => {
       psdNames.forEach((name) => {
-        if (!Object.keys(variant.elements).some((key) => sameLayerName(key, name))) {
-          variant.elements[name] = { leftPercent: 0, topPercent: 0, widthPercent: 10, hidden: true };
+        if (
+          !Object.keys(variant.elements).some((key) => sameLayerName(key, name))
+        ) {
+          variant.elements[name] = {
+            leftPercent: 0,
+            topPercent: 0,
+            widthPercent: 10,
+            hidden: true,
+          };
         }
       });
     });
@@ -9690,7 +10129,10 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
       }
     }
     if (!quiet) {
-      await persist(`「${template.name}」的樣板 PSD：${doc.name}`, "已設定樣板 PSD");
+      await persist(
+        `「${template.name}」的樣板 PSD：${doc.name}`,
+        "已設定樣板 PSD",
+      );
     }
   }
 
@@ -9703,22 +10145,37 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
         return;
       }
     }
-    const safe = String(template.name).replace(/[\\/:*?"<>|]/g, "_").trim() || "module";
+    const safe =
+      String(template.name)
+        .replace(/[\\/:*?"<>|]/g, "_")
+        .trim() || "module";
     const file = await folder.createFile(`${safe}.psd`, { overwrite: true });
     try {
-      rememberSrcFolder(file.nativePath, await localFileSystem.createPersistentToken(file));
+      rememberSrcFolder(
+        file.nativePath,
+        await localFileSystem.createPersistentToken(file),
+      );
     } catch (_error) {
       // 記不住授權就等下次再選
     }
     setStatus("套用假圖中…");
-    const doc = await whilePhotoshopBusy(() => buildMasterPsdFromJson(template, file));
-    await bindTemplateMaster(template, doc, file.nativePath, Boolean(options.quiet));
+    const doc = await whilePhotoshopBusy(() =>
+      buildMasterPsdFromJson(template, file),
+    );
+    await bindTemplateMaster(
+      template,
+      doc,
+      file.nativePath,
+      Boolean(options.quiet),
+    );
   }
 
   // 「上傳 PSD」：模組的樣板一律是依 JSON 產生的色塊 PSD；選的 PSD 當成真實素材（有「取消真實素材」，
   // 取消後回到色塊樣板），跟按「上傳真實素材」一樣
   async function attachPickedMaster(list) {
-    const file = await localFileSystem.getFileForOpening({ types: ["psd", "psb"] });
+    const file = await localFileSystem.getFileForOpening({
+      types: ["psd", "psb"],
+    });
     if (!file) {
       return;
     }
@@ -9728,8 +10185,6 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
     }
     await uploadRealMaterial(file);
   }
-
-
 
   async function addTemplate() {
     const name = templateNameInput.value.trim();
@@ -9761,7 +10216,10 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
       templateNameInput.classList.remove("is-invalid", "is-suggested");
       showNameError(templateNameInput, "template-name-error", "");
       renderAll();
-      await persist(`已新增模組「${name}」，請按「上傳」加入樣板`, "成功新增模組");
+      await persist(
+        `已新增模組「${name}」，請按「上傳」加入樣板`,
+        "成功新增模組",
+      );
       return;
     }
     if (!isDocumentOpen(state.master)) {
@@ -9845,7 +10303,10 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
       state.variantIndex = variants.indexOf(draft);
     } else {
       // 新樣板＝PSD 原稿的位置、大小與畫布尺寸，再從這裡開始改
-      variants.push({ ...originalLayoutFor(template, variants[state.variantIndex]), outputDocument: name });
+      variants.push({
+        ...originalLayoutFor(template, variants[state.variantIndex]),
+        outputDocument: name,
+      });
       state.variantIndex = variants.length - 1;
     }
     ensureVariantElements(template);
@@ -9859,7 +10320,9 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
   }
 
   function documentForTemplate(template) {
-    return template === state.draft ? state.master : findOpenDocumentForTemplate(template);
+    return template === state.draft
+      ? state.master
+      : findOpenDocumentForTemplate(template);
   }
 
   // PSD 原稿的版面（畫布＝PSD 尺寸）；PSD 沒開時複製目前選的樣板
@@ -9868,12 +10331,18 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
     if (isDocumentOpen(doc)) {
       try {
         const original = originalVariantFor(doc);
-        return { width: original.width, height: original.height, elements: original.elements };
+        return {
+          width: original.width,
+          height: original.height,
+          elements: original.elements,
+        };
       } catch (_error) {
         // 量不到就改用目前的樣板
       }
     }
-    const copy = fallback ? deepClone(fallback) : { elements: deepClone(DEFAULT_VARIANT_ELEMENTS) };
+    const copy = fallback
+      ? deepClone(fallback)
+      : { elements: deepClone(DEFAULT_VARIANT_ELEMENTS) };
     delete copy.outputDocument;
     delete copy.independent;
     delete copy.textOverrides;
@@ -9893,8 +10362,13 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
       return deepClone(variant.elements);
     }
     // 「原稿」還原成 PSD 目前的位置與大小
-    if (isSameVariantName(variant.outputDocument || "", ORIGINAL_VARIANT_NAME)) {
-      const doc = template === state.draft ? state.master : findOpenDocumentForTemplate(template);
+    if (
+      isSameVariantName(variant.outputDocument || "", ORIGINAL_VARIANT_NAME)
+    ) {
+      const doc =
+        template === state.draft
+          ? state.master
+          : findOpenDocumentForTemplate(template);
       if (isDocumentOpen(doc)) {
         try {
           return originalVariantFor(doc).elements;
@@ -10025,7 +10499,6 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
 
   // ----- 上傳 PSD 新增 Resize 樣板：檔名（去掉 .psd）＝樣板名稱，位置、大小、畫布照那份 PSD -----
 
-
   async function uploadVariants() {
     const template = currentTemplate();
     if (!template) {
@@ -10074,12 +10547,17 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
     const warnings = [];
     const uploadedVariants = new Set();
     for (const file of files) {
-      const name = String(file.name).replace(/\.(psd|psb)$/i, "").trim();
+      const name = String(file.name)
+        .replace(/\.(psd|psb)$/i, "")
+        .trim();
       try {
         if (!master) {
           // 空模組：第一個上傳的 PSD 當母版（預覽、產出都從它拿圖層）
           try {
-            rememberSrcFolder(file.nativePath, await localFileSystem.createPersistentToken(file));
+            rememberSrcFolder(
+              file.nativePath,
+              await localFileSystem.createPersistentToken(file),
+            );
           } catch (_error) {
             // 記不住授權就等下次再開
           }
@@ -10088,7 +10566,10 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
           if (problem) {
             throw new Error(problem);
           }
-          template.source = { fileName: doc.name, path: toStoredSourcePath(readDocumentPath(doc)) };
+          template.source = {
+            fileName: doc.name,
+            path: toStoredSourcePath(readDocumentPath(doc)),
+          };
           master = doc;
           state.master = doc;
           state.previewCache = null;
@@ -10101,7 +10582,10 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
           base = originalLayoutFor(template, currentVariant());
         }
         const layout = await whilePhotoshopBusy(() =>
-          measurePsdLayout(file, master, [...layerNames(), ...Object.keys(copied)]),
+          measurePsdLayout(file, master, [
+            ...layerNames(),
+            ...Object.keys(copied),
+          ]),
         );
         if (newMaster && !variants.length) {
           template.values.width = layout.width;
@@ -10109,7 +10593,9 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
         }
         const elements = canonicalizeLayerKeys(layout.elements, template);
         if (layout.renamed.length) {
-          warnings.push(`${name}：同名圖層自動編號 ${layout.renamed.join("、")}`);
+          warnings.push(
+            `${name}：同名圖層自動編號 ${layout.renamed.join("、")}`,
+          );
         }
         layout.copied.forEach((layerName) => {
           copied[layerName] = elements[layerName];
@@ -10169,7 +10655,10 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
             copiedNames.forEach((layerName) => {
               const spec = variant.elements[layerName];
               if (!spec) {
-                variant.elements[layerName] = { ...deepClone(copied[layerName]), hidden: true };
+                variant.elements[layerName] = {
+                  ...deepClone(copied[layerName]),
+                  hidden: true,
+                };
               } else if (!uploaded) {
                 spec.hidden = true;
               }
@@ -10207,7 +10696,6 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
       await app.showAlert(warnings.join("\n"));
     }
   }
-
 
   const templateManager = createListManager(
     {
@@ -10306,8 +10794,14 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
     fitPicker.addEventListener("change", (event) => {
       const choice = FIT_MODES[readPickerIndex(event)] || "contain";
       // 裁切、拉伸要有框高：沒設高度就先用圖層目前的高度
-      if (choice !== "contain" && !(parseFloat(fields.heightPercent.value) > 0)) {
-        writePxField("heightPercent", naturalHeightPercent(state.elementName, readFieldsAsSpec()));
+      if (
+        choice !== "contain" &&
+        !(parseFloat(fields.heightPercent.value) > 0)
+      ) {
+        writePxField(
+          "heightPercent",
+          naturalHeightPercent(state.elementName, readFieldsAsSpec()),
+        );
       }
       const ratio = heightRatio(state.elementName);
       if (choice === "contain" && ratio && state.elementName !== "$BG") {
@@ -10617,7 +11111,10 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
     templateManager.open(),
   );
   if (el("btn-import-template-json")) {
-    el("btn-import-template-json").addEventListener("click", importTemplateJson);
+    el("btn-import-template-json").addEventListener(
+      "click",
+      importTemplateJson,
+    );
   }
 
   el("btn-reset-confirm").addEventListener("click", () => {
@@ -10734,7 +11231,9 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
     writeExportNames(next);
     renderExportList();
     if (list.length) {
-      setStatus(`下載圖檔已預先勾選：${list.map((name) => `「${name}」`).join("、")}`);
+      setStatus(
+        `下載圖檔已預先勾選：${list.map((name) => `「${name}」`).join("、")}`,
+      );
     }
   }
 
@@ -10745,7 +11244,9 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
 
   // 可以產出的模組（不含內建「預設」）
   function exportableTemplates() {
-    return templates().filter((template) => !template.builtin && template.values);
+    return templates().filter(
+      (template) => !template.builtin && template.values,
+    );
   }
 
   function exportTemplates() {
@@ -10784,7 +11285,10 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
       }
       check.addEventListener("change", () => {
         try {
-          localStorage.setItem(EXPORT_FORMATS_KEY, JSON.stringify(exportFormats()));
+          localStorage.setItem(
+            EXPORT_FORMATS_KEY,
+            JSON.stringify(exportFormats()),
+          );
         } catch (_error) {
           // 存不了就算了
         }
@@ -10795,7 +11299,9 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
   function namedVariantCount(list) {
     return list.reduce(
       (sum, template) =>
-        sum + template.values.variants.filter((variant) => variant.outputDocument).length,
+        sum +
+        template.values.variants.filter((variant) => variant.outputDocument)
+          .length,
       0,
     );
   }
@@ -10827,11 +11333,17 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
         renderExportList();
       });
       label.appendChild(check);
-      const count = template.values.variants.filter((variant) => variant.outputDocument).length;
-      label.appendChild(document.createTextNode(`${template.name}（${count}）`));
+      const count = template.values.variants.filter(
+        (variant) => variant.outputDocument,
+      ).length;
+      label.appendChild(
+        document.createTextNode(`${template.name}（${count}）`),
+      );
       return label;
     };
-    const pinned = isApply ? [] : all.filter((template) => template.pinned === true);
+    const pinned = isApply
+      ? []
+      : all.filter((template) => template.pinned === true);
     if (!pinned.length) {
       // 沒有固定模組：一欄列全部（跟以前一樣）
       list.classList.remove("is-grouped");
@@ -10850,19 +11362,25 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
         head.className = "export-modules-group";
         const groupCheck = document.createElement("input");
         groupCheck.type = "checkbox";
-        groupCheck.checked = group.length > 0 && group.every((template) => names.has(template.name));
+        groupCheck.checked =
+          group.length > 0 &&
+          group.every((template) => names.has(template.name));
         wanted.push([groupCheck, groupCheck.checked]);
         groupCheck.disabled = !group.length;
         groupCheck.addEventListener("change", () => {
           const next = readExportNames();
           group.forEach((template) =>
-            groupCheck.checked ? next.add(template.name) : next.delete(template.name),
+            groupCheck.checked
+              ? next.add(template.name)
+              : next.delete(template.name),
           );
           writeExportNames(next);
           renderExportList();
         });
         head.appendChild(groupCheck);
-        head.appendChild(document.createTextNode(`${title}（${group.length}組）全選`));
+        head.appendChild(
+          document.createTextNode(`${title}（${group.length}組）全選`),
+        );
         column.appendChild(head);
         group.forEach((template) => column.appendChild(makeItem(template)));
         list.appendChild(column);
@@ -10882,7 +11400,8 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
     applyWanted();
     setTimeout(applyWanted, 0);
     const checked = exportTemplates();
-    el("export-all-check").checked = all.length > 0 && checked.length === all.length;
+    el("export-all-check").checked =
+      all.length > 0 && checked.length === all.length;
     el("export-count").textContent = checked.length
       ? `已勾 ${checked.length} 個模組，共 ${namedVariantCount(checked)} 張`
       : "沒勾：只產出目前的樣板";
@@ -10901,9 +11420,13 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
     if (opened) {
       return opened;
     }
-    const file = template.source ? await resolveTemplateSourceFile(template.source) : null;
+    const file = template.source
+      ? await resolveTemplateSourceFile(template.source)
+      : null;
     if (!file) {
-      throw new Error("找不到母版 PSD：請把它放到存取資料夾，或先上傳真實素材、開啟這個模組的母版");
+      throw new Error(
+        "找不到母版 PSD：請把它放到存取資料夾，或先上傳真實素材、開啟這個模組的母版",
+      );
     }
     const doc = await openTemplateWorkingCopy(file, template);
     autoCloseCopyIds.add(doc.id); // 產出完會關掉
@@ -10916,7 +11439,8 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
     const button = el("btn-start-generate");
     const show = (percent, message) => {
       el("export-progress-text").textContent = message;
-      el("export-progress-bar").style.width = `${clampNumber(percent, 0, 100)}%`;
+      el("export-progress-bar").style.width =
+        `${clampNumber(percent, 0, 100)}%`;
     };
     box.style.display = "block";
     button.setAttribute("disabled", "");
@@ -10932,7 +11456,11 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
 
   // 資料夾名稱不能有的字元換成底線
   function safeFolderName(name) {
-    return String(name).replace(/[\\/:*?"<>|]/g, "_").trim() || "未命名模組";
+    return (
+      String(name)
+        .replace(/[\\/:*?"<>|]/g, "_")
+        .trim() || "未命名模組"
+    );
   }
 
   async function subFolder(folder, name) {
@@ -10967,12 +11495,17 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
               close: true,
               progress: (docName) => {
                 finished += 1;
-                loading.update((finished / total) * 100, `產出中 ${finished} / ${total}：${docName}`);
+                loading.update(
+                  (finished / total) * 100,
+                  `產出中 ${finished} / ${total}：${docName}`,
+                );
               },
             }),
           );
           if (result) {
-            errors.push(...result.errors.map((line) => `${template.name}／${line}`));
+            errors.push(
+              ...result.errors.map((line) => `${template.name}／${line}`),
+            );
           }
         } catch (error) {
           errors.push(`${template.name}：${error.message || error}`);
@@ -10982,7 +11515,9 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
       await loading.done();
     }
     if (errors.length) {
-      await app.showAlert(`產出完成，但有 ${errors.length} 個失敗：\n${errors.join("\n")}`);
+      await app.showAlert(
+        `產出完成，但有 ${errors.length} 個失敗：\n${errors.join("\n")}`,
+      );
     } else {
       await showToast(`已產出 ${total} 張`);
     }
@@ -11709,7 +12244,14 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
 // 圖檔資料夾結構：srcPath/Prod/01.jpg、02.jpg…；srcPath/CTA/01.jpg…（資料夾名稱＝圖層名去掉 $）
 // 第 n 組＝各圖層資料夾排序後的第 n 張，產出「套圖0n.psd」；某圖層沒有第 n 張時保留原圖。
 
-const APPLY_LAYER_NAMES = ["$Logo", "$Prod", "$Headline", "$CTA", "$Thumb", "$BG"];
+const APPLY_LAYER_NAMES = [
+  "$Logo",
+  "$Prod",
+  "$Headline",
+  "$CTA",
+  "$Thumb",
+  "$BG",
+];
 const APPLY_IMAGE_PATTERN = /\.(jpe?g|png|psd|psb|tiff?|webp|gif|bmp)$/i;
 const SRC_FOLDER_TOKENS_KEY = "bannerResizer.srcFolderTokens";
 
@@ -11895,7 +12437,10 @@ async function resolveTemplateSourceFile(source) {
 
 // path 在 folder 底下時，照相對路徑一層一層找到檔案；不在底下或找不到回傳 null
 function normalizePath(value) {
-  return String(value || "").replace(/\\/g, "/").normalize("NFC").replace(/\/+$/, "");
+  return String(value || "")
+    .replace(/\\/g, "/")
+    .normalize("NFC")
+    .replace(/\/+$/, "");
 }
 
 function isAbsolutePath(value) {
@@ -11944,7 +12489,13 @@ async function entryUnderFolder(folder, path) {
     return walkEntry(folder, target.split("/").filter(Boolean));
   }
   if (base && target.toLowerCase().startsWith(`${base.toLowerCase()}/`)) {
-    return walkEntry(folder, target.slice(base.length + 1).split("/").filter(Boolean));
+    return walkEntry(
+      folder,
+      target
+        .slice(base.length + 1)
+        .split("/")
+        .filter(Boolean),
+    );
   }
   const parts = target.split("/").filter(Boolean);
   for (let i = 1; i < parts.length; i++) {
@@ -12743,8 +13294,14 @@ async function buildStretchParts(staleMaster, layerName, required, names) {
   const tempFolder = await localFileSystem.getTemporaryFolder();
   stretchPartsSeq += 1;
   const stamp = `${master.id}-${Date.now()}-${stretchPartsSeq}`;
-  const bgFile = await tempFolder.createFile(`preview-stretch-bg-${stamp}.png`, { overwrite: true });
-  const textFile = await tempFolder.createFile(`preview-stretch-text-${stamp}.png`, { overwrite: true });
+  const bgFile = await tempFolder.createFile(
+    `preview-stretch-bg-${stamp}.png`,
+    { overwrite: true },
+  );
+  const textFile = await tempFolder.createFile(
+    `preview-stretch-text-${stamp}.png`,
+    { overwrite: true },
+  );
   let result = null;
   let textOnly = false; // 只有文字、沒有底色（拉伸沒意義，預覽改等比放入）
   await runModal(async () => {
@@ -12760,7 +13317,11 @@ async function buildStretchParts(staleMaster, layerName, required, names) {
       return;
     }
     const smart = isSmartObject(layer);
-    const texts = smart ? [] : canSearchChildren(layer) ? collectTextLayers(layer) : [];
+    const texts = smart
+      ? []
+      : canSearchChildren(layer)
+        ? collectTextLayers(layer)
+        : [];
     if (!smart && !texts.length) {
       return;
     }
@@ -12804,7 +13365,10 @@ async function buildStretchParts(staleMaster, layerName, required, names) {
       })(copy);
       if (ids.length) {
         await action.batchPlay(
-          ids.map((id) => ({ _obj: "delete", _target: [{ _ref: "layer", _id: id }] })),
+          ids.map((id) => ({
+            _obj: "delete",
+            _target: [{ _ref: "layer", _id: id }],
+          })),
           { synchronousExecution: true },
         );
       }
@@ -12812,11 +13376,23 @@ async function buildStretchParts(staleMaster, layerName, required, names) {
       return { replacedLayer: copy };
     };
     try {
-      const bg = await exportLayerPreviewPng(master, layer, bgFile, layerName, removeFrom(false));
+      const bg = await exportLayerPreviewPng(
+        master,
+        layer,
+        bgFile,
+        layerName,
+        removeFrom(false),
+      );
       if (noText || textOnly) {
         return;
       }
-      const text = await exportLayerPreviewPng(master, layer, textFile, layerName, removeFrom(true));
+      const text = await exportLayerPreviewPng(
+        master,
+        layer,
+        textFile,
+        layerName,
+        removeFrom(true),
+      );
       result = {
         bg,
         text,
@@ -12844,7 +13420,10 @@ async function buildStretchParts(staleMaster, layerName, required, names) {
   }
   const toImage = async (file, size) => {
     const buffer = await file.read({ format: formats.binary });
-    return { ...size, dataUrl: `data:image/png;base64,${arrayBufferToBase64(buffer)}` };
+    return {
+      ...size,
+      dataUrl: `data:image/png;base64,${arrayBufferToBase64(buffer)}`,
+    };
   };
   result.bg = await toImage(bgFile, result.bg);
   result.text = await toImage(textFile, result.text);
@@ -13666,7 +14245,13 @@ async function duplicateLayerInMaster(master, layerName, required, names) {
     } else {
       await selectOnlyLayer(layer);
       await action.batchPlay(
-        [{ _obj: "duplicate", _target: [{ _ref: "layer", _id: layer.id }], name: newName }],
+        [
+          {
+            _obj: "duplicate",
+            _target: [{ _ref: "layer", _id: layer.id }],
+            name: newName,
+          },
+        ],
         { synchronousExecution: true },
       );
     }

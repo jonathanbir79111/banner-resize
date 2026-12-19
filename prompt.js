@@ -66,14 +66,19 @@
     { name: "$URL", check: "網址", line: "網址" },
     { name: "$Prod", check: "商品去背圖", line: "商品去背圖" },
   ];
-  const defaultLayerLine = (option) => `${option.line}：${option.name} => ${LAYER_PLACEHOLDER}`;
+  const defaultLayerLine = (option) =>
+    `${option.line}：${option.name} => ${LAYER_PLACEHOLDER}`;
   // 一行屬於哪個圖層（看「$名稱 =>」，大小寫不分）；不是勾選清單裡的回傳 null
   function layerOfLine(line) {
     const m = /(\$[A-Za-z0-9_]+)\s*=>/.exec(line);
     if (!m) {
       return null;
     }
-    return LAYER_OPTIONS.find((option) => option.name.toLowerCase() === m[1].toLowerCase()) || null;
+    return (
+      LAYER_OPTIONS.find(
+        (option) => option.name.toLowerCase() === m[1].toLowerCase(),
+      ) || null
+    );
   }
   const DEFAULT_LAYER_MAP = LAYER_OPTIONS.filter((option) => option.on)
     .map(defaultLayerLine)
@@ -105,7 +110,9 @@
     label.appendChild(box);
     const text = document.createElement("span");
     text.style.color = "#ffffff"; // UXP 的 label 裡文字預設是灰的，直接指定白色
-    text.textContent = option.check ? `${option.name}(${option.check})` : option.name;
+    text.textContent = option.check
+      ? `${option.name}(${option.check})`
+      : option.name;
     label.appendChild(text);
     $("prompt-layer-checks").appendChild(label);
     layerChecks.set(option.name, box);
@@ -113,7 +120,9 @@
 
   // 勾選狀態分兩組記：情境一、二（預設勾 on 的，連動圖層對照）；情境三（預設全不勾，有勾才寫進 prompt）
   const checkStates = {
-    demo: new Map(LAYER_OPTIONS.map((option) => [option.name, Boolean(option.on)])),
+    demo: new Map(
+      LAYER_OPTIONS.map((option) => [option.name, Boolean(option.on)]),
+    ),
     nodemo: new Map(LAYER_OPTIONS.map((option) => [option.name, false])),
   };
   let checkGroup = "demo";
@@ -121,7 +130,9 @@
     if (group === checkGroup) {
       return;
     }
-    layerChecks.forEach((box, name) => checkStates[checkGroup].set(name, box.checked));
+    layerChecks.forEach((box, name) =>
+      checkStates[checkGroup].set(name, box.checked),
+    );
     checkGroup = group;
     layerChecks.forEach((box, name) => {
       box.checked = Boolean(checkStates[group].get(name));
@@ -129,7 +140,9 @@
   }
   // 情境三勾的圖層（照勾選框順序）
   function checkedLayerNames() {
-    return LAYER_OPTIONS.filter((option) => layerChecks.get(option.name).checked).map((option) => option.name);
+    return LAYER_OPTIONS.filter(
+      (option) => layerChecks.get(option.name).checked,
+    ).map((option) => option.name);
   }
 
   function syncLayerMapFromChecks() {
@@ -153,9 +166,9 @@
           others.push(line);
         }
       });
-    const lines = LAYER_OPTIONS.filter((option) => layerChecks.get(option.name).checked).map(
-      (option) => existing.get(option.name) || defaultLayerLine(option),
-    );
+    const lines = LAYER_OPTIONS.filter(
+      (option) => layerChecks.get(option.name).checked,
+    ).map((option) => existing.get(option.name) || defaultLayerLine(option));
     layerMap.value = lines.concat(others).join("\n");
     layerMap.classList.remove("is-invalid");
   }
@@ -183,7 +196,9 @@
 
   function readCount() {
     const n = parseInt(countInput.value, 10);
-    return Number.isFinite(n) ? Math.min(Math.max(n, minCount()), MAX_VARIANTS) : minCount();
+    return Number.isFinite(n)
+      ? Math.min(Math.max(n, minCount()), MAX_VARIANTS)
+      : minCount();
   }
 
   function stepCount(delta) {
@@ -242,7 +257,12 @@
   function renderNoDemoRows(values) {
     const kept =
       values ||
-      noDemoRows.map((row) => ({ w: row.w.value, h: row.h.value, name: row.name.value, custom: row.custom }));
+      noDemoRows.map((row) => ({
+        w: row.w.value,
+        h: row.h.value,
+        name: row.name.value,
+        custom: row.custom,
+      }));
     const count = readSizeCount();
     noDemoList.innerHTML = "";
     noDemoRows = [];
@@ -260,7 +280,9 @@
       name.value = item.name || defaultModuleName(w, h);
       name.addEventListener("input", () => {
         name.classList.remove("is-invalid");
-        entry.custom = name.value.trim() !== "" && name.value.trim() !== defaultModuleName(w, h);
+        entry.custom =
+          name.value.trim() !== "" &&
+          name.value.trim() !== defaultModuleName(w, h);
       });
       const syncName = () => {
         if (!entry.custom) {
@@ -282,7 +304,9 @@
   }
 
   function stepSizeCount(delta) {
-    sizeCountInput.value = String(Math.min(Math.max(readSizeCount() + delta, 1), MAX_VARIANTS));
+    sizeCountInput.value = String(
+      Math.min(Math.max(readSizeCount() + delta, 1), MAX_VARIANTS),
+    );
     renderNoDemoRows();
   }
 
@@ -296,7 +320,9 @@
     }
   });
   $("prompt-size-count-up").addEventListener("click", () => stepSizeCount(1));
-  $("prompt-size-count-down").addEventListener("click", () => stepSizeCount(-1));
+  $("prompt-size-count-down").addEventListener("click", () =>
+    stepSizeCount(-1),
+  );
 
   function selectPlan(key) {
     const index = PLANS.findIndex((item) => item.key === key);
@@ -341,12 +367,15 @@
     const layout = key === "layout"; // 圖層製作：自己一組欄位，其他欄位都不用
     const multi = key === "extend" || key === "nodemo"; // 情境一、三：好幾組尺寸，每組自己的模組名稱
     // 模組名稱：情境一、三填在每組尺寸前面，上面這個欄位只有情境二用
-    $("prompt-name-label").parentNode.style.display = key === "same" ? "" : "none";
-    $("prompt-demo-size-field").style.display = key === "extend" || key === "same" ? "" : "none";
+    $("prompt-name-label").parentNode.style.display =
+      key === "same" ? "" : "none";
+    $("prompt-demo-size-field").style.display =
+      key === "extend" || key === "same" ? "" : "none";
     $("prompt-layout-fields").style.display = layout ? "" : "none";
     $("prompt-size-count-field").style.display = multi ? "" : "none";
     $("prompt-size-list-field").style.display = multi ? "" : "none";
-    $("prompt-size-title").textContent = key === "extend" ? "要產出的尺寸" : "需要的尺寸";
+    $("prompt-size-title").textContent =
+      key === "extend" ? "要產出的尺寸" : "需要的尺寸";
     if (multi && !noDemoRows.length) {
       renderNoDemoRows();
     }
@@ -365,7 +394,9 @@
     $("prompt-layer-map-label").style.display = key === "nodemo" ? "none" : "";
     layerMap.style.display = key === "nodemo" ? "none" : "";
     $("prompt-layer-check-label").textContent =
-      key === "nodemo" ? "請勾選會出現的圖層（可不勾；有勾才會寫進 prompt，沒勾＝圖層照範本）：" : "請勾選會出現的圖層：";
+      key === "nodemo"
+        ? "請勾選會出現的圖層（可不勾；有勾才會寫進 prompt，沒勾＝圖層照範本）："
+        : "請勾選會出現的圖層：";
     $("prompt-attach-hint").textContent = layout
       ? "送出時附上 版面.json（工具分頁「下載版面.json」）＋ 反黑圖（png）"
       : key === "nodemo"
@@ -475,46 +506,151 @@
   // 「左右並排」的排法（$Headline、$CTA 放在 $KV 旁邊）：$KV、$Headline、$CTA 中心點同一條水平線，
   // $CTA 和 $Headline 高度差不多；同一欄有 3 個（$Logo、$CTA、$URL）時垂直平均分配
   const WIDE_RECIPES = [
-    { code: "A1", text: "A 左圖右字：$KV 在左；右欄由上到下 $Headline、$CTA（置中於右欄），$Logo 右上角、$URL 右下角" },
-    { code: "B1", text: "B 右圖左字：$KV 在右；左欄由上到下 $Headline、$CTA（置中於左欄），$Logo 左上角、$URL 左下角" },
-    { code: "C1", text: "C 中間圖、字在兩邊：$KV 置中；左邊 $Headline、右邊 $CTA，兩個都垂直置中，跟 $KV 中心點在同一條水平線；$Logo 左上角、$URL 左下角" },
-    { code: "A2", stack: true, text: "A 左圖右字：$KV 在左（偏上），$KV 正下方放 $Headline；右邊 $Logo 右上角、$CTA 在右側中間、$URL 右下角" },
-    { code: "B2", stack: true, text: "B 右圖左字：$KV 在右（偏上），$KV 正下方放 $Headline；左邊 $Logo 左上角、$CTA 在左側中間、$URL 左下角" },
-    { code: "C2", text: "C 中間圖、字在兩邊：$KV 置中；左邊 $CTA、右邊 $Headline，兩個都垂直置中，跟 $KV 中心點在同一條水平線；$Logo 左上角、$URL 左下角" },
-    { code: "A5", text: "A 左圖右字（三欄）：$KV 在左；中間 $Headline 垂直置中；最右一欄由上到下 $Logo、$CTA、$URL 垂直平均分配；$KV、$Headline、$CTA 中心點在同一條水平線" },
-    { code: "B5", text: "B 右圖左字（三欄）：$KV 在右；中間 $Headline 垂直置中；最左一欄由上到下 $Logo、$CTA、$URL 垂直平均分配；$KV、$Headline、$CTA 中心點在同一條水平線" },
-    { code: "C3", text: "C 中間圖、字在兩邊：$KV 置中；左邊 $CTA、右邊 $Headline，兩個都垂直置中，跟 $KV 中心點在同一條水平線；$Logo 右上角、$URL 右下角" },
-    { code: "C4", text: "C 中間圖、字在兩邊：$KV 置中；左邊 $Headline、右邊 $CTA，兩個都垂直置中，跟 $KV 中心點在同一條水平線；$Logo 右上角、$URL 右下角" },
-    { code: "A3", stack: true, text: "A 左圖右字：$KV 在左（偏上），$KV 正下方放 $CTA；右邊 $Logo 右上角、$Headline 在右側中間、$URL 右下角" },
-    { code: "B3", stack: true, text: "B 右圖左字：$KV 在右（偏上），$KV 正下方放 $CTA；左邊 $Logo 左上角、$Headline 在左側中間、$URL 左下角" },
-    { code: "C5", stack: true, text: "C 中間圖、字在兩邊：$KV 置中（偏上），$KV 正下方放 $CTA；左邊 $Logo 左上角、$URL 左下角；右邊 $Headline 垂直置中" },
-    { code: "A4", text: "A 左圖右字：$KV 在左、比 A1 小 20%；右欄 $Headline、$CTA 靠右對齊，$Logo 右上角、$URL 右下角" },
-    { code: "B4", text: "B 右圖左字：$KV 在右、比 B1 小 20%；左欄 $Headline、$CTA 靠左對齊，$Logo 左上角、$URL 左下角" },
+    {
+      code: "A1",
+      text: "A 左圖右字：$KV 在左；右欄由上到下 $Headline、$CTA（置中於右欄），$Logo 右上角、$URL 右下角",
+    },
+    {
+      code: "B1",
+      text: "B 右圖左字：$KV 在右；左欄由上到下 $Headline、$CTA（置中於左欄），$Logo 左上角、$URL 左下角",
+    },
+    {
+      code: "C1",
+      text: "C 中間圖、字在兩邊：$KV 置中；左邊 $Headline、右邊 $CTA，兩個都垂直置中，跟 $KV 中心點在同一條水平線；$Logo 左上角、$URL 左下角",
+    },
+    {
+      code: "A2",
+      stack: true,
+      text: "A 左圖右字：$KV 在左（偏上），$KV 正下方放 $Headline；右邊 $Logo 右上角、$CTA 在右側中間、$URL 右下角",
+    },
+    {
+      code: "B2",
+      stack: true,
+      text: "B 右圖左字：$KV 在右（偏上），$KV 正下方放 $Headline；左邊 $Logo 左上角、$CTA 在左側中間、$URL 左下角",
+    },
+    {
+      code: "C2",
+      text: "C 中間圖、字在兩邊：$KV 置中；左邊 $CTA、右邊 $Headline，兩個都垂直置中，跟 $KV 中心點在同一條水平線；$Logo 左上角、$URL 左下角",
+    },
+    {
+      code: "A5",
+      text: "A 左圖右字（三欄）：$KV 在左；中間 $Headline 垂直置中；最右一欄由上到下 $Logo、$CTA、$URL 垂直平均分配；$KV、$Headline、$CTA 中心點在同一條水平線",
+    },
+    {
+      code: "B5",
+      text: "B 右圖左字（三欄）：$KV 在右；中間 $Headline 垂直置中；最左一欄由上到下 $Logo、$CTA、$URL 垂直平均分配；$KV、$Headline、$CTA 中心點在同一條水平線",
+    },
+    {
+      code: "C3",
+      text: "C 中間圖、字在兩邊：$KV 置中；左邊 $CTA、右邊 $Headline，兩個都垂直置中，跟 $KV 中心點在同一條水平線；$Logo 右上角、$URL 右下角",
+    },
+    {
+      code: "C4",
+      text: "C 中間圖、字在兩邊：$KV 置中；左邊 $Headline、右邊 $CTA，兩個都垂直置中，跟 $KV 中心點在同一條水平線；$Logo 右上角、$URL 右下角",
+    },
+    {
+      code: "A3",
+      stack: true,
+      text: "A 左圖右字：$KV 在左（偏上），$KV 正下方放 $CTA；右邊 $Logo 右上角、$Headline 在右側中間、$URL 右下角",
+    },
+    {
+      code: "B3",
+      stack: true,
+      text: "B 右圖左字：$KV 在右（偏上），$KV 正下方放 $CTA；左邊 $Logo 左上角、$Headline 在左側中間、$URL 左下角",
+    },
+    {
+      code: "C5",
+      stack: true,
+      text: "C 中間圖、字在兩邊：$KV 置中（偏上），$KV 正下方放 $CTA；左邊 $Logo 左上角、$URL 左下角；右邊 $Headline 垂直置中",
+    },
+    {
+      code: "A4",
+      text: "A 左圖右字：$KV 在左、比 A1 小 20%；右欄 $Headline、$CTA 靠右對齊，$Logo 右上角、$URL 右下角",
+    },
+    {
+      code: "B4",
+      text: "B 右圖左字：$KV 在右、比 B1 小 20%；左欄 $Headline、$CTA 靠左對齊，$Logo 左上角、$URL 左下角",
+    },
   ];
 
   const TALL_RECIPES = [
-    { code: "V1", text: "標準版：由上到下 $Logo 右上角 → $Headline 置中 → $KV 置中 → $CTA 置中 → $URL 右下角" },
-    { code: "V2", text: "$Logo 左上角；$KV 置中；$KV 正下方 $Headline 置中；再下面 $CTA 置中；$URL 右下角" },
-    { code: "V3", text: "$Logo 右上角；$Headline 置中；$KV 置中；$CTA 置中；$URL 左下角（對角對稱）" },
-    { code: "V4", text: "$Logo 左上角；$Headline 置中；$KV 置中；$CTA 置中；$URL 左下角（同側對稱）" },
-    { code: "V5", text: "$Logo 右上角；$KV 置中（偏上）；$KV 正下方 $Headline 置中；$CTA 置中；$URL 左下角" },
-    { code: "V6", text: "$Logo 左上角；$Headline 置中；$KV 置中；$CTA 置中；$URL 右下角（對角對稱）" },
-    { code: "V7", text: "$Logo 右上角；$KV 置中（偏上）；$KV 正下方 $Headline 置中；$CTA 置中；$URL 右下角" },
-    { code: "V8", text: "$Logo 左上角；$Headline 靠左；$KV 置中；$CTA 靠右；$URL 左下角（左右對稱）" },
-    { code: "V9", text: "$Logo 左上角；$KV 置中；$KV 下方同一列：$Headline 靠左、$CTA 靠右；$URL 正下方置中" },
-    { code: "V10", text: "$Logo 右上角；$Headline 置中；$KV 置中；最下面同一列：$CTA 靠左、$URL 右下角" },
-    { code: "V11", text: "$Logo 右上角；$Headline 靠右；$KV 置中；$CTA 靠左；$URL 右下角（左右對稱）" },
-    { code: "V12", text: "$Logo 右上角；$KV 置中；$KV 下方同一列：$Headline 靠左、$CTA 靠右；$URL 正下方置中" },
+    {
+      code: "V1",
+      text: "標準版：由上到下 $Logo 右上角 → $Headline 置中 → $KV 置中 → $CTA 置中 → $URL 右下角",
+    },
+    {
+      code: "V2",
+      text: "$Logo 左上角；$KV 置中；$KV 正下方 $Headline 置中；再下面 $CTA 置中；$URL 右下角",
+    },
+    {
+      code: "V3",
+      text: "$Logo 右上角；$Headline 置中；$KV 置中；$CTA 置中；$URL 左下角（對角對稱）",
+    },
+    {
+      code: "V4",
+      text: "$Logo 左上角；$Headline 置中；$KV 置中；$CTA 置中；$URL 左下角（同側對稱）",
+    },
+    {
+      code: "V5",
+      text: "$Logo 右上角；$KV 置中（偏上）；$KV 正下方 $Headline 置中；$CTA 置中；$URL 左下角",
+    },
+    {
+      code: "V6",
+      text: "$Logo 左上角；$Headline 置中；$KV 置中；$CTA 置中；$URL 右下角（對角對稱）",
+    },
+    {
+      code: "V7",
+      text: "$Logo 右上角；$KV 置中（偏上）；$KV 正下方 $Headline 置中；$CTA 置中；$URL 右下角",
+    },
+    {
+      code: "V8",
+      text: "$Logo 左上角；$Headline 靠左；$KV 置中；$CTA 靠右；$URL 左下角（左右對稱）",
+    },
+    {
+      code: "V9",
+      text: "$Logo 左上角；$KV 置中；$KV 下方同一列：$Headline 靠左、$CTA 靠右；$URL 正下方置中",
+    },
+    {
+      code: "V10",
+      text: "$Logo 右上角；$Headline 置中；$KV 置中；最下面同一列：$CTA 靠左、$URL 右下角",
+    },
+    {
+      code: "V11",
+      text: "$Logo 右上角；$Headline 靠右；$KV 置中；$CTA 靠左；$URL 右下角（左右對稱）",
+    },
+    {
+      code: "V12",
+      text: "$Logo 右上角；$KV 置中；$KV 下方同一列：$Headline 靠左、$CTA 靠右；$URL 正下方置中",
+    },
   ];
 
   // $Headline 和 $CTA 的排法：垂直＝同一欄上下疊（$CTA 在下）；水平＝分在 $KV 兩邊或同一列並排（中心點同一水平線）。
   // 標在分配表上，AI 才知道這一組要套哪一條規則（兩條不是衝突）
   const RECIPE_MODES = {
-    垂直排列: ["A1", "B1", "A4", "B4", "V1", "V2", "V3", "V4", "V5", "V6", "V7", "V8", "V10", "V11"],
+    垂直排列: [
+      "A1",
+      "B1",
+      "A4",
+      "B4",
+      "V1",
+      "V2",
+      "V3",
+      "V4",
+      "V5",
+      "V6",
+      "V7",
+      "V8",
+      "V10",
+      "V11",
+    ],
     水平排列: ["C1", "C2", "C3", "C4", "A5", "B5", "V9", "V12"],
   };
   function recipeMode(code) {
-    return Object.keys(RECIPE_MODES).find((mode) => RECIPE_MODES[mode].includes(code)) || "";
+    return (
+      Object.keys(RECIPE_MODES).find((mode) =>
+        RECIPE_MODES[mode].includes(code),
+      ) || ""
+    );
   }
 
   // 寬 ÷ 高：≥ 1.7 橫幅用橫幅表（≥ 4 的超扁尺寸跳過要在 $KV 下面疊東西的）；< 1.7 方形和直式用直式表
@@ -546,7 +682,9 @@
         const round = Math.floor(i / recipes.length);
         lines.push(
           `     _${i + 1}：${recipe.code}${recipeMode(recipe.code) ? `【${recipeMode(recipe.code)}】` : ""}　${recipe.text}${
-            round ? `（跟 _${i + 1 - recipes.length} 同結構，但 $KV 大小差 20% 以上，文字欄換對齊方式）` : ""
+            round
+              ? `（跟 _${i + 1 - recipes.length} 同結構，但 $KV 大小差 20% 以上，文字欄換對齊方式）`
+              : ""
           }`,
         );
       }
@@ -574,7 +712,9 @@
   async function buildExtend(demo, modules, count, fileName) {
     const n = modules.length;
     const versions = (m) =>
-      count > 1 ? `"${m.w}x${m.h}_1"～"${m.w}x${m.h}_${count}"` : `"${m.w}x${m.h}_1"`;
+      count > 1
+        ? `"${m.w}x${m.h}_1"～"${m.w}x${m.h}_${count}"`
+        : `"${m.w}x${m.h}_1"`;
     const list = moduleListLines(modules, versions, (m) => {
       const margin = safeMargin(m.w, m.h);
       return `邊距 m = ${margin} px；可用區域 = ${m.w - 2 * margin} x ${m.h - 2 * margin} px（所有圖層都要在裡面）；$KV 面積至少 ${Math.round(m.w * m.h * 0.35)} px²（畫布 35%）；固定大小類倍率 = ${fixedScale(m, demo)}`;
@@ -620,7 +760,8 @@
       {
         尺寸數: n,
         版型數量: count,
-        每個模組版型說明: count > 0 ? `${count} 組 layout` : "最相近模組的所有 layout",
+        每個模組版型說明:
+          count > 0 ? `${count} 組 layout` : "最相近模組的所有 layout",
         模組清單: list.join("\n"),
         圖層清單: layers.join("、"),
         CTA置中組數: Math.ceil(Math.max(count, 1) * 0.7),
@@ -708,15 +849,28 @@
 
   const layoutLayers = $("prompt-layout-layers");
   const layoutRules = $("prompt-layout-rules");
-  const LAYOUT_SIZE_IDS = ["prompt-layout-src-w", "prompt-layout-src-h", "prompt-layout-dst-w", "prompt-layout-dst-h"];
-  LAYOUT_SIZE_IDS.forEach((id) => $(id).addEventListener("input", () => $(id).classList.remove("is-invalid")));
-  layoutLayers.addEventListener("input", () => layoutLayers.classList.remove("is-invalid"));
-  layoutRules.addEventListener("input", () => layoutRules.classList.remove("is-invalid"));
+  const LAYOUT_SIZE_IDS = [
+    "prompt-layout-src-w",
+    "prompt-layout-src-h",
+    "prompt-layout-dst-w",
+    "prompt-layout-dst-h",
+  ];
+  LAYOUT_SIZE_IDS.forEach((id) =>
+    $(id).addEventListener("input", () => $(id).classList.remove("is-invalid")),
+  );
+  layoutLayers.addEventListener("input", () =>
+    layoutLayers.classList.remove("is-invalid"),
+  );
+  layoutRules.addEventListener("input", () =>
+    layoutRules.classList.remove("is-invalid"),
+  );
 
   // 「- $Title：說明」→ { name, desc }；不是這個格式的行 name 為 null
   function parseLayoutLine(line) {
     const m = /^\s*[-－•]?\s*(.+?)\s*[：:]\s*(.*)$/.exec(line);
-    return m ? { name: m[1], desc: m[2].trim() } : { name: null, desc: line.trim() };
+    return m
+      ? { name: m[1], desc: m[2].trim() }
+      : { name: null, desc: line.trim() };
   }
 
   // 帶入圖層名稱（上層在前）；已經寫過說明的同名圖層保留說明
@@ -730,7 +884,9 @@
           kept.set(item.name.toLowerCase(), item.desc);
         }
       });
-    layoutLayers.value = names.map((name) => `- ${name}：${kept.get(name.toLowerCase()) || ""}`).join("\n");
+    layoutLayers.value = names
+      .map((name) => `- ${name}：${kept.get(name.toLowerCase()) || ""}`)
+      .join("\n");
     layoutLayers.classList.remove("is-invalid");
   }
 
@@ -738,7 +894,8 @@
   function applyLayoutInfo(info) {
     const status = $("prompt-layout-layers-status");
     if (!info) {
-      status.textContent = "目前沒有開啟的 PSD（先到「工具」分頁上傳圖檔，或在 Photoshop 開一份 PSD）";
+      status.textContent =
+        "目前沒有開啟的 PSD（先到「工具」分頁上傳圖檔，或在 Photoshop 開一份 PSD）";
       return;
     }
     $("prompt-layout-src-w").value = String(info.width);
@@ -748,7 +905,10 @@
   }
 
   $("btn-layout-fill-layers").addEventListener("click", () => {
-    const info = typeof window.getToolLayoutInfo === "function" ? window.getToolLayoutInfo() : null;
+    const info =
+      typeof window.getToolLayoutInfo === "function"
+        ? window.getToolLayoutInfo()
+        : null;
     applyLayoutInfo(info);
   });
 
@@ -767,7 +927,12 @@
   // 有錯放進 errors；沒錯回傳 prompt（Promise）
   function buildLayout(errors) {
     const size = {};
-    const names = { "prompt-layout-src-w": "原圖寬", "prompt-layout-src-h": "原圖高", "prompt-layout-dst-w": "新圖寬", "prompt-layout-dst-h": "新圖高" };
+    const names = {
+      "prompt-layout-src-w": "原圖寬",
+      "prompt-layout-src-h": "原圖高",
+      "prompt-layout-dst-w": "新圖寬",
+      "prompt-layout-dst-h": "新圖高",
+    };
     let badSize = false;
     LAYOUT_SIZE_IDS.forEach((id) => {
       const n = positiveInt($(id));
@@ -786,11 +951,15 @@
       .map((line) => {
         const item = parseLayoutLine(line);
         // 沒寫說明的圖層：請 AI 看反黑圖
-        return item.name ? `- ${item.name}：${item.desc || "（看反黑圖判斷）"}` : line.trim();
+        return item.name
+          ? `- ${item.name}：${item.desc || "（看反黑圖判斷）"}`
+          : line.trim();
       });
     if (!lines.length) {
       layoutLayers.classList.add("is-invalid");
-      errors.push("請填圖層說明（按「帶入目前 PSD 圖層」可以自動帶入圖層名稱）");
+      errors.push(
+        "請填圖層說明（按「帶入目前 PSD 圖層」可以自動帶入圖層名稱）",
+      );
     }
     const rules = String(layoutRules.value || "").trim();
     if (!rules) {
@@ -843,7 +1012,9 @@
         setError(errors.join("\n"));
         return;
       }
-      showOutput(await buildNoDemo(modules, readCount(), modulesFileName(modules)));
+      showOutput(
+        await buildNoDemo(modules, readCount(), modulesFileName(modules)),
+      );
       return;
     }
 
@@ -861,7 +1032,9 @@
         setError(errors.join("\n"));
         return;
       }
-      showOutput(await buildExtend(demo, modules, count, modulesFileName(modules)));
+      showOutput(
+        await buildExtend(demo, modules, count, modulesFileName(modules)),
+      );
       return;
     }
 
@@ -883,7 +1056,9 @@
 
   const root = $("main-view-prompt");
   $("btn-generate-prompt").addEventListener("click", () => {
-    generate().catch((error) => setError(`產生失敗：${error.message || error}`));
+    generate().catch((error) =>
+      setError(`產生失敗：${error.message || error}`),
+    );
   });
 
   // ----- 編輯Prompt模板：選情境 → 編輯公版文字 → 儲存（存到存取資料夾的 prompt_templates.json） -----
@@ -908,12 +1083,18 @@
     let shownKey = null;
 
     function selectedKey() {
-      const i = typeof picker.selectedIndex === "number" && picker.selectedIndex >= 0 ? picker.selectedIndex : 0;
+      const i =
+        typeof picker.selectedIndex === "number" && picker.selectedIndex >= 0
+          ? picker.selectedIndex
+          : 0;
       return (PROMPT_TEMPLATE_KEYS[i] || PROMPT_TEMPLATE_KEYS[0]).key;
     }
 
     function selectKey(key) {
-      const index = Math.max(0, PROMPT_TEMPLATE_KEYS.findIndex((item) => item.key === key));
+      const index = Math.max(
+        0,
+        PROMPT_TEMPLATE_KEYS.findIndex((item) => item.key === key),
+      );
       pickerMenu.querySelectorAll("sp-menu-item").forEach((item, i) => {
         if (i === index) {
           item.setAttribute("selected", "");
@@ -960,7 +1141,11 @@
       openDialogCount += 1;
       try {
         await (dialog.uxpShowModal
-          ? dialog.uxpShowModal({ title: "編輯Prompt模板", resize: "none", size: { width: 720, height: 640 } })
+          ? dialog.uxpShowModal({
+              title: "編輯Prompt模板",
+              resize: "none",
+              size: { width: 720, height: 640 },
+            })
           : dialog.showModal());
       } catch (_error) {
         // 關閉時的 reject 略過
@@ -981,7 +1166,10 @@
       const custom = await loadPromptTemplates(false);
       const all = {};
       PROMPT_TEMPLATE_KEYS.forEach(({ key }) => {
-        all[key] = key in drafts ? drafts[key] : custom[key] || DEFAULT_PROMPT_TEMPLATES[key];
+        all[key] =
+          key in drafts
+            ? drafts[key]
+            : custom[key] || DEFAULT_PROMPT_TEMPLATES[key];
       });
       try {
         await savePromptTemplates(all);

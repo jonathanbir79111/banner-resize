@@ -26,7 +26,10 @@
     blocks: new Map(),
     // psd調黑的範圍：所有圖層（$BG、背景圖層除外）
     targets: (doc) =>
-      toolLayers(doc).filter((layer) => !sameLayerName(layer.name, "$BG") && !layer.isBackgroundLayer),
+      toolLayers(doc).filter(
+        (layer) =>
+          !sameLayerName(layer.name, "$BG") && !layer.isBackgroundLayer,
+      ),
   };
 
   const view = {
@@ -59,7 +62,9 @@
       setTimeout(render, 0);
     }
   }
-  toolPicker.addEventListener("change", (event) => showTool(readPickerIndex(event)));
+  toolPicker.addEventListener("change", (event) =>
+    showTool(readPickerIndex(event)),
+  );
   // 目前只有一個工具：預選「圖層製作」、直接顯示
   setPickerIndex(toolPicker, 0);
   showTool(0);
@@ -81,7 +86,9 @@
 
   // $ 開頭的圖層（群組也算一個）；其他群組往裡找；「圖層調黑」藏起來的原圖層不列
   function toolLayers(doc) {
-    const hiddenOriginals = new Set([...toolStore.blocks.values()].map((record) => record.originalId));
+    const hiddenOriginals = new Set(
+      [...toolStore.blocks.values()].map((record) => record.originalId),
+    );
     const out = [];
     (function walk(node) {
       for (const layer of listLayers(node)) {
@@ -100,7 +107,9 @@
   }
 
   function findLayer(id) {
-    return docOpen() ? findLayerWhere(toolStore.doc, (item) => item.id === id) : null;
+    return docOpen()
+      ? findLayerWhere(toolStore.doc, (item) => item.id === id)
+      : null;
   }
 
   function selectedLayer() {
@@ -122,7 +131,11 @@
       } catch (_error) {
         bounds = null;
       }
-      view.info[layer.id] = { name: String(layer.name), bounds, visible: Boolean(layer.visible) };
+      view.info[layer.id] = {
+        name: String(layer.name),
+        bounds,
+        visible: Boolean(layer.visible),
+      };
     });
     if (view.selectedId != null && !view.info[view.selectedId]) {
       view.selectedId = null;
@@ -135,7 +148,9 @@
       return;
     }
     const doc = toolStore.doc;
-    const targets = ids ? view.layers.filter((layer) => ids.includes(layer.id)) : view.layers;
+    const targets = ids
+      ? view.layers.filter((layer) => ids.includes(layer.id))
+      : view.layers;
     const tempFolder = await localFileSystem.getTemporaryFolder();
     const failed = [];
     await runModal(async () => {
@@ -148,12 +163,16 @@
           continue;
         }
         try {
-          const file = await tempFolder.createFile(`tool-preview-${doc.id}-${layer.id}.png`, {
-            overwrite: true,
-          });
+          const file = await tempFolder.createFile(
+            `tool-preview-${doc.id}-${layer.id}.png`,
+            {
+              overwrite: true,
+            },
+          );
           await exportLayerPreviewPng(doc, layer, file, String(layer.name));
           const buffer = await file.read({ format: formats.binary });
-          view.images[layer.id] = `data:image/png;base64,${arrayBufferToBase64(buffer)}`;
+          view.images[layer.id] =
+            `data:image/png;base64,${arrayBufferToBase64(buffer)}`;
         } catch (error) {
           delete view.images[layer.id];
           failed.push(`${layer.name}：${error.message || error}`);
@@ -162,7 +181,9 @@
       await closeLeftoverPreviewDocuments();
       app.activeDocument = doc;
     }, "擷取工具預覽");
-    view.captureNote = failed.length ? `有圖層沒擷取到預覽：${failed.join("、")}` : "";
+    view.captureNote = failed.length
+      ? `有圖層沒擷取到預覽：${failed.join("、")}`
+      : "";
     setStatus();
   }
 
@@ -208,7 +229,9 @@
     }
     if (!docOpen()) {
       resetAll();
-      await app.showAlert("還沒有上傳圖檔（或工具的 PSD 已經關閉），請先上傳圖檔（.psd）");
+      await app.showAlert(
+        "還沒有上傳圖檔（或工具的 PSD 已經關閉），請先上傳圖檔（.psd）",
+      );
       return;
     }
     view.busy = true;
@@ -229,7 +252,9 @@
 
   function setStatus(text) {
     $("tool-file-label").textContent =
-      text || view.captureNote || (toolStore.fileName ? `圖檔：${toolStore.fileName}` : "");
+      text ||
+      view.captureNote ||
+      (toolStore.fileName ? `圖檔：${toolStore.fileName}` : "");
   }
 
   function resetAll() {
@@ -343,7 +368,10 @@
         } catch (_error) {
           bounds = null;
         }
-        if (!bounds || !(bounds.right - bounds.left >= 1 && bounds.bottom - bounds.top >= 1)) {
+        if (
+          !bounds ||
+          !(bounds.right - bounds.left >= 1 && bounds.bottom - bounds.top >= 1)
+        ) {
           return; // 空圖層（版面.json 也不會有）
         }
         const name = String(layer.name || "").trim();
@@ -394,7 +422,9 @@
 
   function fillLayerPicker() {
     fillPicker(layerPicker, view.layers.map(layerLabel));
-    const index = view.layers.findIndex((layer) => layer.id === view.selectedId);
+    const index = view.layers.findIndex(
+      (layer) => layer.id === view.selectedId,
+    );
     if (index >= 0) {
       setPickerIndex(layerPicker, index);
     }
@@ -422,7 +452,12 @@
 
   function toStage(b) {
     const s = view.scale;
-    return { left: b.left * s, top: b.top * s, width: (b.right - b.left) * s, height: (b.bottom - b.top) * s };
+    return {
+      left: b.left * s,
+      top: b.top * s,
+      width: (b.right - b.left) * s,
+      height: (b.bottom - b.top) * s,
+    };
   }
 
   function place(node, r) {
@@ -586,8 +621,16 @@
     place(view.selection.box, r);
     const half = HANDLE_SIZE / 2;
     view.selection.handles.forEach(({ corner, node }) => {
-      const x = corner.includes("w") ? r.left : corner.includes("e") ? r.left + r.width : r.left + r.width / 2;
-      const y = corner.includes("n") ? r.top : corner.includes("s") ? r.top + r.height : r.top + r.height / 2;
+      const x = corner.includes("w")
+        ? r.left
+        : corner.includes("e")
+          ? r.left + r.width
+          : r.left + r.width / 2;
+      const y = corner.includes("n")
+        ? r.top
+        : corner.includes("s")
+          ? r.top + r.height
+          : r.top + r.height / 2;
       node.style.left = `${x - half}px`;
       node.style.top = `${y - half}px`;
     });
@@ -674,9 +717,16 @@
         return false;
       }
       const r = toStage(info.bounds);
-      return x >= r.left && x <= r.left + r.width && y >= r.top && y <= r.top + r.height;
+      return (
+        x >= r.left &&
+        x <= r.left + r.width &&
+        y >= r.top &&
+        y <= r.top + r.height
+      );
     });
-    const nonBg = hits.find((layer) => !sameLayerName(view.info[layer.id].name, "$BG"));
+    const nonBg = hits.find(
+      (layer) => !sameLayerName(view.info[layer.id].name, "$BG"),
+    );
     return nonBg || hits[0] || null;
   }
 
@@ -723,12 +773,14 @@
     const onMove = (e) => {
       const dx = (e.clientX - start.x) / view.scale;
       const dy = (e.clientY - start.y) / view.scale;
-      next = corner ? resizedBounds(orig, corner, dx, dy) : {
-        left: orig.left + dx,
-        top: orig.top + dy,
-        right: orig.right + dx,
-        bottom: orig.bottom + dy,
-      };
+      next = corner
+        ? resizedBounds(orig, corner, dx, dy)
+        : {
+            left: orig.left + dx,
+            top: orig.top + dy,
+            right: orig.right + dx,
+            bottom: orig.bottom + dy,
+          };
       const node = view.nodes[id];
       if (node) {
         place(node, toStage(next));
@@ -751,7 +803,10 @@
         if (!layer) {
           return;
         }
-        await runModal(() => setLayerBounds(layer, next), corner ? "縮放圖層" : "移動圖層");
+        await runModal(
+          () => setLayerBounds(layer, next),
+          corner ? "縮放圖層" : "移動圖層",
+        );
         await reload(corner ? [id] : null);
       });
     };
@@ -798,7 +853,11 @@
     const h = b.bottom - b.top;
     const tw = target.right - target.left;
     const th = target.bottom - target.top;
-    if (w >= 1 && h >= 1 && (Math.abs(tw - w) >= 0.5 || Math.abs(th - h) >= 0.5)) {
+    if (
+      w >= 1 &&
+      h >= 1 &&
+      (Math.abs(tw - w) >= 0.5 || Math.abs(th - h) >= 0.5)
+    ) {
       await scaleLayerXY(layer, tw / w, th / h);
     }
     const nb = readLayerBounds(layer);
@@ -816,7 +875,10 @@
         {
           _obj: "transform",
           _target: [{ _ref: "layer", _id: layer.id }],
-          freeTransformCenterState: { _enum: "quadCenterState", _value: "QCSAverage" },
+          freeTransformCenterState: {
+            _enum: "quadCenterState",
+            _value: "QCSAverage",
+          },
           angle: { _unit: "angleUnit", _value: degrees },
         },
       ],
@@ -880,14 +942,18 @@
     FIELD_KEYS.forEach((key) => {
       values[key] = readField(key);
     });
-    const changed = (key) => values[key] != null && Math.abs(values[key] - shown[key]) > 1e-6;
+    const changed = (key) =>
+      values[key] != null && Math.abs(values[key] - shown[key]) > 1e-6;
     const hidden = $("tool-field-hidden").checked;
     const info = view.info[id];
     const visibilityChanged = Boolean(info) && hidden === info.visible;
     if (!FIELD_KEYS.some(changed) && !visibilityChanged) {
       return;
     }
-    if ((changed("width") && values.width < 1) || (changed("height") && values.height < 1)) {
+    if (
+      (changed("width") && values.width < 1) ||
+      (changed("height") && values.height < 1)
+    ) {
       await app.showAlert("寬度、長度至少 1px");
       showFields();
       return;
@@ -920,7 +986,12 @@
           }
           const left = changed("left") ? (values.left / 100) * W : b.left;
           const top = changed("top") ? (values.top / 100) * H : b.top;
-          await setLayerBounds(layer, { left, top, right: left + w, bottom: top + h });
+          await setLayerBounds(layer, {
+            left,
+            top,
+            right: left + w,
+            bottom: top + h,
+          });
           rescaled = rescaled || changed("width") || changed("height");
         }
         if (visibilityChanged) {
@@ -949,7 +1020,9 @@
       if (current == null) {
         return;
       }
-      fieldInput(key).value = String(round(current + dir * FIELD_STEPS[key], 2));
+      fieldInput(key).value = String(
+        round(current + dir * FIELD_STEPS[key], 2),
+      );
       applyFields();
     });
   });
@@ -971,7 +1044,9 @@
             [
               {
                 _obj: "move",
-                _target: [{ _ref: "layer", _enum: "ordinal", _value: "targetEnum" }],
+                _target: [
+                  { _ref: "layer", _enum: "ordinal", _value: "targetEnum" },
+                ],
                 to: { _ref: "layer", _enum: "ordinal", _value: where },
                 _options: { dialogOptions: "dontDisplay" },
               },
@@ -987,7 +1062,9 @@
   // ----- 調黑 -----
 
   function syncButtons() {
-    $("btn-tool-blackout-all").textContent = toolStore.blackoutAll ? "psd原色" : "psd調黑";
+    $("btn-tool-blackout-all").textContent = toolStore.blackoutAll
+      ? "psd原色"
+      : "psd調黑";
     const layer = selectedLayer();
     $("btn-tool-layer-blackout").textContent =
       layer && isLayerBlackedOut(layer, toolStore) ? "圖層原色" : "圖層調黑";
@@ -1038,7 +1115,10 @@
   async function withToolTexts(layer, work, write) {
     const doc = toolStore.doc;
     app.activeDocument = doc;
-    if (isTextLayer(layer) || (!isSmartObject(layer) && canSearchChildren(layer))) {
+    if (
+      isTextLayer(layer) ||
+      (!isSmartObject(layer) && canSearchChildren(layer))
+    ) {
       return work(doc, isTextLayer(layer) ? [layer] : collectTextLayers(layer));
     }
     if (!isSmartObject(layer)) {
@@ -1072,8 +1152,12 @@
 
   function insertBreak(input) {
     const value = input.value;
-    const start = Number.isFinite(input.selectionStart) ? input.selectionStart : value.length;
-    const end = Number.isFinite(input.selectionEnd) ? input.selectionEnd : start;
+    const start = Number.isFinite(input.selectionStart)
+      ? input.selectionStart
+      : value.length;
+    const end = Number.isFinite(input.selectionEnd)
+      ? input.selectionEnd
+      : start;
     input.value = `${value.slice(0, start)}\n${value.slice(end)}`;
     try {
       input.selectionStart = input.selectionEnd = start + 1;
@@ -1105,13 +1189,20 @@
         return;
       }
       await runModal(async () => {
-        texts = await withToolTexts(layer, async (doc, layers) => {
-          const out = [];
-          for (const item of layers) {
-            out.push({ name: String(item.name), text: await readLayerText(doc, item) });
-          }
-          return out;
-        }, false);
+        texts = await withToolTexts(
+          layer,
+          async (doc, layers) => {
+            const out = [];
+            for (const item of layers) {
+              out.push({
+                name: String(item.name),
+                text: await readLayerText(doc, item),
+              });
+            }
+            return out;
+          },
+          false,
+        );
       }, "工具：讀取文字");
     });
     if (!texts.length) {
@@ -1155,7 +1246,9 @@
   }
 
   function textChanged(edit) {
-    return edit.inputs.some((input, i) => !sameText(input.value, edit.texts[i].text));
+    return edit.inputs.some(
+      (input, i) => !sameText(input.value, edit.texts[i].text),
+    );
   }
 
   async function confirmTextEditor() {
@@ -1163,7 +1256,9 @@
     if (!edit) {
       return;
     }
-    const values = edit.inputs.map((input) => input.value.replace(/\r\n?|\n/g, "\r"));
+    const values = edit.inputs.map((input) =>
+      input.value.replace(/\r\n?|\n/g, "\r"),
+    );
     closeTextEditor();
     if (!values.some((value, i) => !sameText(value, edit.texts[i].text))) {
       return;
@@ -1174,14 +1269,18 @@
         return;
       }
       await runModal(async () => {
-        await withToolTexts(layer, async (_doc, layers) => {
-          if (layers.length !== values.length) {
-            throw new Error("文字圖層數量已改變，請重新雙擊編輯");
-          }
-          for (let i = 0; i < layers.length; i++) {
-            await writeLayerText(layers[i], values[i]);
-          }
-        }, true);
+        await withToolTexts(
+          layer,
+          async (_doc, layers) => {
+            if (layers.length !== values.length) {
+              throw new Error("文字圖層數量已改變，請重新雙擊編輯");
+            }
+            for (let i = 0; i < layers.length; i++) {
+              await writeLayerText(layers[i], values[i]);
+            }
+          },
+          true,
+        );
       }, "工具：更新文字");
       await reload([edit.id]);
     });
@@ -1216,7 +1315,15 @@
   });
 
   // 文字樣式視窗
-  const fontState = { fonts: null, families: [], styles: [], weights: [], available: [], align: "left", swatchClick: 0 };
+  const fontState = {
+    fonts: null,
+    families: [],
+    styles: [],
+    weights: [],
+    available: [],
+    align: "left",
+    swatchClick: 0,
+  };
 
   function fillToolFontStyles(family, preferred) {
     const available = (fontState.fonts || [])
@@ -1228,7 +1335,9 @@
     const labels = [];
     if (available.length) {
       FONT_WEIGHTS.forEach(([weight, name]) => {
-        const matches = available.filter((style) => fontWeightOf(style) === weight);
+        const matches = available.filter(
+          (style) => fontWeightOf(style) === weight,
+        );
         if (matches.length) {
           matches.forEach((style) => {
             styles.push(style);
@@ -1254,7 +1363,11 @@
     });
     let index = styles.indexOf(preferred);
     if (index < 0) index = styles.indexOf("Regular");
-    if (index < 0) index = Math.max(styles.findIndex((style) => style !== null), 0);
+    if (index < 0)
+      index = Math.max(
+        styles.findIndex((style) => style !== null),
+        0,
+      );
     setPickerIndex(picker, index);
   }
 
@@ -1266,7 +1379,9 @@
     }
     const target = fontState.weights[index] || 400;
     return fontState.available.reduce((best, s) =>
-      Math.abs(fontWeightOf(s) - target) < Math.abs(fontWeightOf(best) - target) ? s : best,
+      Math.abs(fontWeightOf(s) - target) < Math.abs(fontWeightOf(best) - target)
+        ? s
+        : best,
     );
   }
 
@@ -1281,10 +1396,14 @@
   function updateToolSwatch() {
     const value = $("tool-text-color").value.trim();
     const parsed = parseColor(value);
-    $("tool-text-color-swatch").style.background = parsed ? parsed.hex : "transparent";
+    $("tool-text-color-swatch").style.background = parsed
+      ? parsed.hex
+      : "transparent";
     let hint = "";
     if (!parsed) {
-      hint = value ? "看不懂這個顏色，可輸入 #RGB、#RRGGBB、rgb()、rgba()、hsl()、hsla()、hsb()" : "";
+      hint = value
+        ? "看不懂這個顏色，可輸入 #RGB、#RRGGBB、rgb()、rgba()、hsl()、hsla()、hsb()"
+        : "";
     } else if (parsed.alpha < 1) {
       hint = `會套用 ${parsed.hex}（Photoshop 文字顏色沒有透明度，透明度會忽略）`;
     } else if (parsed.hex.toLowerCase() !== value.toLowerCase()) {
@@ -1313,7 +1432,9 @@
     }
     fontState.swatchClick = 0;
     try {
-      const picked = await pickColorInPhotoshop($("tool-text-color").value.trim());
+      const picked = await pickColorInPhotoshop(
+        $("tool-text-color").value.trim(),
+      );
       if (picked) {
         $("tool-text-color").value = picked;
         updateToolSwatch();
@@ -1322,8 +1443,12 @@
       await app.showAlert(`無法開啟檢色器：${describeModalError(error)}`);
     }
   });
-  $("btn-tool-style-cancel").addEventListener("click", () => $("tool-text-style-dialog").close("cancel"));
-  $("btn-tool-style-ok").addEventListener("click", () => $("tool-text-style-dialog").close("confirm"));
+  $("btn-tool-style-cancel").addEventListener("click", () =>
+    $("tool-text-style-dialog").close("cancel"),
+  );
+  $("btn-tool-style-ok").addEventListener("click", () =>
+    $("tool-text-style-dialog").close("confirm"),
+  );
 
   async function openTextStyle(id) {
     if (view.busy || !docOpen()) {
@@ -1337,10 +1462,17 @@
     let style = null;
     try {
       await runModal(async () => {
-        style = await withToolTexts(layer, async (_doc, layers) => (layers.length ? textStyleOf(layers[0]) : null), false);
+        style = await withToolTexts(
+          layer,
+          async (_doc, layers) =>
+            layers.length ? textStyleOf(layers[0]) : null,
+          false,
+        );
       }, "工具：讀取文字樣式");
       loading.update(10, "載入字型清單…");
-      fontState.fonts = fontState.fonts || (await loadFonts((ratio) => loading.update(10 + ratio * 80)));
+      fontState.fonts =
+        fontState.fonts ||
+        (await loadFonts((ratio) => loading.update(10 + ratio * 80)));
     } catch (error) {
       await loading.done();
       await app.showAlert(`無法讀取文字樣式：${describeModalError(error)}`);
@@ -1351,12 +1483,24 @@
       await app.showAlert(`${layer.name} 沒有文字`);
       return;
     }
-    const families = [...new Set(fontState.fonts.map((font) => font.family))].sort((a, b) => a.localeCompare(b));
-    const current = fontState.fonts.find((font) => font.postScriptName === style.font) || null;
-    fontState.families = current ? families : [`（目前字型）${style.font || "未知"}`, ...families];
+    const families = [
+      ...new Set(fontState.fonts.map((font) => font.family)),
+    ].sort((a, b) => a.localeCompare(b));
+    const current =
+      fontState.fonts.find((font) => font.postScriptName === style.font) ||
+      null;
+    fontState.families = current
+      ? families
+      : [`（目前字型）${style.font || "未知"}`, ...families];
     fillPicker($("tool-font-family"), fontState.families);
-    setPickerIndex($("tool-font-family"), current ? Math.max(fontState.families.indexOf(current.family), 0) : 0);
-    fillToolFontStyles(current ? current.family : "", current ? current.style : "");
+    setPickerIndex(
+      $("tool-font-family"),
+      current ? Math.max(fontState.families.indexOf(current.family), 0) : 0,
+    );
+    fillToolFontStyles(
+      current ? current.family : "",
+      current ? current.style : "",
+    );
     $("tool-font-size").value = style.size > 0 ? String(style.size) : "";
     $("tool-text-color").value = style.color;
     fontState.align = style.align;
@@ -1365,7 +1509,12 @@
     loading.update(100);
     await loading.done();
 
-    if (!(await showDialog($("tool-text-style-dialog"), `文字樣式：${layer.name}`))) {
+    if (
+      !(await showDialog(
+        $("tool-text-style-dialog"),
+        `文字樣式：${layer.name}`,
+      ))
+    ) {
       return;
     }
     const size = parseFloat($("tool-font-size").value);
@@ -1375,24 +1524,37 @@
       return;
     }
     if (!color) {
-      await app.showAlert("看不懂這個顏色，例如 #000000、#000、rgb(0, 0, 0)、hsl(0, 0%, 0%)。");
+      await app.showAlert(
+        "看不懂這個顏色，例如 #000000、#000、rgb(0, 0, 0)、hsl(0, 0%, 0%)。",
+      );
       return;
     }
     const family = fontState.families[$("tool-font-family").selectedIndex];
     const styleName = pickedToolFontStyle();
-    const picked = fontState.fonts.find((font) => font.family === family && font.style === styleName);
-    const next = { font: picked ? picked.postScriptName : "", size, color: color.hex, align: fontState.align };
+    const picked = fontState.fonts.find(
+      (font) => font.family === family && font.style === styleName,
+    );
+    const next = {
+      font: picked ? picked.postScriptName : "",
+      size,
+      color: color.hex,
+      align: fontState.align,
+    };
     await task("更新文字樣式", async () => {
       const target = findLayer(id);
       if (!target) {
         return;
       }
       await runModal(async () => {
-        await withToolTexts(target, async (_doc, layers) => {
-          for (const item of layers) {
-            await applyTextStyle(item, next);
-          }
-        }, true);
+        await withToolTexts(
+          target,
+          async (_doc, layers) => {
+            for (const item of layers) {
+              await applyTextStyle(item, next);
+            }
+          },
+          true,
+        );
       }, "工具：更新文字樣式");
       await reload([id]);
     });
@@ -1421,13 +1583,21 @@
     await task("調整版面尺寸", async () => {
       await runModal(async () => {
         app.activeDocument = toolStore.doc;
-        await toolStore.doc.resizeCanvas(w, h, constants.AnchorPosition.MIDDLECENTER);
+        await toolStore.doc.resizeCanvas(
+          w,
+          h,
+          constants.AnchorPosition.MIDDLECENTER,
+        );
       }, "工具：調整版面尺寸");
       await reload("all");
     });
   });
-  $("btn-tool-canvas-cancel").addEventListener("click", () => $("tool-canvas-dialog").close("cancel"));
-  $("btn-tool-canvas-ok").addEventListener("click", () => $("tool-canvas-dialog").close("confirm"));
+  $("btn-tool-canvas-cancel").addEventListener("click", () =>
+    $("tool-canvas-dialog").close("cancel"),
+  );
+  $("btn-tool-canvas-ok").addEventListener("click", () =>
+    $("tool-canvas-dialog").close("confirm"),
+  );
 
   $("btn-tool-add-text").addEventListener("click", () =>
     task("新增文字", async () => {
@@ -1460,7 +1630,9 @@
   );
 
   function duplicateName(name) {
-    const used = new Set(view.layers.map((layer) => String(layer.name).toLowerCase()));
+    const used = new Set(
+      view.layers.map((layer) => String(layer.name).toLowerCase()),
+    );
     if (!name.startsWith("$")) {
       return `${name} 拷貝`;
     }
@@ -1602,7 +1774,9 @@
     }
     if (!docOpen()) {
       resetAll();
-      await app.showAlert("還沒有上傳圖檔（或工具的 PSD 已經關閉），請先上傳圖檔（.psd）");
+      await app.showAlert(
+        "還沒有上傳圖檔（或工具的 PSD 已經關閉），請先上傳圖檔（.psd）",
+      );
       return;
     }
     let folder = null;
@@ -1621,17 +1795,27 @@
       await runModal(async () => {
         app.activeDocument = doc;
         if (wanted.psd) {
-          const file = await folder.createFile(`${base}.psd`, { overwrite: true });
-          await doc.saveAs.psd(file, { embedColorProfile: true, maximizeCompatibility: true }, true);
+          const file = await folder.createFile(`${base}.psd`, {
+            overwrite: true,
+          });
+          await doc.saveAs.psd(
+            file,
+            { embedColorProfile: true, maximizeCompatibility: true },
+            true,
+          );
           saved.push(file.name);
         }
         if (wanted.png) {
-          const file = await folder.createFile(`${base}.png`, { overwrite: true });
+          const file = await folder.createFile(`${base}.png`, {
+            overwrite: true,
+          });
           await doc.saveAs.png(file, { compression: 6 }, true);
           saved.push(file.name);
         }
         if (wanted.jpg) {
-          const file = await folder.createFile(`${base}.jpg`, { overwrite: true });
+          const file = await folder.createFile(`${base}.jpg`, {
+            overwrite: true,
+          });
           await doc.saveAs.jpg(file, { quality: 12 }, true);
           saved.push(file.name);
         }
@@ -1716,7 +1900,9 @@
     }
     if (!docOpen()) {
       resetAll();
-      await app.showAlert("還沒有上傳圖檔（或工具的 PSD 已經關閉），請先上傳圖檔（.psd）");
+      await app.showAlert(
+        "還沒有上傳圖檔（或工具的 PSD 已經關閉），請先上傳圖檔（.psd）",
+      );
       return;
     }
     let text = "";
@@ -1728,9 +1914,12 @@
     }
     let file = null;
     try {
-      file = await localFileSystem.getFileForSaving(`${toolStore.baseName || "banner"}_layout.json`, {
-        types: ["json"],
-      });
+      file = await localFileSystem.getFileForSaving(
+        `${toolStore.baseName || "banner"}_layout.json`,
+        {
+          types: ["json"],
+        },
+      );
     } catch (_error) {
       file = null;
     }
@@ -1757,7 +1946,13 @@
     return {
       _obj: "set",
       _target: [{ _ref: "channel", _property: "selection" }],
-      to: { _obj: "rectangle", top: px(top), left: px(left), bottom: px(bottom), right: px(right) },
+      to: {
+        _obj: "rectangle",
+        top: px(top),
+        left: px(left),
+        bottom: px(bottom),
+        right: px(right),
+      },
     };
   }
   const DESELECT = {
@@ -1805,7 +2000,14 @@
       work = doc.activeLayers[0];
     } else {
       try {
-        await playSync([{ _obj: "rasterizeLayer", _target: [{ _ref: "layer", _enum: "ordinal", _value: "targetEnum" }] }]);
+        await playSync([
+          {
+            _obj: "rasterizeLayer",
+            _target: [
+              { _ref: "layer", _enum: "ordinal", _value: "targetEnum" },
+            ],
+          },
+        ]);
       } catch (_error) {
         // 本來就是點陣圖層
       }
@@ -1822,7 +2024,13 @@
     const th = Math.max(Math.round(target.bottom - target.top), 3);
     const c = Math.max(
       1,
-      Math.min(Math.round(Math.min(sw, sh) * 0.35), Math.floor(sw / 2) - 1, Math.floor(sh / 2) - 1, Math.floor(tw / 2) - 1, Math.floor(th / 2) - 1),
+      Math.min(
+        Math.round(Math.min(sw, sh) * 0.35),
+        Math.floor(sw / 2) - 1,
+        Math.floor(sh / 2) - 1,
+        Math.floor(tw / 2) - 1,
+        Math.floor(th / 2) - 1,
+      ),
     );
     const cols = sliceAxis(sw, tw, c, Math.round(sw * 0.45));
     const rows = sliceAxis(sh, th, c, 0);
@@ -1875,11 +2083,18 @@
     }
     // 合併成一個圖層，換掉原本的
     await playSync([
-      { _obj: "select", _target: [{ _ref: "layer", _id: pieces[0] }], makeVisible: false },
+      {
+        _obj: "select",
+        _target: [{ _ref: "layer", _id: pieces[0] }],
+        makeVisible: false,
+      },
       ...pieces.slice(1).map((id) => ({
         _obj: "select",
         _target: [{ _ref: "layer", _id: id }],
-        selectionModifier: { _enum: "selectionModifierType", _value: "addToSelection" },
+        selectionModifier: {
+          _enum: "selectionModifierType",
+          _value: "addToSelection",
+        },
         makeVisible: false,
       })),
     ]);
@@ -1913,7 +2128,12 @@
     const nh = h * s;
     const left = box.left + (bw - nw) / 2;
     const top = box.top + (bh - nh) / 2;
-    await setLayerBounds(layer, { left, top, right: left + nw, bottom: top + nh });
+    await setLayerBounds(layer, {
+      left,
+      top,
+      right: left + nw,
+      bottom: top + nh,
+    });
   }
 
   // json 的 key（"$Title1"、重複名稱的 "$Title1 #2"）對到圖層
@@ -1975,8 +2195,14 @@
     const jsonW = Math.round(Number(data && data.width));
     const jsonH = Math.round(Number(data && data.height));
     const elements = data && data.elements;
-    if (!(jsonW > 0 && jsonH > 0) || !elements || typeof elements !== "object") {
-      await app.showAlert("json 要有 width、height（像素）和 elements（每個圖層的 x／y／w／h 或 leftPercent／topPercent／widthPercent／heightPercent）");
+    if (
+      !(jsonW > 0 && jsonH > 0) ||
+      !elements ||
+      typeof elements !== "object"
+    ) {
+      await app.showAlert(
+        "json 要有 width、height（像素）和 elements（每個圖層的 x／y／w／h 或 leftPercent／topPercent／widthPercent／heightPercent）",
+      );
       return;
     }
     // 先問版面尺寸：預設＝json 寫的；AI 常忘了改 width／height，或想換比例（例如 300×336）就在這裡改
@@ -2019,18 +2245,34 @@
             if (layer.isBackgroundLayer) {
               continue; // 背景圖層不能移動
             }
-            const n = (value, fallback) => (Number.isFinite(Number(value)) ? Number(value) : fallback);
-            const hasPx = ["x", "y", "w", "h"].every((k) => Number.isFinite(Number(spec[k])));
+            const n = (value, fallback) =>
+              Number.isFinite(Number(value)) ? Number(value) : fallback;
+            const hasPx = ["x", "y", "w", "h"].every((k) =>
+              Number.isFinite(Number(spec[k])),
+            );
             // 有像素（x、y、w、h）就用像素，比 % 準；沒有才用 %
-            const left = hasPx ? n(spec.x, 0) * sx : (n(spec.leftPercent, 0) / 100) * W;
-            const top = hasPx ? n(spec.y, 0) * sy : (n(spec.topPercent, 0) / 100) * H;
-            const width = hasPx ? n(spec.w, 0) * sx : (n(spec.widthPercent, 0) / 100) * W;
-            const height = hasPx ? n(spec.h, 0) * sy : (n(spec.heightPercent, 0) / 100) * H;
+            const left = hasPx
+              ? n(spec.x, 0) * sx
+              : (n(spec.leftPercent, 0) / 100) * W;
+            const top = hasPx
+              ? n(spec.y, 0) * sy
+              : (n(spec.topPercent, 0) / 100) * H;
+            const width = hasPx
+              ? n(spec.w, 0) * sx
+              : (n(spec.widthPercent, 0) / 100) * W;
+            const height = hasPx
+              ? n(spec.h, 0) * sy
+              : (n(spec.heightPercent, 0) / 100) * H;
             if (!(width >= 1 && height >= 1)) {
               failed.push(`${key}：寬高太小`);
               continue;
             }
-            const box = { left, top, right: left + width, bottom: top + height };
+            const box = {
+              left,
+              top,
+              right: left + width,
+              bottom: top + height,
+            };
             const fit = spec.fit || defaultFit(key);
             let placed = layer;
             const visible = layer.visible;
@@ -2043,7 +2285,12 @@
             } else {
               await fitLayer(layer, box, fit);
             }
-            const hidden = spec.hidden === true ? true : spec.hidden === false ? false : !visible;
+            const hidden =
+              spec.hidden === true
+                ? true
+                : spec.hidden === false
+                  ? false
+                  : !visible;
             placed.visible = !hidden;
           } catch (error) {
             failed.push(`${key}：${describeModalError(error)}`);
@@ -2059,8 +2306,10 @@
       view.imgCache = {};
       await reload("all");
       const lines = [`已套用 ${matched.length} 個圖層，版面 ${W}×${H}`];
-      if (missing.length) lines.push(`json 有、PSD 找不到：${missing.join("、")}`);
-      if (untouched.length) lines.push(`PSD 有、json 沒寫（沒動）：${untouched.join("、")}`);
+      if (missing.length)
+        lines.push(`json 有、PSD 找不到：${missing.join("、")}`);
+      if (untouched.length)
+        lines.push(`PSD 有、json 沒寫（沒動）：${untouched.join("、")}`);
       if (failed.length) lines.push(`沒套用成功：\n${failed.join("\n")}`);
       if (missing.length || untouched.length || failed.length) {
         await app.showAlert(lines.join("\n\n"));
@@ -2120,8 +2369,11 @@
               await real.duplicateLayers([source], doc);
               app.activeDocument = doc;
               const copy =
-                findLayerWhere(doc, (item) => !before.has(item.id) && sameLayerName(item.name, name)) ||
-                findLayerWhere(doc, (item) => !before.has(item.id));
+                findLayerWhere(
+                  doc,
+                  (item) =>
+                    !before.has(item.id) && sameLayerName(item.name, name),
+                ) || findLayerWhere(doc, (item) => !before.has(item.id));
               if (!copy) {
                 throw new Error("複製失敗");
               }
@@ -2172,12 +2424,16 @@
       }, "工具：上傳真實素材");
       if (replaced.length) {
         // 換成原圖了：整份不再是調黑狀態
-        toolStore.blackoutAll = toolStore.blackout.size > 0 && toolStore.blackoutAll;
+        toolStore.blackoutAll =
+          toolStore.blackout.size > 0 && toolStore.blackoutAll;
       }
       view.imgCache = {};
       await reload("all");
-      const lines = [`已換成原圖：${replaced.length ? replaced.join("、") : "（沒有）"}`];
-      if (notInReal.length) lines.push(`原圖 PSD 沒有、維持原樣：${notInReal.join("、")}`);
+      const lines = [
+        `已換成原圖：${replaced.length ? replaced.join("、") : "（沒有）"}`,
+      ];
+      if (notInReal.length)
+        lines.push(`原圖 PSD 沒有、維持原樣：${notInReal.join("、")}`);
       if (failed.length) lines.push(`換圖失敗：\n${failed.join("\n")}`);
       if (notInReal.length || failed.length || !replaced.length) {
         await app.showAlert(lines.join("\n\n"));
