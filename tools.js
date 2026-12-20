@@ -55,26 +55,57 @@
 
   // ----- 選工具 -----
 
+  // 選單順序：0＝AI工具（claude.js）、1＝圖層製作
+  const TOOL_AI = 0;
+  const TOOL_LAYER = 1;
+  let currentTool = TOOL_AI;
+
   function showTool(index) {
-    $("tools-empty").style.display = index === 0 || index === 1 ? "none" : "";
-    $("tool-blackout").style.display = index === 0 ? "" : "none";
-    const claudeView = $("tool-claude");
-    if (claudeView) {
-      claudeView.style.display = index === 1 ? "" : "none";
+    currentTool = index;
+    $("tools-empty").style.display = index === TOOL_AI || index === TOOL_LAYER ? "none" : "";
+    $("tool-blackout").style.display = index === TOOL_LAYER ? "" : "none";
+    const aiView = $("tool-claude");
+    if (aiView) {
+      aiView.style.display = index === TOOL_AI ? "" : "none";
     }
-    if (index === 0) {
+    if (index === TOOL_LAYER) {
       setTimeout(render, 0);
     }
+    if (index === TOOL_AI) {
+      notifyAiToolShown();
+    }
   }
+
+  // AI工具出現在畫面上（「工具」分頁正在顯示）時通知 claude.js：第一次會自動讀取目前 PSD
+  function notifyAiToolShown() {
+    const tab = $("main-view-tools");
+    if (tab && tab.style.display === "none") {
+      return;
+    }
+    setTimeout(() => {
+      if (typeof window.onAiToolShown === "function") {
+        window.onAiToolShown();
+      }
+    }, 0);
+  }
+
   toolPicker.addEventListener("change", (event) =>
     showTool(readPickerIndex(event)),
   );
-  // 目前只有一個工具：預選「圖層製作」、直接顯示
-  setPickerIndex(toolPicker, 0);
-  showTool(0);
-  // 切到「工具」分頁時預覽區才有寬度，重畫一次
+  // 預選「AI工具」
+  setPickerIndex(toolPicker, TOOL_AI);
+  showTool(TOOL_AI);
+  // 切到「工具」分頁時：圖層製作的預覽區才有寬度，重畫一次；AI工具第一次進來自動讀取目前 PSD
   document.querySelectorAll('[data-main-tab="tools"]').forEach((button) => {
-    button.addEventListener("click", () => setTimeout(render, 0));
+    button.addEventListener("click", () =>
+      setTimeout(() => {
+        if (currentTool === TOOL_LAYER) {
+          render();
+        } else if (currentTool === TOOL_AI) {
+          notifyAiToolShown();
+        }
+      }, 0),
+    );
   });
 
   // ----- 文件與圖層 -----
@@ -1898,7 +1929,7 @@
     };
   }
 
-  // 「AI API 測試」的「帶入目前 PSD 版面.json」：內容跟「下載版面.json」一樣。
+  // 「AI工具」的「帶入目前 PSD 版面.json」：內容跟「下載版面.json」一樣。
   // 有工具上傳的 PSD（複本）就用它；沒有就讀 Photoshop 目前開著的文件。都沒有回傳 null
   function currentLayoutJson() {
     if (docOpen()) {
@@ -1977,7 +2008,7 @@
     };
   }
   window.getCurrentLayoutJson = currentLayoutJson;
-  // 「AI API 測試」用：一律讀 Photoshop 目前開著（最前面）的文件，跟「圖層製作」上傳的 PSD 無關
+  // 「AI工具」用：一律讀 Photoshop 目前開著（最前面）的文件，跟「圖層製作」上傳的 PSD 無關
   window.getActiveDocLayoutJson = activeDocLayoutJson;
 
   $("btn-tool-download-json").addEventListener("click", async () => {

@@ -9997,7 +9997,7 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
     }
     return imported.length;
   }
-  // 給 claude.js（AI API 測試）把 AI 回傳的 JSON 直接匯入 Resize 面板
+  // 給 claude.js（AI工具）把 AI 回傳的 JSON 直接匯入 Resize 面板
   if (!isApply) {
     window.importResizeModuleJson = importTemplatesFromData;
   }
@@ -14616,7 +14616,7 @@ document.getElementById("btn-resize-1200x629").addEventListener("click", () => {
   openResizeSettingsPanel();
 });
 
-// 給 claude.js（AI API 測試）：匯入前確定 Resize 工作區已經開好——
+// 給 claude.js（AI工具）：匯入前確定 Resize 工作區已經開好——
 // 還在啟動畫面就等同按「開始執行」（會先載入 module.json），停在「套圖」分頁就切回 Resize
 window.openResizeWorkspace = async () => {
   const panel = document.getElementById("resize-settings-panel");

@@ -1,4 +1,4 @@
-// ---------- 工具分頁：AI API 測試（Gemini／Claude） ----------
+// ---------- 工具分頁：AI工具（Gemini／Claude） ----------
 // 在 UXP 裡直接用 fetch 呼叫 AI 的 API，確認「送 prompt → 拿到回傳」這條路是通的；
 // 之後「AI 產生 layout」會共用 window.callAI()。
 //
@@ -686,12 +686,38 @@
   //   2. 多組版面：{ width, height, layouts: [ { name?, elements }, … ] } → 好幾組（_1、_2…）
   //   3. 版面陣列：[ { width, height, elements }, … ]（同尺寸）→ 好幾組
   //   4. 已經是模組格式（{ name, values }、模組陣列、{ templates }）→ 原樣
+  // 模組名稱已經在 Resize 清單裡：後面加「_月日-時分」，避免匯入時被當成重複而略過
+  function uniqueModuleName(name) {
+    const taken = (n) =>
+      typeof moduleStore !== "undefined" &&
+      Array.isArray(moduleStore.templates) &&
+      moduleStore.templates.some((t) => t && sameLayerName(String(t.name || ""), n));
+    if (!taken(name)) {
+      return name;
+    }
+    const now = new Date();
+    return `${name}_${pad2(now.getMonth() + 1)}${pad2(now.getDate())}-${pad2(now.getHours())}${pad2(now.getMinutes())}`;
+  }
+
   function toResizeModule(data) {
     if (!data || typeof data !== "object") {
       return null;
     }
     if (data.values || data.templates || data.resize) {
       return data;
+    }
+    // 「確認prompt設定」產生的格式：{ modules: [ { name, width, height, layouts: [ { name, elements } ] } ] }
+    if (Array.isArray(data.modules)) {
+      const list = data.modules
+        .map((mod) => {
+          const one = toResizeModule({ width: mod.width, height: mod.height, layouts: mod.layouts });
+          if (one && mod.name) {
+            one.name = uniqueModuleName(String(mod.name).trim());
+          }
+          return one;
+        })
+        .filter(Boolean);
+      return list.length === 1 ? list[0] : list.length ? list : null;
     }
     let width = Math.round(Number(data.width));
     let height = Math.round(Number(data.height));
@@ -767,7 +793,7 @@
       const masterFile = sourceDoc;
       const count = await window.importResizeModuleJson(module, "AI 回傳的 JSON", { masterFile });
       statusEl.textContent = count
-        ? `已匯入 Resize 面板：模組「${module.name || ""}」` +
+        ? `已匯入 Resize 面板：模組「${(Array.isArray(module) ? module : [module]).map((m) => m.name || "").join("」「")}」` +
           (masterFile ? `，真實素材用 ${masterFile.name}` : "（送出時的 PSD 沒有存過檔、找不到檔案：請在跳出的視窗選樣板 PSD，或之後按「上傳真實素材」）")
         : "沒有匯入任何模組";
     } catch (error) {
@@ -780,46 +806,629 @@
   autoImport.checked = readPref("aiAutoImport", "") === "1";
   autoImport.addEventListener("change", () => writePref("aiAutoImport", autoImport.checked ? "1" : ""));
 
-  // ----- 排版範本＋帶入目前 PSD 版面.json -----
+  // ----- Prompt 設定：版面 JSON、預覽圖／示意圖、尺寸、圖層、產生公版 -----
 
   const LAYOUT_MARKER = "【原本的版面 JSON】";
 
-  function layoutTemplate(newW, newH, srcW, srcH) {
-    const src = srcW && srcH ? `${srcW}x${srcH}` : "【原寬】x【原高】";
-    return [
-      `你是 Banner 排版工具。下面是一份 PSD 的版面 JSON（原畫布 ${src}），`,
-      `請把它重新排成 ${newW}x${newH} 的新版面。`,
-      "",
-      "【輸出格式】",
-      "- 結構和原本的 JSON 完全一樣：source、width、height、unit、order、elements",
-      `- width 必須是 ${newW}，height 必須是 ${newH}`,
-      "- 每個圖層都要有 x、y、w、h（像素，整數）以及 leftPercent、topPercent、widthPercent、heightPercent（小數兩位）",
-      "- 圖層名稱、type、order 照抄原本的，所有圖層都要輸出",
-      "- 只回一個 ```json 程式碼區塊，區塊外不要有任何文字",
-      "",
-      "【版面規則】",
-      "1. （在這裡寫你要的排法，例如：$Title 放左上方，寬度約佔畫布 50%）",
-      "2. （例如：$KV 放右側，垂直置中，盡量放大）",
-      "",
-      "【通用規則】",
-      "1. 每個圖層的寬高比要跟原本一樣（等比例縮放，不可變形），$BG 除外",
-      "2. 所有圖層都要在畫布內，四邊至少留 16px（$BG 除外）",
-      "3. 圖層之間不可重疊（$BG 除外）",
-      "4. 規則沒提到的圖層，保持它跟其他圖層的相對位置",
-      "5. 輸出前自我檢查：x+w ≤ width、y+h ≤ height、寬高比誤差 < 2%",
-      "",
-      LAYOUT_MARKER,
-      "",
-    ].join("\n");
+  // 勾選的圖層（null＝還沒讀取過 PSD，不過濾）
+  let checkedLayers = null;
+
+  // 一律讀 Photoshop 目前開著（最前面）的文件；只留 $ 開頭的圖層
+  // （Resize 模組只認 $ 圖層；「背景」這類一般圖層送給 AI 只會多一個用不到的元素）。
+  // onlyChecked：只留「請勾選預設圖層」有勾的
+  function readLayoutJson(onlyChecked = true) {
+    let layout = null;
+    try {
+      layout = typeof window.getActiveDocLayoutJson === "function" ? window.getActiveDocLayoutJson() : null;
+    } catch (_error) {
+      layout = null;
+    }
+    if (!layout || !layout.elements) {
+      return layout;
+    }
+    const keep = (name) =>
+      String(name).trim().startsWith("$") &&
+      (!onlyChecked || !checkedLayers || checkedLayers.some((item) => sameLayerName(item, name)));
+    const elements = {};
+    Object.keys(layout.elements)
+      .filter(keep)
+      .forEach((name) => {
+        elements[name] = layout.elements[name];
+      });
+    return { ...layout, order: (layout.order || []).filter(keep), elements };
   }
 
-  // 一律讀 Photoshop 目前開著（最前面）的文件
-  function readLayoutJson() {
+  function currentDoc() {
     try {
-      return typeof window.getActiveDocLayoutJson === "function" ? window.getActiveDocLayoutJson() : null;
+      return app.activeDocument || null;
     } catch (_error) {
       return null;
     }
+  }
+
+  // ----- 預覽圖（原圖）＋示意圖（色塊＋圖層名稱） -----
+  // 原圖：複製目前文件 → 合併 → 長邊縮到 PREVIEW_MAX_SIDE → 暫存 PNG → base64 → 關掉複本（原檔不動）
+  // 示意圖：開一份同尺寸的新文件，照版面 JSON 每個 $ 圖層畫一塊色塊、中間寫名稱 → 暫存 PNG → 關掉
+  const PREVIEW_MAX_SIDE = 1024;
+  const shots = { photo: null, wire: null }; // 各 { base64, mimeType, width, height, srcW, srcH, scale, name }
+  let previewKind = "photo";
+
+  function previewSize(doc) {
+    const srcW = Math.round(unitNumber(doc.width));
+    const srcH = Math.round(unitNumber(doc.height));
+    const scale = Math.min(1, PREVIEW_MAX_SIDE / Math.max(srcW, srcH));
+    return {
+      srcW,
+      srcH,
+      scale: Math.round(scale * 10000) / 10000,
+      width: Math.max(1, Math.round(srcW * scale)),
+      height: Math.max(1, Math.round(srcH * scale)),
+    };
+  }
+
+  async function readPng(file) {
+    const buffer = await file.read({ format: formats.binary });
+    return arrayBufferToBase64(buffer);
+  }
+
+  async function capturePhoto(doc) {
+    const size = previewSize(doc);
+    const folder = await localFileSystem.getTemporaryFolder();
+    const file = await folder.createFile("ai-preview.png", { overwrite: true });
+    await runModal(async () => {
+      const copy = await doc.duplicate("AI預覽_暫存");
+      try {
+        await copy.flatten();
+        if (size.scale < 1) {
+          await copy.resizeImage(size.width, size.height);
+        }
+        await copy.saveAs.png(file, { compression: 6 }, true);
+      } finally {
+        await closeDocumentQuietly(copy);
+        try {
+          app.activeDocument = doc;
+        } catch (_error) {
+          // 忽略
+        }
+      }
+    }, "匯出 AI 預覽圖");
+    return { ...size, base64: await readPng(file), mimeType: "image/png", name: String(doc.name || "") };
+  }
+
+  async function captureWire(doc, layout) {
+    const size = previewSize(doc);
+    const names = Object.keys((layout && layout.elements) || {}).filter((name) => !sameLayerName(name, "$BG"));
+    if (!names.length) {
+      throw new Error("目前 PSD 沒有可以畫的 $ 圖層");
+    }
+    const rects = {};
+    names.forEach((name) => {
+      const spec = layout.elements[name];
+      rects[name] = {
+        left: Math.round(Number(spec.x) * size.scale),
+        top: Math.round(Number(spec.y) * size.scale),
+        width: Math.max(4, Math.round(Number(spec.w) * size.scale)),
+        height: Math.max(4, Math.round(Number(spec.h) * size.scale)),
+      };
+    });
+    // 面積大的先畫（在下面），小的疊在上面才不會被蓋住
+    names.sort((a, b) => rects[b].width * rects[b].height - rects[a].width * rects[a].height);
+    const colors = buildColorsFor(names);
+    const folder = await localFileSystem.getTemporaryFolder();
+    const file = await folder.createFile("ai-wireframe.png", { overwrite: true });
+    await runModal(async () => {
+      const wire = await createBlankDocument(size.width, size.height, "AI示意圖_暫存");
+      try {
+        app.activeDocument = wire;
+        await makeNamedPixelLayer("底色");
+        await fillSelectionRect({ left: 0, top: 0, width: size.width, height: size.height }, "EFEFEF");
+        const layers = {};
+        for (let i = 0; i < names.length; i += 1) {
+          await makeNamedPixelLayer(`${names[i]} 色塊`);
+          await fillSelectionRect(rects[names[i]], colors[i]);
+          layers[names[i]] = wire.activeLayers && wire.activeLayers[0];
+        }
+        // 色塊全部畫完才加字（建字之後 batchPlay 會失敗）
+        for (const name of names) {
+          if (layers[name]) {
+            await labelRectLayer(wire, layers[name], rects[name], name);
+          }
+        }
+        await wire.saveAs.png(file, { compression: 6 }, true);
+      } finally {
+        await closeDocumentQuietly(wire);
+        try {
+          app.activeDocument = doc;
+        } catch (_error) {
+          // 忽略
+        }
+      }
+    }, "產生 AI 示意圖");
+    return { ...size, base64: await readPng(file), mimeType: "image/png", name: String(doc.name || "") };
+  }
+
+  function showShot() {
+    const shot = shots[previewKind] || shots.photo || shots.wire;
+    const img = $("ai-preview-img");
+    if (!shot) {
+      img.style.display = "none";
+      return;
+    }
+    img.src = `data:${shot.mimeType};base64,${shot.base64}`;
+    img.style.display = "";
+  }
+
+  const previewPicker = $("ai-preview-kind");
+  if (previewPicker) {
+    previewPicker.addEventListener("change", (event) => {
+      const index = typeof readPickerIndex === "function" ? readPickerIndex(event) : event.target.selectedIndex;
+      previewKind = index === 1 ? "wire" : "photo";
+      showShot();
+    });
+  }
+
+  // 點縮圖：跳出放大的視窗
+  $("ai-preview-img").addEventListener("click", async () => {
+    const shot = shots[previewKind] || shots.photo || shots.wire;
+    const dialog = $("ai-preview-dialog");
+    if (!shot || !dialog) {
+      return;
+    }
+    $("ai-preview-large").src = `data:${shot.mimeType};base64,${shot.base64}`;
+    const title = `${previewKind === "wire" ? "示意圖" : "原圖"}：${shot.name}（${shot.srcW}x${shot.srcH}）`;
+    openDialogCount += 1;
+    try {
+      await (dialog.uxpShowModal
+        ? dialog.uxpShowModal({ title, resize: "both", size: { width: 920, height: 820 } })
+        : dialog.showModal());
+    } finally {
+      releaseDialog();
+    }
+  });
+  $("btn-ai-preview-close").addEventListener("click", () => $("ai-preview-dialog").close());
+
+  // ----- 尺寸（模組名稱＋寬 x 高，可以好幾組） -----
+
+  let sizes = (() => {
+    try {
+      const saved = JSON.parse(readPref("aiSizes", ""));
+      if (Array.isArray(saved) && saved.length) {
+        return saved;
+      }
+    } catch (_error) {
+      // 沒存過
+    }
+    return [{ name: "AI_600x400", w: 600, h: 400, autoName: true }];
+  })();
+
+  function saveSizes() {
+    writePref("aiSizes", JSON.stringify(sizes));
+  }
+
+  function autoName(size) {
+    return size.w > 0 && size.h > 0 ? `AI_${size.w}x${size.h}` : "";
+  }
+
+  function renderSizeRows() {
+    const box = $("ai-size-rows");
+    box.innerHTML = "";
+    sizes.forEach((size, index) => {
+      const row = document.createElement("div");
+      row.className = "ai-size-row";
+      row.innerHTML =
+        `<div class="ai-row"><span class="prompt-unit ai-row-label">模組名稱${sizes.length > 1 ? ` ${index + 1}` : ""}</span>` +
+        `<input class="prompt-input" data-k="name" style="flex: 1" placeholder="AI_寬x高" /></div>` +
+        `<div class="ai-row"><span class="prompt-unit ai-row-label">新尺寸</span>` +
+        `<span class="prompt-unit">寬</span><input class="prompt-input prompt-input-size" data-k="w" type="number" min="1" />` +
+        `<span class="prompt-unit">x 高</span><input class="prompt-input prompt-input-size" data-k="h" type="number" min="1" />` +
+        `<span class="prompt-unit">px</span></div>`;
+      const nameInput = row.querySelector('[data-k="name"]');
+      const wInput = row.querySelector('[data-k="w"]');
+      const hInput = row.querySelector('[data-k="h"]');
+      nameInput.value = size.name || "";
+      wInput.value = size.w || "";
+      hInput.value = size.h || "";
+      const onSize = () => {
+        size.w = Math.round(Number(wInput.value)) || 0;
+        size.h = Math.round(Number(hInput.value)) || 0;
+        if (size.autoName !== false) {
+          size.name = autoName(size);
+          nameInput.value = size.name;
+        }
+        saveSizes();
+      };
+      wInput.addEventListener("input", onSize);
+      hInput.addEventListener("input", onSize);
+      nameInput.addEventListener("input", () => {
+        size.name = nameInput.value.trim();
+        size.autoName = !size.name; // 清空就恢復自動命名
+        saveSizes();
+      });
+      box.appendChild(row);
+    });
+    $("ai-size-count").value = sizes.length;
+  }
+  renderSizeRows();
+
+  function applySizeCount() {
+    const count = Math.max(1, Math.min(10, Math.round(Number($("ai-size-count").value)) || 1));
+    while (sizes.length < count) {
+      sizes.push({ name: "", w: 0, h: 0, autoName: true });
+    }
+    sizes = sizes.slice(0, count);
+    saveSizes();
+    renderSizeRows();
+  }
+  $("ai-size-count").addEventListener("change", applySizeCount);
+
+  const layoutCountInput = $("ai-layout-count");
+  layoutCountInput.value = readPref("aiLayoutCount", "1");
+  function applyLayoutCount() {
+    const count = Math.max(1, Math.min(20, Math.round(Number(layoutCountInput.value)) || 1));
+    layoutCountInput.value = count;
+    writePref("aiLayoutCount", String(count));
+  }
+  layoutCountInput.addEventListener("change", applyLayoutCount);
+
+  // 數量欄位右邊的 ▲▼：加減 1（不超過 min／max），再套用
+  const COUNT_APPLY = { "ai-size-count": applySizeCount, "ai-layout-count": applyLayoutCount };
+  document.querySelectorAll("#tool-claude [data-ai-step]").forEach((button) => {
+    button.addEventListener("click", () => {
+      const input = $(button.getAttribute("data-ai-step"));
+      const min = Number(input.getAttribute("min")) || 1;
+      const max = Number(input.getAttribute("max")) || 99;
+      const next = (Math.round(Number(input.value)) || min) + Number(button.getAttribute("data-dir"));
+      input.value = Math.max(min, Math.min(max, next));
+      COUNT_APPLY[input.id]();
+    });
+  });
+
+  // ----- 圖層勾選＋圖層說明 -----
+
+  const descBox = $("ai-layer-desc");
+
+  // 「$KV：說明」→ { "$KV": "說明" }
+  function parseDescriptions() {
+    const map = {};
+    String(descBox.value || "").split(/\r?\n/).forEach((line) => {
+      const m = /^\s*[-－•]?\s*(\$[^：:\s]+)\s*[：:]\s*(.*)$/.exec(line);
+      if (m) {
+        map[m[1]] = m[2].trim();
+      }
+    });
+    return map;
+  }
+
+  function syncDescriptions() {
+    const old = parseDescriptions();
+    descBox.value = (checkedLayers || []).map((name) => `${name}：${old[name] || ""}`).join("\n");
+  }
+
+  function renderLayerChecks(names) {
+    const box = $("ai-layer-checks");
+    box.innerHTML = "";
+    const before = checkedLayers;
+    // 之前讀過的圖層照之前的勾選；新的預設勾
+    checkedLayers = names.filter((name) => !before || !allLayers.includes(name) || before.includes(name));
+    allLayers = names.slice();
+    names.forEach((name) => {
+      const label = document.createElement("label");
+      label.className = "prompt-unit";
+      const box2 = document.createElement("input");
+      box2.type = "checkbox";
+      box2.checked = checkedLayers.includes(name);
+      box2.addEventListener("change", () => {
+        checkedLayers = allLayers.filter((item) =>
+          item === name ? box2.checked : checkedLayers.includes(item)
+        );
+        syncDescriptions();
+      });
+      label.appendChild(box2);
+      label.appendChild(document.createTextNode(` ${name}`));
+      box.appendChild(label);
+    });
+    syncDescriptions();
+  }
+  let allLayers = [];
+
+  // 「讀取目前 PSD」：尺寸、$ 圖層、原圖、示意圖一次讀好
+  async function readCurrentPsd({ wire = true } = {}) {
+    const doc = currentDoc();
+    if (!doc) {
+      throw new Error("沒有開著的 PSD：請先在 Photoshop 打開 PSD");
+    }
+    // 尺寸先顯示（就算後面的預覽圖失敗也看得到）
+    const size = previewSize(doc);
+    $("ai-preview-info").textContent = `Demo 圖尺寸：${size.srcW}x${size.srcH}`;
+    $("ai-preview-info").title = String(doc.name || "");
+    // 每一步各自處理錯誤：一步失敗不會讓其他步驟都沒做
+    const problems = [];
+    try {
+      const all = readLayoutJson(false);
+      const names = all ? (all.order || Object.keys(all.elements)).slice().reverse() : []; // 上層在前
+      if (names.join("|") !== allLayers.join("|") || !String(descBox.value || "").trim()) {
+        renderLayerChecks(names);
+      }
+    } catch (error) {
+      problems.push(`圖層：${error && error.message ? error.message : error}`);
+    }
+    try {
+      shots.photo = await capturePhoto(doc);
+    } catch (error) {
+      shots.photo = null;
+      problems.push(`原圖：${error && error.message ? error.message : error}`);
+    }
+    if (wire) {
+      try {
+        shots.wire = await captureWire(doc, readLayoutJson(true));
+      } catch (error) {
+        shots.wire = null;
+        problems.push(`示意圖：${error && error.message ? error.message : error}`);
+      }
+    }
+    showShot();
+    if (problems.length) {
+      throw new Error(problems.join("；"));
+    }
+    return shots;
+  }
+
+  // addLog 在下面才定義；這裡先包一層
+  function addLogSafe(message) {
+    if (typeof addLog === "function") {
+      addLog(message);
+    }
+  }
+
+  let reading = false;
+
+  async function readCurrentPsdWithStatus() {
+    if (reading) {
+      return;
+    }
+    reading = true;
+    statusEl.textContent = "讀取目前 PSD 中（預覽圖、示意圖、圖層）…";
+    try {
+      const result = await readCurrentPsd();
+      statusEl.textContent =
+        `已讀取 ${result.photo.name}（${result.photo.srcW}x${result.photo.srcH}，${allLayers.length} 個 $ 圖層），` +
+        "預覽圖／示意圖都好了（點縮圖放大）";
+    } catch (error) {
+      statusEl.textContent = "讀取目前 PSD 有部分失敗：" + (error && error.message ? error.message : error);
+    } finally {
+      reading = false;
+    }
+  }
+
+  $("btn-ai-capture-preview").addEventListener("click", readCurrentPsdWithStatus);
+
+  // 進到「AI工具」時（tools.js 通知）：還沒讀過就自動讀目前 PSD；讀過就不重讀——
+  // 換了別份 PSD 要自己按「讀取目前 PSD」
+  window.onAiToolShown = () => {
+    if (shots.photo || reading || job) {
+      return;
+    }
+    if (!currentDoc()) {
+      $("ai-preview-info").textContent = "Demo 圖尺寸：沒有開著的 PSD";
+      statusEl.textContent = "Photoshop 沒有開著的 PSD：打開後按「讀取目前 PSD」";
+      return;
+    }
+    readCurrentPsdWithStatus();
+  };
+
+  // ----- 「確認prompt設定」：照上面的設定產生 Prompt 公版 -----
+
+  // 跟 Prompt模板 一樣的安全邊距算法
+  function safeMarginFor(w, h) {
+    return Math.min(48, Math.max(8, Math.round(Math.min(w, h) * 0.04)));
+  }
+
+  // 固定大小類：面積倍率 a ≤ 1 照 a 縮小；a > 1 只放大 √a
+  function fixedScaleFor(w, h, srcW, srcH) {
+    const a = Math.sqrt((w * h) / (srcW * srcH));
+    return Math.round((a <= 1 ? a : Math.sqrt(a)) * 1000) / 1000;
+  }
+
+  const FIXED_LAYERS = ["$Logo", "$CTA", "$URL", "$Badge", "$QR", "$Price", "$PriceOld"];
+
+  // 結構清單：橫向（寬 ÷ 高 ≥ 1.2）和方形／直式各一組，依 layout 數量取前面幾個
+  // 順序刻意讓前幾組差異大（layout 數量少時也不會兩組都長得一樣）
+  const WIDE_STRUCTURES = [
+    "右圖左字・標準：主圖在右側垂直置中；左欄文字（標題 → 副標 → 按鈕）靠左對齊、整欄垂直置中；Logo 左上角；其他小圖層放左欄的空位",
+    "左圖右字・標準：上一種左右對調；Logo 右上角",
+    "右圖左字・按鈕在主圖下方：主圖在右上；按鈕在主圖正下方水平置中；左欄 Logo → 標題 → 副標 → 小圖層靠左、整欄垂直置中",
+    "左圖右字・置中欄：右欄文字在欄內水平置中；Logo 右上角；小圖層放主圖下方",
+    "右圖左字・置中欄：左欄文字在欄內水平置中；Logo 左上角；小圖層放左欄最上方",
+    "左圖右字・按鈕在主圖下方：主圖在左上；按鈕在主圖正下方水平置中；右欄 Logo（右上角）→ 標題 → 副標 → 小圖層靠左、整欄垂直置中",
+    "上字下圖：第一列 Logo（角落）＋標題水平置中；主圖水平置中在中間；副標和按鈕在主圖下方左右並排（中心 y 相同）",
+    "上圖下字：主圖水平置中在上方；下方一列標題（左）＋按鈕（右），中心 y 相同；副標緊跟標題下方",
+    "右圖左字・標題橫跨：標題＋副標在左上；主圖在右下；按鈕在左下；Logo 右上角",
+    "左圖右字・標題橫跨：上一種左右對調；Logo 左上角",
+  ];
+  const TALL_STRUCTURES = [
+    "標準版：由上到下 Logo（右上角）→ 標題 → 主圖 → 按鈕；標題、主圖、按鈕都水平置中",
+    "主圖在上：由上到下 主圖 → 標題 → 副標 → 按鈕，全部水平置中；Logo 左上角",
+    "Logo 對角：標準版的 Logo 改到左上角，小圖層放右下角",
+    "標題靠左：標題、副標靠左對齊在上方；主圖水平置中；按鈕靠左在下方，右下放小圖層平衡",
+    "底部並排：標準版，但底部一列按鈕（左）＋小圖層（右）並排、中心 y 相同",
+    "主圖置中放大：主圖在正中間盡量放大；標題在主圖上方、按鈕在主圖下方，都水平置中",
+    "上下分區：上半部標題＋副標水平置中；下半部主圖水平置中；按鈕疊在最下方中間",
+    "左右小欄：主圖水平置中；標題在上方；按鈕和小圖層在主圖下方左右並排",
+  ];
+
+  function structuresFor(w, h, count) {
+    const pool = w / h >= 1.2 ? WIDE_STRUCTURES : TALL_STRUCTURES;
+    const list = [];
+    for (let i = 0; i < count; i += 1) {
+      list.push(
+        i < pool.length
+          ? `第 ${i + 1} 組：${pool[i]}`
+          : `第 ${i + 1} 組：自己設計一種跟前面都不一樣的排法（仍要符合所有規則）`
+      );
+    }
+    return list;
+  }
+
+  // 送給 AI 的版面 JSON 只留 x、y、w、h（百分比和 unit 說明拿掉：輸入比較少，AI 也不會照抄多餘的欄位）
+  function compactLayout(layout) {
+    const elements = {};
+    Object.keys(layout.elements).forEach((name) => {
+      const spec = layout.elements[name];
+      const out = { x: spec.x, y: spec.y, w: spec.w, h: spec.h };
+      if (spec.hidden) {
+        out.hidden = true;
+      }
+      elements[name] = out;
+    });
+    return { source: layout.source, width: layout.width, height: layout.height, order: layout.order, elements };
+  }
+
+  function buildPromptText() {
+    const layout = readLayoutJson(true);
+    if (!layout || !Object.keys(layout.elements).length) {
+      throw new Error("讀不到目前 PSD 的 $ 圖層：請先在 Photoshop 打開 PSD，按「讀取目前 PSD」");
+    }
+    const list = sizes.filter((size) => size.w > 0 && size.h > 0);
+    if (list.length !== sizes.length) {
+      throw new Error("每一組新尺寸都要填寬和高");
+    }
+    const layoutCount = Math.max(1, Math.round(Number(layoutCountInput.value)) || 1);
+    const srcW = layout.width;
+    const srcH = layout.height;
+    const names = (layout.order || Object.keys(layout.elements)).slice().reverse();
+    const others = names.filter((name) => !sameLayerName(name, "$BG"));
+    const kvName = names.find((name) => sameLayerName(name, "$KV"));
+    const kv = kvName ? layout.elements[kvName] : null;
+    const ratio = (spec) => (spec && spec.h > 0 ? Math.round((spec.w / spec.h) * 1000) / 1000 : 0);
+    const desc = parseDescriptions();
+
+    const lines = [];
+    lines.push(`你是 Banner 排版工具。下面是一份 PSD 的版面 JSON（原畫布 ${srcW}x${srcH}），`);
+    lines.push(
+      `請把它重新排成 ${list.length} 個新尺寸（${list.map((s) => `${s.w}x${s.h}`).join("、")}），` +
+        (layoutCount > 1 ? `每個尺寸產出 ${layoutCount} 組不同的排法。` : "每個尺寸產出 1 組排法。")
+    );
+    lines.push("");
+    lines.push("## 一、基本資料（已經算好，直接用）");
+    lines.push(`- 圖層：${names.join("、")}（名稱大小寫完全一樣，每組都要全部輸出，不能多也不能少）`);
+    lines.push(
+      `- 原圖寬高比（寬 ÷ 高，每組都要維持，誤差 2% 以內，只能等比縮放）：${others
+        .map((name) => `${name} ${ratio(layout.elements[name])}`)
+        .join("、")}`
+    );
+    const described = names.filter((name) => desc[name] && desc[name] !== "無");
+    if (described.length) {
+      lines.push("- 圖層說明：");
+      described.forEach((name) => lines.push(`  ・${name}：${desc[name]}`));
+    }
+    lines.push("- 每個新尺寸：");
+    list.forEach((size) => {
+      const m = safeMarginFor(size.w, size.h);
+      const parts = [`安全邊距 m = ${m}px，可用區域 x ${m}～${size.w - m}、y ${m}～${size.h - m}`];
+      if (kv) {
+        const minArea = 0.35 * size.w * size.h;
+        const r = ratio(kv);
+        let kw = Math.round(Math.sqrt(minArea * r));
+        let kh = Math.round(kw / r);
+        const maxW = size.w - 2 * m;
+        const maxH = size.h - 2 * m;
+        if (kw > maxW || kh > maxH) {
+          const f = Math.min(maxW / kw, maxH / kh);
+          kw = Math.round(kw * f);
+          kh = Math.round(kh * f);
+        }
+        parts.push(`$KV 最小 ${kw}x${kh}（面積 ≥ 畫布 35%；放不下時以可用區域為上限）`);
+      }
+      const scale = fixedScaleFor(size.w, size.h, srcW, srcH);
+      const fixed = others
+        .filter((name) => FIXED_LAYERS.some((item) => sameLayerName(item, name)))
+        .map((name) => {
+          const spec = layout.elements[name];
+          return `${name} ${Math.round(spec.w * scale)}x${Math.round(spec.h * scale)}`;
+        });
+      if (fixed.length) {
+        parts.push(`固定大小類（倍率 ${scale}，誤差 5% 以內）：${fixed.join("、")}`);
+      }
+      lines.push(`  ・「${size.name || autoName(size)}」${size.w}x${size.h}：${parts.join("；")}`);
+    });
+    lines.push("");
+    lines.push("## 二、每個圖層的寫法");
+    lines.push("- 每個圖層只寫 { \"x\", \"y\", \"w\", \"h\" }（像素、整數，相對於該尺寸的畫布），不用寫百分比");
+    if (names.some((name) => sameLayerName(name, "$BG"))) {
+      lines.push("- $BG 固定 { \"x\": 0, \"y\": 0, \"w\": 畫布寬, \"h\": 畫布高 }（只有 $BG 可以變形、可以貼邊）");
+    }
+    lines.push("");
+    lines.push("## 三、主次與大小（每組都要遵守）");
+    lines.push("1. 面積：$KV 最大 ＞ $Headline 第二 ＞ 其他圖層（沒有的圖層略過）。");
+    lines.push("2. 先放 $KV（照第一節的最小尺寸），再把其他圖層放進剩下的空間；放不下時縮小其他圖層或換排法，不要縮小 $KV。");
+    lines.push("3. $Headline、$Subhead 比固定大小類大、比 $KV 小，寬度不超過 $KV 的寬，也不超過畫布寬 70%。");
+    lines.push("4. $Subhead 一律緊跟在 $Headline 正下方（間距約 m 的一半），對齊方式跟 $Headline 一樣。");
+    lines.push("5. 固定大小類照第一節的尺寸；$Logo 寬 ≤ 畫布寬 20%、$CTA 寬 ≤ 畫布寬 30%。");
+    lines.push("");
+    lines.push("## 四、排版規則（每組都要遵守）");
+    lines.push("1. $Logo 只能放在四個角落之一，不要放在中間、不要夾在其他圖層之間。");
+    lines.push("2. $Badge、$Price 這類小圖層放在「字」那一側的空位或角落，絕對不能蓋在 $KV 或任何圖層上。");
+    lines.push("3. $CTA 不能孤立：一定要緊鄰 $Headline、$Subhead 或 $KV 其中一個（距離 ≤ 3m）。");
+    lines.push("   - 垂直排列（$CTA 和 $Headline 同一欄上下疊）：$CTA 在 $Headline、$Subhead 下方，對齊方式跟那一欄一樣。");
+    lines.push("   - 水平排列（$CTA 和 $Headline 同一列左右並排）：兩者中心 y 相差 ≤ 畫布高 3%。");
+    lines.push("4. 對稱感：不能有一側整片空白；$KV 在一側時，另一側一定要有文字欄平衡它；同一欄 3 個以上圖層時上下間距一致；同一條水平線最多 3 個元素。");
+    lines.push("5. 安全邊距：所有圖層（$BG 除外）x ≥ m、y ≥ m、x + w ≤ 畫布寬 − m、y + h ≤ 畫布高 − m。");
+    lines.push("6. 完全不能重疊（$BG 除外），而且每兩個圖層之間至少留 m：A、B 不重疊的條件是下面四個至少一個成立：");
+    lines.push("   A.x + A.w + m ≤ B.x、B.x + B.w + m ≤ A.x、A.y + A.h + m ≤ B.y、B.y + B.h + m ≤ A.y");
+    lines.push("   （只有 $Subhead 和 $Headline 之間可以只留 m 的一半）。放不下時先換排法，再把次要圖層等比縮小，絕對不要用重疊解決。");
+    lines.push("");
+    lines.push("## 五、每組的結構（照編號排，同一個尺寸任兩組不能一樣；文字欄＝$Headline → $Subhead → $CTA）");
+    list.forEach((size) => {
+      lines.push(`「${size.name || autoName(size)}」${size.w}x${size.h}：`);
+      structuresFor(size.w, size.h, layoutCount).forEach((item) => lines.push(`- ${item}`));
+    });
+    lines.push("");
+    lines.push("## 六、輸出格式");
+    lines.push("- 輸出前先逐組自我檢查（用數字實際算，不要用看的）：邊距、重疊、$KV 最小尺寸、面積主次、寬高比、固定大小類尺寸、每組是不是照第五節的結構、任兩組有沒有一樣。不符合的先修正。");
+    lines.push(
+      `- 只回「一個」\`\`\`json 程式碼區塊，區塊外不要有任何文字。${list.length} 個尺寸 × 各 ${layoutCount} 組都要完整寫出，不要省略、不要用「…」：`
+    );
+    lines.push("{");
+    lines.push('  "modules": [');
+    lines.push(
+      `    { "name": "${list[0].name || autoName(list[0])}", "width": ${list[0].w}, "height": ${list[0].h}, "layouts": [`
+    );
+    lines.push('        { "name": "結構名稱", "elements": { "$圖層": { "x": 0, "y": 0, "w": 0, "h": 0 } } }');
+    lines.push("    ] }");
+    lines.push("  ]");
+    lines.push("}");
+    lines.push("（範例只寫一個圖層示意，實際每組都要有第一節列的全部圖層；modules 照上面的尺寸順序各一個）");
+    lines.push("");
+    lines.push(LAYOUT_MARKER);
+    lines.push(JSON.stringify(compactLayout(layout), null, 2));
+    return lines.join("\n");
+  }
+
+  $("btn-ai-build-prompt").addEventListener("click", () => {
+    try {
+      $("claude-prompt").value = buildPromptText();
+      $("claude-attach-layers").checked = false;
+      const count = Math.max(1, Math.round(Number(layoutCountInput.value)) || 1);
+      statusEl.textContent = `已產生 Prompt 公版（${sizes.length} 個尺寸 × ${count} 組）。可以在下面修改，再按「送出」`;
+    } catch (error) {
+      statusEl.textContent = String(error && error.message ? error.message : error);
+    }
+  });
+
+  // 送出時加在 Prompt 最前面的說明：告訴 AI 每張附圖是什麼、怎麼跟版面 JSON 的座標對起來
+  function previewNote(list) {
+    const first = list[0].shot;
+    const lines = [`【附圖】共 ${list.length} 張，都是這份 PSD（原畫布 ${first.srcW}x${first.srcH}）縮成 ${first.width}x${first.height}，縮放比例 ${first.scale}：`];
+    list.forEach((item, index) => {
+      lines.push(
+        item.kind === "wire"
+          ? `- 第 ${index + 1} 張「示意圖」：每個 $ 圖層畫成一塊色塊、中間寫圖層名稱，用來對照「哪個名稱是畫面上的哪一塊」（顏色沒有意義，不是設計的一部分）。`
+          : `- 第 ${index + 1} 張「原圖」：目前的完整畫面，用來看每個圖層的實際內容（主體在框裡的哪個位置、四周有沒有透明留白、文字怎麼對齊、整體視覺重量）。`
+      );
+    });
+    lines.push(`圖上的位置 ÷ ${first.scale} ＝ 版面 JSON 裡的座標；座標和大小一律以版面 JSON 的數字為準。`);
+    lines.push("");
+    return lines.join("\n");
   }
 
   // 目前文件的檔案資訊（給 Resize 匯入時當真實素材用）：{ nativePath, name }；沒存檔過的新文件沒有路徑 → null
@@ -835,25 +1444,6 @@
   // 這次送出的版面 JSON 來自哪份 PSD（送出時記下；匯入時用它，不管那時候最前面是哪份）
   let sourceDoc = null;
 
-  $("btn-ai-load-template").addEventListener("click", () => {
-    const newW = Math.round(Number($("ai-new-w").value));
-    const newH = Math.round(Number($("ai-new-h").value));
-    if (!(newW > 0 && newH > 0)) {
-      statusEl.textContent = "請先填新尺寸的寬和高";
-      return;
-    }
-    const layout = readLayoutJson();
-    let text = layoutTemplate(newW, newH, layout && layout.width, layout && layout.height);
-    if (layout) {
-      text += JSON.stringify(layout, null, 2);
-    }
-    $("claude-prompt").value = text;
-    $("claude-attach-layers").checked = false;
-    statusEl.textContent = layout
-      ? `已載入範本並帶入 ${layout.source || "目前 PSD"} 的版面.json（${Object.keys(layout.elements).length} 個圖層）。請改【版面規則】後送出`
-      : "已載入範本。沒有開著的 PSD，請開好 PSD 後按「帶入目前 PSD 版面.json」";
-  });
-
   // 把目前 PSD 的版面.json 放到【原本的版面 JSON】下面（原本那下面的內容換掉）；沒有這行就加在最後
   $("btn-ai-insert-layout").addEventListener("click", () => {
     const layout = readLayoutJson();
@@ -862,7 +1452,7 @@
       return;
     }
     const promptBox = $("claude-prompt");
-    let text = promptBox.value;
+    let text = String(promptBox.value || "");
     const json = JSON.stringify(layout, null, 2);
     const at = text.indexOf(LAYOUT_MARKER);
     text = at >= 0 ? `${text.slice(0, at + LAYOUT_MARKER.length)}\n${json}` : `${text.replace(/\s*$/, "")}\n\n${LAYOUT_MARKER}\n${json}`;
@@ -1038,7 +1628,7 @@
       return;
     }
     const model = modelInput.value.trim() || PROVIDERS[provider].defaultModel;
-    let prompt = $("claude-prompt").value.trim();
+    let prompt = String($("claude-prompt").value || "").trim();
     if (!prompt) {
       statusEl.textContent = "請輸入 Prompt";
       return;
@@ -1071,8 +1661,42 @@
       addLog("📎 附上目前 PSD 的尺寸＋圖層名稱");
     }
 
+    const images = [];
+    const wantPhoto = $("ai-attach-preview").checked;
+    const wantWire = $("ai-attach-wire").checked;
+    if (wantPhoto || wantWire) {
+      addLog(`🖼️ 重新讀取目前 PSD 的${[wantPhoto ? "原圖" : "", wantWire ? "示意圖" : ""].filter(Boolean).join("和")}…`);
+      try {
+        const doc = currentDoc();
+        if (!doc) {
+          throw new Error("沒有開著的 PSD");
+        }
+        const attached = [];
+        if (wantPhoto) {
+          shots.photo = await capturePhoto(doc);
+          attached.push({ kind: "photo", shot: shots.photo });
+        }
+        if (wantWire) {
+          shots.wire = await captureWire(doc, readLayoutJson(true));
+          attached.push({ kind: "wire", shot: shots.wire });
+        }
+        showShot();
+        attached.forEach((item) => {
+          images.push({ mimeType: item.shot.mimeType, base64: item.shot.base64 });
+          addLog(
+            `🖼️ 附上${item.kind === "wire" ? "示意圖" : "原圖"}：${item.shot.name}（${item.shot.srcW}x${item.shot.srcH} → ${item.shot.width}x${item.shot.height}，約 ${Math.round((item.shot.base64.length * 3) / 4 / 1024)} KB）`
+          );
+        });
+        prompt = previewNote(attached) + prompt;
+      } catch (error) {
+        addLog(`❌ 讀取預覽圖失敗：${error && error.message ? error.message : error}`);
+        statusEl.textContent = "讀取預覽圖／示意圖失敗（可以先取消勾選那兩個「附上…」再送出）";
+        return;
+      }
+    }
+
     const label = PROVIDERS[provider].label;
-    addLog(`🚀 送出到 ${label}（${model}），Prompt 約 ${prompt.length} 字`);
+    addLog(`🚀 送出到 ${label}（${model}），Prompt 約 ${prompt.length} 字${images.length ? `＋圖片 ${images.length} 張` : ""}`);
     if (provider === "gemini") {
       addLog("⏳ 等待 Gemini 開始思考…（思考摘要會陸續顯示在下面）");
     } else {
@@ -1086,6 +1710,7 @@
         apiKey,
         model,
         prompt,
+        images,
         signal: current.controller ? current.controller.signal : undefined,
         thinkingLevel: provider === "gemini" ? readThinkingLevel() : "",
         onRetry: (n, wait, error) => {
