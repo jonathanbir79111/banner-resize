@@ -10,19 +10,19 @@ Photoshop UXP 外掛，用來把一張母版 Banner 依「模組 JSON」的版�
 
 ## 一、專案結構
 
-| 檔案 | 說明 |
-|---|---|
+| 檔案            | 說明                                 |
+| --------------- | ------------------------------------ |
 | `manifest.json` | UXP 外掛設定（名稱、權限、面板尺寸） |
-| `index.html` | 面板介面 |
-| `index.js` | 主要程式邏輯 |
+| `index.html`    | 面板介面                             |
+| `index.js`      | 主要程式邏輯                         |
 
 資料檔（不在專案內）：
 
-| 檔案 | 說明 |
-|---|---|
-| `~/Desktop/套圖img/module.json` | 所有模組（版型）資料 |
+| 檔案                                        | 說明                         |
+| ------------------------------------------- | ---------------------------- |
+| `~/Desktop/套圖img/module.json`             | 所有模組（版型）資料         |
 | `~/Desktop/套圖img/template_reference.json` | 給 AI 參考用的版型清單（px） |
-| `~/Desktop/套圖img/*.docx` | Prompt 公版文件 |
+| `~/Desktop/套圖img/*.docx`                  | Prompt 公版文件              |
 
 ---
 
@@ -78,66 +78,70 @@ Photoshop UXP 外掛，用來把一張母版 Banner 依「模組 JSON」的版�
 
 ### A. 視覺類
 
-| 名稱 | 中文 | 說明 |
-|---|---|---|
-| `$BG` | 背景 | 滿版底圖或底色 |
-| `$KV` | 主視覺 | 情境圖、人物或合成大圖 |
-| `$Prod` | 商品圖 | 去背商品，多個商品用 `$Prod2`、`$Prod3` |
-| `$Model` | 人物 | 代言人或模特兒，需要和商品分開排版時使用 |
-| `$Thumb` | 小圖 | 取代 `$SM`，用於配件、贈品、規格小圖 |
-| `$Deco` | 裝飾 | 光暈、線條、貼紙等點綴 |
-| `$Frame` | 框 | 外框、遮罩、色帶 |
+| 名稱     | 中文   | 說明                                     |
+| -------- | ------ | ---------------------------------------- |
+| `$BG`    | 背景   | 滿版底圖或底色                           |
+| `$KV`    | 主視覺 | 情境圖、人物或合成大圖                   |
+| `$Prod`  | 商品圖 | 去背商品，多個商品用 `$Prod2`、`$Prod3`  |
+| `$Model` | 人物   | 代言人或模特兒，需要和商品分開排版時使用 |
+| `$Thumb` | 小圖   | 取代 `$SM`，用於配件、贈品、規格小圖     |
+| `$Deco`  | 裝飾   | 光暈、線條、貼紙等點綴                   |
+| `$Frame` | 框     | 外框、遮罩、色帶                         |
+
+$Thumb名字由來：來自 thumbnail（縮圖），原意是「像大拇指指甲一樣小的圖」。電商和設計都用這個詞指「主圖旁邊的小張預覽圖」
 
 ### B. 品牌類
 
-| 名稱 | 中文 | 說明 |
-|---|---|---|
-| `$Logo` | 品牌 Logo | 主品牌 |
-| `$Tagline` | 品牌標語 | Slogan，例如「Do What You Can't」 |
+| 名稱       | 中文      | 說明                              |
+| ---------- | --------- | --------------------------------- |
+| `$Logo`    | 品牌 Logo | 主品牌                            |
+| `$Tagline` | 品牌標語  | Slogan，例如「Do What You Can't」 |
 
 ### C. 文字類
 
-| 名稱 | 中文 | 說明 |
-|---|---|---|
-| `$Headline` | 主標 | |
-| `$Subhead` | 副標 | 取代 `$Subtext`，和業界 Subheadline 對齊 |
-| `$Body` | 內文 | 說明文字，對應 Google Ads 的 Description |
-| `$Feature` | 賣點 | 條列賣點，多條用 `$Feature2`… |
-| `$Date` | 活動期間 | 例如「12/1–12/31」 |
-| `$Legal` | 警語、法規小字 | 台灣金融、酒類、藥品、贈品辦法必備，很容易漏 |
+| 名稱        | 中文           | 說明                                         |
+| ----------- | -------------- | -------------------------------------------- |
+| `$Headline` | 主標           |                                              |
+| `$Subhead`  | 副標           | 取代 `$Subtext`，和業界 Subheadline 對齊     |
+| `$Body`     | 內文           | 說明文字，對應 Google Ads 的 Description     |
+| `$Feature`  | 賣點           | 條列賣點，多條用 `$Feature2`…                |
+| `$Date`     | 活動期間       | 例如「12/1–12/31」                           |
+| `$Legal`    | 警語、法規小字 | 台灣金融、酒類、藥品、贈品辦法必備，很容易漏 |
 
 ### D. 價格與促銷類
 
-| 名稱 | 中文 | 說明 |
-|---|---|---|
-| `$Price` | 售價 | |
-| `$PriceOld` | 原價 | 通常加刪除線 |
-| `$Badge` | 標籤、折扣標 | 即 discount，例如「-30%」「新品」「限時」 |
-| `$Promo` | 促銷條 | 緞帶、橫幅文案條，例如「滿額送」 |
-| `$Code` | 優惠碼 | |
-| `$Countdown` | 倒數 | 「倒數 3 天」 |
+| 名稱         | 中文         | 說明                                      |
+| ------------ | ------------ | ----------------------------------------- |
+| `$Price`     | 售價         |                                           |
+| `$PriceOld`  | 原價         | 通常加刪除線                              |
+| `$Badge`     | 標籤、折扣標 | 即 discount，例如「-30%」「新品」「限時」 |
+| `$Promo`     | 促銷條       | 緞帶、橫幅文案條，例如「滿額送」          |
+| `$Code`      | 優惠碼       |                                           |
+| `$Countdown` | 倒數         | 「倒數 3 天」                             |
+
+$Badge 。廣告和電商裡指貼在商品或主視覺旁邊、吸引目光的小圖形標籤，常見形狀是圓形、爆炸星形、角標、小緞帶 ex:「折扣」 「新品」「限時」「熱銷」
 
 ### E. 行動類
 
-| 名稱 | 中文 | 說明 |
-|---|---|---|
-| `$CTA` | 按鈕 | |
-| `$QR` | QR Code | 戶外、DM 延伸尺寸常用 |
-| `$URL` | 網址 | |
+| 名稱        | 中文       | 說明                        |
+| ----------- | ---------- | --------------------------- |
+| `$CTA`      | 按鈕       |                             |
+| `$QR`       | QR Code    | 戶外、DM 延伸尺寸常用       |
+| `$URL`      | 網址       |                             |
 | `$AppBadge` | App 下載標 | App Store、Google Play 標章 |
 
 ### 舊名稱對照
 
 舊模組仍可能使用以下名稱，新模組請改用新名稱。
 
-| 舊名稱 | 新名稱 |
-|---|---|
-| `$SM` | `$Thumb` |
-| `$Subtext` | `$Subhead` |
-| `$discount` | `$Badge` |
-| `$HEAD` | `$Headline` |
-| `$LOGO` | `$Logo` |
-| `$PROD` | `$Prod` |
+| 舊名稱      | 新名稱      |
+| ----------- | ----------- |
+| `$SM`       | `$Thumb`    |
+| `$Subtext`  | `$Subhead`  |
+| `$discount` | `$Badge`    |
+| `$HEAD`     | `$Headline` |
+| `$LOGO`     | `$Logo`     |
+| `$PROD`     | `$Prod`     |
 
 > 外掛比對圖層時會把舊名稱視為對應的新名稱（不分大小寫、保留編號，例如 `$SM2` = `$Thumb2`），
 > 所以舊的模組、母版 PSD、套圖資料夾（`SM/`、`PROD/`）仍可使用。新建模組請一律使用新名稱。
@@ -149,12 +153,12 @@ Photoshop UXP 外掛，用來把一張母版 Banner 依「模組 JSON」的版�
 
 上傳 PSD、匯入 JSON、新增圖層時，沒在面板手動選過的圖層，依名稱套用以下預設（編號不影響，`$KV2` 同 `$KV`）：
 
-| 模式 | 說明 | 預設套用 |
-|---|---|---|
-| 裁切填滿（`cover`） | 等比放大蓋滿框，框外裁掉；適合照片 | `$Prod`、`$Model`、`$Thumb` |
-| 拉伸（`stretch`） | 照框拉伸，會變形；只適合色帶、框 | `$Frame` |
-| 等比放入（`contain`） | 整個看得到，不變形、不裁切 | `$KV`、文字類（`$Headline`、`$Subhead`、`$Body`、`$Feature`、`$Date`、`$Legal`、`$Tagline`、`$Price`、`$PriceOld`、`$Promo`、`$Code`、`$Countdown`、`$URL`）、`$Logo`、`$CTA`、`$Badge`、`$QR`、`$AppBadge`、`$Deco`、未列出的圖層 |
-| — | 永遠自動滿版 | `$BG` |
+| 模式                  | 說明                               | 預設套用                                                                                                                                                                                                                           |
+| --------------------- | ---------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 裁切填滿（`cover`）   | 等比放大蓋滿框，框外裁掉；適合照片 | `$Prod`、`$Model`、`$Thumb`                                                                                                                                                                                                        |
+| 拉伸（`stretch`）     | 照框拉伸，會變形；只適合色帶、框   | `$Frame`                                                                                                                                                                                                                           |
+| 等比放入（`contain`） | 整個看得到，不變形、不裁切         | `$KV`、文字類（`$Headline`、`$Subhead`、`$Body`、`$Feature`、`$Date`、`$Legal`、`$Tagline`、`$Price`、`$PriceOld`、`$Promo`、`$Code`、`$Countdown`、`$URL`）、`$Logo`、`$CTA`、`$Badge`、`$QR`、`$AppBadge`、`$Deco`、未列出的圖層 |
+| —                     | 永遠自動滿版                       | `$BG`                                                                                                                                                                                                                              |
 
 - 在面板手動選過的填滿方式會存進 JSON（`fit`），以手動選的為準。
 - 匯入 JSON 時會忽略 JSON 裡寫的 `fit`，一律用上表預設。
@@ -176,10 +180,27 @@ Photoshop UXP 外掛，用來把一張母版 Banner 依「模組 JSON」的版�
         "width": 450,
         "height": 375,
         "elements": {
-          "$BG":   { "leftPercent": 0, "topPercent": 0, "widthPercent": 100 },
-          "$KV":   { "leftPercent": 0, "topPercent": 0, "widthPercent": 80, "heightPercent": 100, "fit": "cover" },
-          "$Logo": { "leftPercent": 66.44, "topPercent": 3.2, "widthPercent": 30.67, "heightPercent": 5.6 },
-          "$CTA":  { "leftPercent": 70, "topPercent": 85.33, "widthPercent": 20, "heightPercent": 8, "hidden": true }
+          "$BG": { "leftPercent": 0, "topPercent": 0, "widthPercent": 100 },
+          "$KV": {
+            "leftPercent": 0,
+            "topPercent": 0,
+            "widthPercent": 80,
+            "heightPercent": 100,
+            "fit": "cover"
+          },
+          "$Logo": {
+            "leftPercent": 66.44,
+            "topPercent": 3.2,
+            "widthPercent": 30.67,
+            "heightPercent": 5.6
+          },
+          "$CTA": {
+            "leftPercent": 70,
+            "topPercent": 85.33,
+            "widthPercent": 20,
+            "heightPercent": 8,
+            "hidden": true
+          }
         }
       }
     ]
@@ -187,10 +208,10 @@ Photoshop UXP 外掛，用來把一張母版 Banner 依「模組 JSON」的版�
 }
 ```
 
-| 欄位 | 說明 |
-|---|---|
-| `leftPercent` / `topPercent` | 圖層左上角位置，佔畫布寬 / 高的百分比 |
-| `widthPercent` / `heightPercent` | 圖層寬 / 高，佔畫布寬 / 高的百分比（`heightPercent` 可省略，依比例計算） |
-| `fit` | `contain` / `cover` / `stretch`；不寫即依圖層名稱的預設（見「填滿方式」） |
-| `hidden` | `true` 表示此排版中隱藏該圖層 |
-| `rotation` | 旋轉角度（選填） |
+| 欄位                             | 說明                                                                      |
+| -------------------------------- | ------------------------------------------------------------------------- |
+| `leftPercent` / `topPercent`     | 圖層左上角位置，佔畫布寬 / 高的百分比                                     |
+| `widthPercent` / `heightPercent` | 圖層寬 / 高，佔畫布寬 / 高的百分比（`heightPercent` 可省略，依比例計算）  |
+| `fit`                            | `contain` / `cover` / `stretch`；不寫即依圖層名稱的預設（見「填滿方式」） |
+| `hidden`                         | `true` 表示此排版中隱藏該圖層                                             |
+| `rotation`                       | 旋轉角度（選填）                                                          |
