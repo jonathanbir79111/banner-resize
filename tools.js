@@ -1898,6 +1898,88 @@
     };
   }
 
+  // 「AI API 測試」的「帶入目前 PSD 版面.json」：內容跟「下載版面.json」一樣。
+  // 有工具上傳的 PSD（複本）就用它；沒有就讀 Photoshop 目前開著的文件。都沒有回傳 null
+  function currentLayoutJson() {
+    if (docOpen()) {
+      return buildLayoutJson();
+    }
+    return activeDocLayoutJson();
+  }
+
+  // Photoshop 目前在最前面的文件（工作區開著的那份）的版面.json；沒有開著的文件回傳 null
+  function activeDocLayoutJson() {
+    let doc = null;
+    try {
+      doc = app.activeDocument || null;
+    } catch (_error) {
+      doc = null;
+    }
+    if (!doc) {
+      return null;
+    }
+    return layoutJsonForDoc(doc);
+  }
+
+  function layoutJsonForDoc(doc) {
+    const W = unitNumber(doc.width);
+    const H = unitNumber(doc.height);
+    const pct = (value, total) => roundTo((value / total) * 100, 2);
+    const elements = {};
+    const order = [];
+    const used = new Set();
+    // 由下往上：order 第一個＝最底層（同 buildLayoutJson）
+    toolLayers(doc)
+      .slice()
+      .reverse()
+      .forEach((layer) => {
+        let b = null;
+        try {
+          b = readLayerBounds(layer);
+        } catch (_error) {
+          b = null;
+        }
+        if (!b || !(b.right - b.left >= 1 && b.bottom - b.top >= 1)) {
+          return; // 空圖層
+        }
+        const name = String(layer.name || "").trim();
+        let key = name;
+        let n = 2;
+        while (used.has(key.toLowerCase())) {
+          key = `${name} #${n}`;
+          n += 1;
+        }
+        used.add(key.toLowerCase());
+        const spec = {
+          x: Math.round(b.left),
+          y: Math.round(b.top),
+          w: Math.round(b.right - b.left),
+          h: Math.round(b.bottom - b.top),
+          leftPercent: pct(b.left, W),
+          topPercent: pct(b.top, H),
+          widthPercent: pct(b.right - b.left, W),
+          heightPercent: pct(b.bottom - b.top, H),
+          type: layerType(layer),
+        };
+        if (layer.visible === false) {
+          spec.hidden = true;
+        }
+        elements[key] = spec;
+        order.push(key);
+      });
+    return {
+      source: String(doc.name || ""),
+      width: Math.round(W),
+      height: Math.round(H),
+      unit: "x、y、w、h＝像素（左上角座標與寬高，以 width×height 的畫布為準）；leftPercent／widthPercent＝佔畫布寬度的 %；topPercent／heightPercent＝佔畫布高度的 %。兩種都有時以像素為準",
+      order,
+      elements,
+    };
+  }
+  window.getCurrentLayoutJson = currentLayoutJson;
+  // 「AI API 測試」用：一律讀 Photoshop 目前開著（最前面）的文件，跟「圖層製作」上傳的 PSD 無關
+  window.getActiveDocLayoutJson = activeDocLayoutJson;
+
   $("btn-tool-download-json").addEventListener("click", async () => {
     if (view.busy) {
       return;

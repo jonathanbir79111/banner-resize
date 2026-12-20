@@ -1224,6 +1224,24 @@
         line-height: 1.5;
       }
 
+      /* AI API 測試：textarea 下方的拖拉把手（UXP 的 textarea 不能用 CSS resize 拉高） */
+      .ai-resizer {
+        height: 14px;
+        line-height: 14px;
+        font-size: 9px;
+        color: #9a9a9a;
+        text-align: center;
+        background: #3a3a3a;
+        border-radius: 0 0 6px 6px;
+        cursor: ns-resize;
+        user-select: none;
+      }
+
+      .ai-resizer:hover {
+        background: #4a4a4a;
+        color: #dddddd;
+      }
+
       .prompt-error {
         font-size: 12px;
         color: #ff8080;
@@ -3878,9 +3896,33 @@
             <button type="button" id="btn-ai-list-models" class="small-btn" title="列出這把 Key 能用的模型（顯示在下面的回傳框）">列出可用模型</button>
           </div>
         </div>
+        <div class="prompt-field" id="ai-thinking-field">
+          <span class="prompt-label">思考程度（Gemini 3 以後的模型；越低越快，但排版可能比較粗）</span>
+          <sp-picker id="ai-thinking" size="m" label="思考程度" style="width: 100%">
+            <sp-menu slot="options">
+              <sp-menu-item value="LOW" selected>低（快，建議先用這個）</sp-menu-item>
+              <sp-menu-item value="MEDIUM">中</sp-menu-item>
+              <sp-menu-item value="HIGH">高（最慢）</sp-menu-item>
+              <sp-menu-item value="">模型預設</sp-menu-item>
+            </sp-menu>
+          </sp-picker>
+        </div>
         <div class="prompt-field">
-          <span class="prompt-label">Prompt</span>
+          <span class="prompt-label" style="margin-top: 8px">Prompt</span>
+          <div class="real-material-row" style="align-items: center; flex-wrap: wrap; gap: 6px">
+            <span class="prompt-unit">新尺寸</span>
+            <input id="ai-new-w" class="prompt-input prompt-input-size" type="number" min="1" value="600" />
+            <span class="prompt-unit">x</span>
+            <input id="ai-new-h" class="prompt-input prompt-input-size" type="number" min="1" value="400" />
+            <button type="button" id="btn-ai-load-template" class="small-btn" title="把 Prompt 換成「排版成新尺寸」的範本（用左邊的新尺寸）">
+              載入排版範本
+            </button>
+            <button type="button" id="btn-ai-insert-layout" class="small-btn" title="讀 Photoshop 目前開著的 PSD 的版面.json，放到 Prompt 的【原本的版面 JSON】下面">
+              帶入目前 PSD 版面.json
+            </button>
+          </div>
           <textarea id="claude-prompt" class="prompt-textarea" rows="6" style="height: 130px; min-height: 130px">請用一句話跟我打招呼，並告訴我你是哪個模型。</textarea>
+          <div class="ai-resizer" data-resize-target="claude-prompt" title="上下拖拉調整高度；按兩下切換大／小">═══ 拖拉調整高度 ═══</div>
           <label class="prompt-unit" title="把目前工具 PSD（或作用中文件）的寬高與圖層名稱附在 prompt 後面">
             <input type="checkbox" id="claude-attach-layers" /> 附上目前 PSD 的尺寸＋圖層名稱
           </label>
@@ -3891,8 +3933,20 @@
         </div>
         <span id="claude-status" class="prompt-unit"></span>
         <div class="prompt-field">
+          <div class="real-material-row">
+            <label class="prompt-unit" title="AI 回傳裡有 JSON 時，自動跳到 Resize 面板新增成模組">
+              <input type="checkbox" id="ai-auto-import" /> 回傳後自動匯入 Resize 面板
+            </label>
+            <button type="button" id="btn-ai-import-resize" class="small-btn" title="把下面 AI 回傳的 JSON 新增成 Resize 模組（版面.json 格式或模組格式都可以）">
+              匯入到 Resize 面板
+            </button>
+            <button type="button" id="btn-ai-toggle-log" class="small-btn" title="切換：AI 回傳的內容／送出後的過程記錄（思考摘要）">
+              看思考過程
+            </button>
+          </div>
           <span class="prompt-label">AI回傳內容：</span>
           <textarea id="claude-output" class="prompt-textarea" rows="12" style="height: 240px; min-height: 240px" readonly></textarea>
+          <div class="ai-resizer" data-resize-target="claude-output" title="上下拖拉調整高度；按兩下切換大／小">═══ 拖拉調整高度 ═══</div>
         </div>
       </div>
     </div>

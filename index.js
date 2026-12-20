@@ -9912,22 +9912,30 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
     if (!file) {
       return;
     }
-    let imported;
+    let data;
     try {
-      imported = templatesFromImportedJson(
-        JSON.parse(stripJsonComments(await file.read())),
-      );
+      data = JSON.parse(stripJsonComments(await file.read()));
     } catch (error) {
       await app.showAlert(
         `無法讀取 ${file.name}：JSON 格式有誤（${error.message || error}）`,
       );
       return;
     }
+    await importTemplatesFromData(data, file.name);
+  }
+
+  // 「新增模組(json)」的匯入本體：data 是已經 parse 好的 JSON（檔案或 AI 回傳都走這裡）
+  // 回傳新增了幾個模組（0＝沒新增）
+  // options.masterFile：已經知道要用哪份 PSD（例如 AI 匯入時「圖層製作」上傳的那份）→ 不跳「樣板 PSD」詢問，
+  // 直接產生色塊樣板並把這份 PSD 當真實素材（同選「上傳 PSD」）
+  async function importTemplatesFromData(data, sourceLabel, options = {}) {
+    const label = sourceLabel || "JSON";
+    let imported = templatesFromImportedJson(data);
     if (!imported.length) {
       await app.showAlert(
-        `${file.name} 裡沒有可新增的模組。\n需要 { "name": …, "values": { "width", "height", "variants": [ { "outputDocument", "elements" } ] } }`,
+        `${label} 裡沒有可新增的模組。\n需要 { "name": …, "values": { "width", "height", "variants": [ { "outputDocument", "elements" } ] } }`,
       );
-      return;
+      return 0;
     }
     // 已有同名模組的一律略過（不自動改名加「(2)」），
     // 避免選到整份 module.json 或重複匯入同一個檔時，整批模組又被複製一次
@@ -9944,7 +9952,7 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
           `要更新同名模組，請先在「編輯」刪掉舊的再匯入；` +
           `若選到的是整份 module.json，請改選只放要新增模組的 .json。`,
       );
-      return;
+      return 0;
     }
     commitFields();
     state.draft = null;
@@ -9978,7 +9986,20 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
       `成功新增 ${imported.length} 個模組`,
     );
     // 一次匯入好幾個模組：問一次，選的方式套用到全部（不然只有最後一個有樣板 PSD，其他預覽都空白）
-    await offerImportMaster(imported);
+    if (options.masterFile && !isApply) {
+      try {
+        await attachPickedMaster(imported, options.masterFile);
+      } catch (error) {
+        await app.showAlert(`設定樣板 PSD 失敗：${describeModalError(error)}`);
+      }
+    } else {
+      await offerImportMaster(imported);
+    }
+    return imported.length;
+  }
+  // 給 claude.js（AI API 測試）把 AI 回傳的 JSON 直接匯入 Resize 面板
+  if (!isApply) {
+    window.importResizeModuleJson = importTemplatesFromData;
   }
 
   // 匯入的模組沒有樣板 PSD：問要選現有 PSD 當母版、自動產生色塊示意 PSD，或略過
@@ -10172,10 +10193,13 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
 
   // 「上傳 PSD」：模組的樣板一律是依 JSON 產生的色塊 PSD；選的 PSD 當成真實素材（有「取消真實素材」，
   // 取消後回到色塊樣板），跟按「上傳真實素材」一樣
-  async function attachPickedMaster(list) {
-    const file = await localFileSystem.getFileForOpening({
-      types: ["psd", "psb"],
-    });
+  // picked：已經知道的 PSD 檔（沒給就跳選檔視窗）
+  async function attachPickedMaster(list, picked) {
+    const file =
+      picked ||
+      (await localFileSystem.getFileForOpening({
+        types: ["psd", "psb"],
+      }));
     if (!file) {
       return;
     }
@@ -14591,6 +14615,19 @@ function closeResizeSettingsPanel() {
 document.getElementById("btn-resize-1200x629").addEventListener("click", () => {
   openResizeSettingsPanel();
 });
+
+// 給 claude.js（AI API 測試）：匯入前確定 Resize 工作區已經開好——
+// 還在啟動畫面就等同按「開始執行」（會先載入 module.json），停在「套圖」分頁就切回 Resize
+window.openResizeWorkspace = async () => {
+  const panel = document.getElementById("resize-settings-panel");
+  if (!panel || panel.style.display !== "block") {
+    activeTab = "resize";
+    await openResizeSettingsPanel();
+  } else if (activeTab !== "resize") {
+    selectTab("resize");
+  }
+  await ensureModuleStore();
+};
 
 document
   .getElementById("btn-change-module-folder")
