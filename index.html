@@ -3990,8 +3990,6 @@
           <span class="prompt-label" style="margin-top: 8px">Prompt 設定</span>
           <div class="ai-setup">
             <div class="ai-setup-main">
-              <!-- 每個尺寸一列：模組名稱、寬 x 高（數量由下面的「尺寸數量」決定，claude.js 產生） -->
-              <div id="ai-size-rows" class="ai-size-rows"></div>
               <div class="ai-row">
                 <span class="prompt-unit ai-row-label">尺寸數量</span>
                 <input id="ai-size-count" class="prompt-input prompt-input-size" type="number" min="1" max="10" value="1" />
@@ -3999,8 +3997,10 @@
                   <button type="button" data-ai-step="ai-size-count" data-dir="1" title="加 1">▲</button>
                   <button type="button" data-ai-step="ai-size-count" data-dir="-1" title="減 1">▼</button>
                 </div>
-                <span class="prompt-unit">組</span>
+                <span class="prompt-unit">組（要新增幾個尺寸模組）</span>
               </div>
+              <!-- 每個尺寸一列：模組名稱、寬 x 高（數量由上面的「尺寸數量」決定，claude.js 產生） -->
+              <div id="ai-size-rows" class="ai-size-rows"></div>
               <div class="ai-row">
                 <span class="prompt-unit ai-row-label">layout 數量</span>
                 <input id="ai-layout-count" class="prompt-input prompt-input-size" type="number" min="1" max="20" value="1" />
@@ -4032,6 +4032,15 @@
           <span class="prompt-label">圖層說明（每行一個圖層；寫它是什麼、排版要注意什麼，不寫就留空）</span>
           <textarea id="ai-layer-desc" class="prompt-textarea" rows="5" style="height: 110px; min-height: 110px"></textarea>
           <div class="ai-resizer" data-resize-target="ai-layer-desc" title="上下拖拉調整高度；按兩下切換大／小">═══ 拖拉調整高度 ═══</div>
+          <div class="prompt-field" style="margin-top: 6px">
+            <span class="prompt-label">Prompt 寫法</span>
+            <sp-picker id="ai-prompt-style" size="m" label="Prompt 寫法" style="width: 100%">
+              <sp-menu slot="options">
+                <sp-menu-item value="guided" selected>AI 自行規劃（給原則和限制，排法由 AI 判斷，建議）</sp-menu-item>
+                <sp-menu-item value="detailed">詳細規則（照外掛的結構清單排每一組）</sp-menu-item>
+              </sp-menu>
+            </sp-picker>
+          </div>
           <div class="settings-row" style="margin-top: 6px">
             <sp-button id="btn-ai-build-prompt" variant="secondary">確認prompt設定</sp-button>
           </div>

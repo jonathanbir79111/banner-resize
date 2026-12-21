@@ -462,13 +462,29 @@
   const keyInput = $("claude-api-key");
   const keyStatus = $("claude-key-status");
   const modelInput = $("claude-model");
-  const statusEl = $("claude-status");
+  // 狀態一律寫進「AI回傳內容」框的過程記錄（以面板為主）：送出鈕下面的狀態列不再顯示
+  const statusBox = $("claude-status");
+  if (statusBox) {
+    statusBox.style.display = "none";
+  }
+  const statusEl = {
+    style: {},
+    title: "",
+    get textContent() {
+      return "";
+    },
+    set textContent(value) {
+      const text = String(value == null ? "" : value).trim();
+      if (text) {
+        logStatus(text);
+      }
+    },
+  };
   const output = $("claude-output");
   let provider = readPref("aiProvider", "gemini");
   if (!PROVIDERS[provider]) {
     provider = "gemini";
   }
-  statusEl.style.whiteSpace = "pre-line"; // 狀態可能有兩行（完成資訊＋匯入結果）
   const sendButton = $("btn-claude-send");
   const cancelButton = $("btn-ai-cancel");
 
@@ -488,11 +504,7 @@
     }
     const started = Date.now();
     job = { id: jobSeq, controller, started, timer: null, label };
-    const current = job;
-    statusEl.textContent = `${label}…`;
-    job.timer = setInterval(() => {
-      statusEl.textContent = `${current.label}…${Math.round((Date.now() - started) / 1000)} 秒（可按「取消」）`;
-    }, 1000);
+    job.timer = null; // 經過秒數改顯示在過程記錄最下面的等待動畫那行
     sendButton.style.display = "none";
     cancelButton.style.display = "";
     return job;
@@ -507,6 +519,7 @@
     if (job && job.timer) {
       clearInterval(job.timer);
     }
+    stopWaitAnim(); // 等待動畫（過程記錄最下面那行）一起停
     job = null;
     sendButton.style.display = "";
     cancelButton.style.display = "none";
@@ -525,6 +538,9 @@
       }
     }
     endJob();
+    if (run.view === "log" && run.log.length) {
+      addLog(`⏹ 已取消（等了 ${seconds} 秒）`); // 順便把等待動畫那行拿掉
+    }
     statusEl.textContent = `已取消（等了 ${seconds} 秒）。可以修改 Prompt 後再送出`;
   });
 
@@ -604,18 +620,18 @@
       if (!isCurrent(current)) {
         return; // 已取消
       }
-      output.value = names.length
-        ? "可用模型（左邊的名稱貼到「模型」欄）：\n" + names.join("\n")
-        : "（沒有可用的模型）";
       endJob();
-      statusEl.textContent = `共 ${names.length} 個`;
+      // 清單直接顯示在「AI回傳內容」框（當成回傳內容，不是過程記錄）
+      run.resultText = names.length
+        ? `可用模型共 ${names.length} 個（左邊的名稱貼到「模型」欄）：\n` + names.join("\n")
+        : "（沒有可用的模型）";
+      showView("result");
     } catch (error) {
       if (!isCurrent(current)) {
         return;
       }
       endJob();
-      output.value = String(error && error.message ? error.message : error);
-      statusEl.textContent = "失敗";
+      statusEl.textContent = `列出可用模型失敗：${error && error.message ? error.message : error}`;
     }
   });
 
@@ -947,15 +963,54 @@
     return { ...size, base64: await readPng(file), mimeType: "image/png", name: String(doc.name || "") };
   }
 
+  let wireError = ""; // 示意圖最近一次產生失敗的原因（下拉選「示意圖」時顯示）
+  let wireBusy = false;
+
+  // 顯示下拉選單選的那一張；選「示意圖」但還沒有（或產生失敗）時不再偷偷改顯示原圖，
+  // 而是顯示原因，並自動再產生一次
   function showShot() {
-    const shot = shots[previewKind] || shots.photo || shots.wire;
     const img = $("ai-preview-img");
-    if (!shot) {
-      img.style.display = "none";
+    const info = $("ai-preview-info");
+    const shot = shots[previewKind];
+    if (shot) {
+      img.src = `data:${shot.mimeType};base64,${shot.base64}`;
+      img.style.display = "";
+      if (shots.photo) {
+        info.textContent = `Demo 圖尺寸：${shots.photo.srcW}x${shots.photo.srcH}`;
+      }
       return;
     }
-    img.src = `data:${shot.mimeType};base64,${shot.base64}`;
-    img.style.display = "";
+    img.style.display = "none";
+    if (previewKind === "wire") {
+      info.textContent = wireBusy ? "示意圖產生中…" : `示意圖還沒產生${wireError ? `：${wireError}` : ""}`;
+      if (!wireBusy && shots.photo) {
+        generateWire();
+      }
+    }
+  }
+
+  async function generateWire() {
+    const doc = currentDoc();
+    if (!doc || wireBusy) {
+      return;
+    }
+    wireBusy = true;
+    showShot();
+    try {
+      shots.wire = await captureWire(doc, readLayoutJson(true));
+      wireError = "";
+    } catch (error) {
+      shots.wire = null;
+      wireError = String(error && error.message ? error.message : error);
+      statusEl.textContent = `示意圖產生失敗：${wireError}`;
+    } finally {
+      wireBusy = false;
+    }
+    if (shots.wire || previewKind !== "wire") {
+      showShot();
+    } else {
+      $("ai-preview-info").textContent = `示意圖產生失敗：${wireError}`;
+    }
   }
 
   const previewPicker = $("ai-preview-kind");
@@ -989,25 +1044,40 @@
 
   // ----- 尺寸（模組名稱＋寬 x 高，可以好幾組） -----
 
-  let sizes = (() => {
-    try {
-      const saved = JSON.parse(readPref("aiSizes", ""));
-      if (Array.isArray(saved) && saved.length) {
-        return saved;
-      }
-    } catch (_error) {
-      // 沒存過
-    }
-    return [{ name: "AI_600x400", w: 600, h: 400, autoName: true }];
-  })();
+  // 新尺寸：每次打開外掛都從「1 組、全部空白」開始，由使用者自己填（不帶入上次的值、不寫死任何尺寸）
+  let sizes = [{ name: "", w: 0, h: 0, suffix: "AI" }];
 
-  function saveSizes() {
-    writePref("aiSizes", JSON.stringify(sizes));
+  // 只在這次開著外掛時記在 sizes 裡，不存到下次
+  function saveSizes() {}
+
+  // 模組名稱規則：「寬x高_命名」，例如 600x400_AI、960x1200_春節
+  //   - 改寬或高：名稱前面的「寬x高」跟著變，「_」後面的命名不動
+  //   - 改名稱：開頭是「數字x數字」就把寬、高帶進新尺寸欄位；「_」後面是命名（沒寫就用 AI）
+  const DEFAULT_SUFFIX = "AI";
+  const NAME_SIZE_RE = /^\s*(\d+)\s*[xX×]\s*(\d+)\s*(?:_(.*))?$/;
+
+  function composeName(size) {
+    return size.w > 0 && size.h > 0 ? `${size.w}x${size.h}_${size.suffix || DEFAULT_SUFFIX}` : "";
   }
-
   function autoName(size) {
-    return size.w > 0 && size.h > 0 ? `AI_${size.w}x${size.h}` : "";
+    return composeName(size);
   }
+
+  // 舊的存檔（AI_600x400 這種）換成新規則
+  sizes.forEach((size) => {
+    const m = NAME_SIZE_RE.exec(String(size.name || ""));
+    if (m) {
+      size.suffix = (m[3] || "").trim() || DEFAULT_SUFFIX;
+    } else if (!size.name || /^AI_\d+x\d+$/.test(size.name) || size.autoName) {
+      size.suffix = DEFAULT_SUFFIX;
+    } else {
+      size.suffix = size.suffix || DEFAULT_SUFFIX;
+    }
+    if (size.w > 0 && size.h > 0) {
+      size.name = composeName(size);
+    }
+    delete size.autoName;
+  });
 
   function renderSizeRows() {
     const box = $("ai-size-rows");
@@ -1017,7 +1087,7 @@
       row.className = "ai-size-row";
       row.innerHTML =
         `<div class="ai-row"><span class="prompt-unit ai-row-label">模組名稱${sizes.length > 1 ? ` ${index + 1}` : ""}</span>` +
-        `<input class="prompt-input" data-k="name" style="flex: 1" placeholder="AI_寬x高" /></div>` +
+        `<input class="prompt-input" data-k="name" style="flex: 1" placeholder="寬x高_命名（例：600x400_AI）" /></div>` +
         `<div class="ai-row"><span class="prompt-unit ai-row-label">新尺寸</span>` +
         `<span class="prompt-unit">寬</span><input class="prompt-input prompt-input-size" data-k="w" type="number" min="1" />` +
         `<span class="prompt-unit">x 高</span><input class="prompt-input prompt-input-size" data-k="h" type="number" min="1" />` +
@@ -1028,21 +1098,37 @@
       nameInput.value = size.name || "";
       wInput.value = size.w || "";
       hInput.value = size.h || "";
+      // 寬、高 → 名稱前面的「寬x高」
       const onSize = () => {
         size.w = Math.round(Number(wInput.value)) || 0;
         size.h = Math.round(Number(hInput.value)) || 0;
-        if (size.autoName !== false) {
-          size.name = autoName(size);
-          nameInput.value = size.name;
-        }
+        size.name = composeName(size);
+        nameInput.value = size.name;
         saveSizes();
       };
       wInput.addEventListener("input", onSize);
       hInput.addEventListener("input", onSize);
+      // 名稱 → 寬、高（開頭是「寬x高」時）＋「_」後面的命名
       nameInput.addEventListener("input", () => {
-        size.name = nameInput.value.trim();
-        size.autoName = !size.name; // 清空就恢復自動命名
+        const text = String(nameInput.value || "");
+        const m = NAME_SIZE_RE.exec(text);
+        if (m) {
+          size.w = Number(m[1]) || 0;
+          size.h = Number(m[2]) || 0;
+          wInput.value = size.w || "";
+          hInput.value = size.h || "";
+          size.suffix = (m[3] || "").trim();
+        }
+        size.name = text.trim();
         saveSizes();
+      });
+      // 離開名稱欄時補齊格式（例如只打了 960x1200 → 960x1200_AI）
+      nameInput.addEventListener("change", () => {
+        if (NAME_SIZE_RE.test(String(nameInput.value || "")) && size.w > 0 && size.h > 0) {
+          size.name = composeName(size);
+          nameInput.value = size.name;
+          saveSizes();
+        }
       });
       box.appendChild(row);
     });
@@ -1053,7 +1139,7 @@
   function applySizeCount() {
     const count = Math.max(1, Math.min(10, Math.round(Number($("ai-size-count").value)) || 1));
     while (sizes.length < count) {
-      sizes.push({ name: "", w: 0, h: 0, autoName: true });
+      sizes.push({ name: "", w: 0, h: 0, suffix: DEFAULT_SUFFIX });
     }
     sizes = sizes.slice(0, count);
     saveSizes();
@@ -1062,11 +1148,10 @@
   $("ai-size-count").addEventListener("change", applySizeCount);
 
   const layoutCountInput = $("ai-layout-count");
-  layoutCountInput.value = readPref("aiLayoutCount", "1");
+  layoutCountInput.value = "1"; // 每次打開都從 1 組開始
   function applyLayoutCount() {
     const count = Math.max(1, Math.min(20, Math.round(Number(layoutCountInput.value)) || 1));
     layoutCountInput.value = count;
-    writePref("aiLayoutCount", String(count));
   }
   layoutCountInput.addEventListener("change", applyLayoutCount);
 
@@ -1161,9 +1246,11 @@
     if (wire) {
       try {
         shots.wire = await captureWire(doc, readLayoutJson(true));
+        wireError = "";
       } catch (error) {
         shots.wire = null;
-        problems.push(`示意圖：${error && error.message ? error.message : error}`);
+        wireError = String(error && error.message ? error.message : error);
+        problems.push(`示意圖：${wireError}`);
       }
     }
     showShot();
@@ -1236,24 +1323,25 @@
   const WIDE_STRUCTURES = [
     "右圖左字・標準：主圖在右側垂直置中；左欄文字（標題 → 副標 → 按鈕）靠左對齊、整欄垂直置中；Logo 左上角；其他小圖層放左欄的空位",
     "左圖右字・標準：上一種左右對調；Logo 右上角",
-    "右圖左字・按鈕在主圖下方：主圖在右上；按鈕在主圖正下方水平置中；左欄 Logo → 標題 → 副標 → 小圖層靠左、整欄垂直置中",
+    "右圖左字・按鈕在主圖下方：右欄＝主圖＋正下方水平置中的按鈕，這兩個當成一整組在右側垂直置中；左欄 標題 → 副標 → 小圖層靠左、整欄垂直置中；Logo 左上角",
     "左圖右字・置中欄：右欄文字在欄內水平置中；Logo 右上角；小圖層放主圖下方",
     "右圖左字・置中欄：左欄文字在欄內水平置中；Logo 左上角；小圖層放左欄最上方",
-    "左圖右字・按鈕在主圖下方：主圖在左上；按鈕在主圖正下方水平置中；右欄 Logo（右上角）→ 標題 → 副標 → 小圖層靠左、整欄垂直置中",
+    "左圖右字・按鈕在主圖下方：左欄＝主圖＋正下方水平置中的按鈕，這兩個當成一整組在左側垂直置中；右欄 標題 → 副標 → 小圖層靠左、整欄垂直置中；Logo 右上角",
     "上字下圖：第一列 Logo（角落）＋標題水平置中；主圖水平置中在中間；副標和按鈕在主圖下方左右並排（中心 y 相同）",
     "上圖下字：主圖水平置中在上方；下方一列標題（左）＋按鈕（右），中心 y 相同；副標緊跟標題下方",
-    "右圖左字・標題橫跨：標題＋副標在左上；主圖在右下；按鈕在左下；Logo 右上角",
+    "右圖左字・標題橫跨：標題＋副標在左上、主圖在右下、按鈕在左下，四個角的對角平衡，整體在畫布內上下左右都置中；Logo 右上角",
     "左圖右字・標題橫跨：上一種左右對調；Logo 左上角",
   ];
+  // 直式／方形：主圖通常已經佔滿可用寬度，旁邊沒有空位，所以每一種都寫清楚副標和小圖層（$Badge 等）放哪裡
   const TALL_STRUCTURES = [
-    "標準版：由上到下 Logo（右上角）→ 標題 → 主圖 → 按鈕；標題、主圖、按鈕都水平置中",
-    "主圖在上：由上到下 主圖 → 標題 → 副標 → 按鈕，全部水平置中；Logo 左上角",
-    "Logo 對角：標準版的 Logo 改到左上角，小圖層放右下角",
-    "標題靠左：標題、副標靠左對齊在上方；主圖水平置中；按鈕靠左在下方，右下放小圖層平衡",
-    "底部並排：標準版，但底部一列按鈕（左）＋小圖層（右）並排、中心 y 相同",
-    "主圖置中放大：主圖在正中間盡量放大；標題在主圖上方、按鈕在主圖下方，都水平置中",
-    "上下分區：上半部標題＋副標水平置中；下半部主圖水平置中；按鈕疊在最下方中間",
-    "左右小欄：主圖水平置中；標題在上方；按鈕和小圖層在主圖下方左右並排",
+    "標準版：由上到下 標題 → 副標 → 主圖 → 按鈕，全部水平置中，整組垂直置中；Logo 右上角；小圖層和按鈕放同一列（按鈕置中、小圖層在它左邊或右邊，中心 y 相同）",
+    "主圖在上：由上到下 主圖 → 標題 → 副標 → 按鈕，全部水平置中，整組垂直置中；Logo 左上角（主圖要放在 Logo 下方，不能跟 Logo 重疊）；小圖層和按鈕放同一列",
+    "Logo 對角：同標準版的上下順序，但 Logo 改到左上角，小圖層放右下角（跟 Logo 對角平衡）",
+    "標題靠左：標題、副標靠左對齊在上方；主圖水平置中；按鈕靠左在下方，右下放小圖層平衡；Logo 右上角",
+    "底部並排：標準版的上下順序，最下面一列按鈕（左）＋小圖層（右）並排、中心 y 相同；Logo 右上角",
+    "主圖置中放大：主圖在正中間盡量放大；標題＋副標在主圖上方、按鈕在主圖下方，都水平置中；Logo 左上角；小圖層放右上角附近的空位",
+    "上下分區：上半部標題＋副標水平置中；下半部主圖水平置中；按鈕在主圖下方置中；Logo 右上角；小圖層放左下角",
+    "左右小欄：主圖水平置中；標題＋副標在上方；按鈕和小圖層在主圖下方左右並排；Logo 左上角",
   ];
 
   function structuresFor(w, h, count) {
@@ -1283,7 +1371,7 @@
     return { source: layout.source, width: layout.width, height: layout.height, order: layout.order, elements };
   }
 
-  function buildPromptText() {
+  function buildDetailedPrompt() {
     const layout = readLayoutJson(true);
     if (!layout || !Object.keys(layout.elements).length) {
       throw new Error("讀不到目前 PSD 的 $ 圖層：請先在 Photoshop 打開 PSD，按「讀取目前 PSD」");
@@ -1376,6 +1464,10 @@
     lines.push("6. 完全不能重疊（$BG 除外），而且每兩個圖層之間至少留 m：A、B 不重疊的條件是下面四個至少一個成立：");
     lines.push("   A.x + A.w + m ≤ B.x、B.x + B.w + m ≤ A.x、A.y + A.h + m ≤ B.y、B.y + B.h + m ≤ A.y");
     lines.push("   （只有 $Subhead 和 $Headline 之間可以只留 m 的一半）。放不下時先換排法，再把次要圖層等比縮小，絕對不要用重疊解決。");
+    lines.push("7. 整組置中（每組都要用數字算，最容易出錯）：同一欄（或同一區）的圖層當成一整組（$Logo 固定在角落，不算進去），整組上緣＝最上面圖層的 y，下緣＝最下面圖層的 y + h。");
+    lines.push("   - 整組在可用區域內垂直置中：上方留白（上緣 − m）和下方留白（畫布高 − m − 下緣）相差 ≤ m。左右兩欄都要各自垂直置中，兩欄的中心 y 也要接近（相差 ≤ 2m）。");
+    lines.push("   - 只有一欄或上下排列時，水平方向也一樣：左右留白相差 ≤ m。");
+    lines.push("   - 整個畫面四邊（上、下、左、右）最外側圖層到畫布邊的距離，最大和最小相差 ≤ 3m（$BG、$Logo 除外）：不要整組往上擠、下面空一大塊（或反過來）。");
     lines.push("");
     lines.push("## 五、每組的結構（照編號排，同一個尺寸任兩組不能一樣；文字欄＝$Headline → $Subhead → $CTA）");
     list.forEach((size) => {
@@ -1384,7 +1476,7 @@
     });
     lines.push("");
     lines.push("## 六、輸出格式");
-    lines.push("- 輸出前先逐組自我檢查（用數字實際算，不要用看的）：邊距、重疊、$KV 最小尺寸、面積主次、寬高比、固定大小類尺寸、每組是不是照第五節的結構、任兩組有沒有一樣。不符合的先修正。");
+    lines.push("- 輸出前先逐組自我檢查（用數字實際算，不要用看的）：邊距、重疊、$KV 最小尺寸、面積主次、寬高比、固定大小類尺寸、每一欄（整組）的上下留白差距 ≤ m、四邊留白最大最小差 ≤ 3m、每組是不是照第五節的結構、任兩組有沒有一樣。不符合的先修正（例如整組往下移到上下留白相等）。");
     lines.push(
       `- 只回「一個」\`\`\`json 程式碼區塊，區塊外不要有任何文字。${list.length} 個尺寸 × 各 ${layoutCount} 組都要完整寫出，不要省略、不要用「…」：`
     );
@@ -1404,12 +1496,173 @@
     return lines.join("\n");
   }
 
+  // ----- 「AI 自行規劃」公版：只給設計原則和硬性限制，每組怎麼排交給 AI 依尺寸、原圖判斷 -----
+  function orientationOf(w, h) {
+    const r = w / h;
+    if (r >= 4) {
+      return `超扁橫幅 ${Math.round(r * 100) / 100}:1`;
+    }
+    if (r >= 1.2) {
+      return `橫幅 ${Math.round(r * 100) / 100}:1`;
+    }
+    if (r > 0.83) {
+      return "接近方形";
+    }
+    return `直式 1:${Math.round((h / w) * 100) / 100}`;
+  }
+
+  function buildGuidedPrompt() {
+    const layout = readLayoutJson(true);
+    if (!layout || !Object.keys(layout.elements).length) {
+      throw new Error("讀不到目前 PSD 的 $ 圖層：請先在 Photoshop 打開 PSD，按「讀取目前 PSD」");
+    }
+    const list = sizes.filter((size) => size.w > 0 && size.h > 0);
+    if (list.length !== sizes.length) {
+      throw new Error("每一組新尺寸都要填寬和高");
+    }
+    const layoutCount = Math.max(1, Math.round(Number(layoutCountInput.value)) || 1);
+    const srcW = layout.width;
+    const srcH = layout.height;
+    const names = (layout.order || Object.keys(layout.elements)).slice().reverse();
+    const others = names.filter((name) => !sameLayerName(name, "$BG"));
+    const hasBg = names.some((name) => sameLayerName(name, "$BG"));
+    const kvName = names.find((name) => sameLayerName(name, "$KV"));
+    const kv = kvName ? layout.elements[kvName] : null;
+    const ratio = (spec) => (spec && spec.h > 0 ? Math.round((spec.w / spec.h) * 1000) / 1000 : 0);
+    const desc = parseDescriptions();
+    const nameOf = (size) => size.name || autoName(size);
+
+    const lines = [];
+    lines.push(`你是資深的廣告 Banner 設計師。我要把一份現有的 Banner（原畫布 ${srcW}x${srcH}）延伸成新尺寸。`);
+    lines.push("請你自己判斷每個新尺寸在廣告業界常見、好看又好讀的排法，設計出版面。");
+    lines.push("");
+    lines.push("## 你拿到的資料");
+    lines.push("- 附圖「原圖」：目前的完整設計，看每個圖層的實際內容、風格、視覺重量、哪些東西是一組。");
+    lines.push("- 附圖「示意圖」：每個圖層的位置和名稱（色塊顏色沒有意義）。");
+    lines.push("- 最下面的「原本的版面 JSON」：每個圖層在原畫布的 x、y、w、h。");
+    const described = names.filter((name) => desc[name] && desc[name] !== "無");
+    if (described.length) {
+      lines.push("- 圖層說明：");
+      described.forEach((name) => lines.push(`  ・${name}：${desc[name]}`));
+    }
+    lines.push("");
+    lines.push("## 要產出的尺寸");
+    list.forEach((size) => {
+      lines.push(`- 「${nameOf(size)}」${size.w}x${size.h}（${orientationOf(size.w, size.h)}）：${layoutCount} 組`);
+    });
+    if (layoutCount > 1) {
+      lines.push("同一個尺寸的每一組要是不同的構圖思路（例如圖文左右對調、上下堆疊、按鈕位置不同），不是只把圖層小幅移動。");
+    }
+    lines.push("");
+    lines.push("## 設計原則（業界常見做法，請依尺寸和原圖自己判斷怎麼套用）");
+    const hasSuperWide = list.some((size) => size.w / size.h >= 4);
+    lines.push(
+      "1. 視覺主次：$KV 是主角，面積最大、最吸睛（大約佔畫布 35%～60%" +
+        (hasSuperWide ? "；超扁橫幅做不到 35% 時，$KV 高度用滿可用高度就好" : "") +
+        "）；$Headline 第二；其他是輔助，不要搶戲。"
+    );
+    lines.push("2. 先看比例決定構圖：橫幅常用左右分區（一側圖、一側字），方形和直式常用上下堆疊；你判斷有更適合的業界排法也可以用。");
+    if (hasSuperWide) {
+      lines.push("   超扁橫幅（寬 ÷ 高 ≥ 4）通常所有圖層排成一列、由左到右閱讀（例如 Logo → 標題 → 主圖 → 按鈕），$KV 高度用滿可用高度。");
+    }
+    lines.push("3. $Logo 放在四個角落之一，小而清楚；$Subhead 緊跟在 $Headline 下面；$CTA 靠近文案或主圖，讓人看完文案就看到按鈕。");
+    lines.push("4. 小圖層（$Badge、$Price 等）放在不干擾主視覺的空位，可以拿來平衡畫面。");
+    lines.push("5. 整體平衡：內容在畫布裡上下、左右都置中，四周留白差不多，不要整組擠在一邊、另一邊空一大塊；閱讀順序自然（先主視覺或標題，最後按鈕）。");
+    lines.push("6. 參考原圖：保留原設計的風格和圖層之間的關係；文字圖層縮小後要還看得清楚。");
+    lines.push("");
+    lines.push("## 一定要遵守（外掛會直接照數字套用，違反就會出錯）");
+    lines.push(`1. 圖層：${names.join("、")}。每組都要全部輸出，名稱大小寫完全一樣，不能多也不能少。`);
+    lines.push(
+      `2. 寬高比不能變（w ÷ h 跟原本一樣，誤差 2% 以內，只能等比縮放）：${others
+        .map((name) => `${name} ${ratio(layout.elements[name])}`)
+        .join("、")}`
+    );
+    if (hasBg) {
+      lines.push("   $BG 例外：固定 { \"x\": 0, \"y\": 0, \"w\": 畫布寬, \"h\": 畫布高 }。");
+    }
+    lines.push("3. 安全邊距（$BG 除外，所有圖層都要在可用區域內）：");
+    list.forEach((size) => {
+      const m = safeMarginFor(size.w, size.h);
+      lines.push(`   ・${size.w}x${size.h}：m = ${m}，x ${m}～${size.w - m}、y ${m}～${size.h - m}`);
+    });
+    lines.push("4. 圖層不能互相重疊（$BG 除外），彼此至少留 m 的間距（$Subhead 和 $Headline 之間可以只留 m 的一半）。");
+    lines.push("5. 座標和大小都是整數像素，相對於該尺寸的畫布。");
+    lines.push("");
+    lines.push("## 參考大小（依原圖等比換算，構圖需要時可以調整）");
+    list.forEach((size) => {
+      const parts = [];
+      if (kv) {
+        const r = ratio(kv);
+        const m = safeMarginFor(size.w, size.h);
+        let kw = Math.round(Math.sqrt(0.35 * size.w * size.h * r));
+        let kh = Math.round(kw / r);
+        const f = Math.min(1, (size.w - 2 * m) / kw, (size.h - 2 * m) / kh);
+        kw = Math.round(kw * f);
+        kh = Math.round(kh * f);
+        parts.push(
+          f < 1
+            ? `$KV 約 ${kw}x${kh}（已經是可用高度／寬度的上限，面積到不了 35% 是正常的）`
+            : `$KV 建議至少 ${kw}x${kh}`
+        );
+      }
+      const scale = fixedScaleFor(size.w, size.h, srcW, srcH);
+      const fixed = others
+        .filter((name) => FIXED_LAYERS.some((item) => sameLayerName(item, name)))
+        .map((name) => {
+          const spec = layout.elements[name];
+          return `${name} 約 ${Math.round(spec.w * scale)}x${Math.round(spec.h * scale)}`;
+        });
+      if (fixed.length) {
+        parts.push(fixed.join("、"));
+      }
+      if (parts.length) {
+        lines.push(`- ${size.w}x${size.h}：${parts.join("；")}`);
+      }
+    });
+    lines.push("");
+    lines.push("## 輸出");
+    lines.push("- 先規劃每組的構圖，再用數字逐一檢查「一定要遵守」的 5 條和整體平衡（上下、左右留白），不符合的先修正。");
+    lines.push("- 只回「一個」```json 程式碼區塊，區塊外不要有任何文字；每個尺寸的每一組都要完整寫出，不要省略、不要用「…」。");
+    lines.push("- layouts 裡每組的 name 用一句話寫你的構圖（例如「左文右圖，按鈕在標題下方」）。");
+    lines.push("{");
+    lines.push('  "modules": [');
+    lines.push(`    { "name": "${nameOf(list[0])}", "width": ${list[0].w}, "height": ${list[0].h}, "layouts": [`);
+    lines.push('        { "name": "構圖說明", "elements": { "$圖層": { "x": 0, "y": 0, "w": 0, "h": 0 } } }');
+    lines.push("    ] }");
+    lines.push("  ]");
+    lines.push("}");
+    lines.push("（範例只寫一個圖層示意；modules 照上面的尺寸順序各一個）");
+    lines.push("");
+    lines.push(LAYOUT_MARKER);
+    lines.push(JSON.stringify(compactLayout(layout), null, 2));
+    return lines.join("\n");
+  }
+
+  // Prompt 寫法：0＝AI 自行規劃（預設）、1＝詳細規則；選擇會記住
+  const styleOrder = ["guided", "detailed"];
+  let promptStyle = readPref("aiPromptStyle", "guided") === "detailed" ? "detailed" : "guided";
+  const stylePicker = $("ai-prompt-style");
+  if (stylePicker) {
+    if (typeof setPickerIndex === "function") {
+      setPickerIndex(stylePicker, styleOrder.indexOf(promptStyle));
+    }
+    stylePicker.addEventListener("change", (event) => {
+      const index = typeof readPickerIndex === "function" ? readPickerIndex(event) : event.target.selectedIndex;
+      promptStyle = styleOrder[index] || "guided";
+      writePref("aiPromptStyle", promptStyle);
+    });
+  }
+
+  function buildPromptText() {
+    return promptStyle === "detailed" ? buildDetailedPrompt() : buildGuidedPrompt();
+  }
+
   $("btn-ai-build-prompt").addEventListener("click", () => {
     try {
       $("claude-prompt").value = buildPromptText();
       $("claude-attach-layers").checked = false;
       const count = Math.max(1, Math.round(Number(layoutCountInput.value)) || 1);
-      statusEl.textContent = `已產生 Prompt 公版（${sizes.length} 個尺寸 × ${count} 組）。可以在下面修改，再按「送出」`;
+      statusEl.textContent = `已產生 Prompt 公版（${promptStyle === "detailed" ? "詳細規則" : "AI 自行規劃"}，${sizes.length} 個尺寸 × ${count} 組）。可以在下面修改，再按「送出」`;
     } catch (error) {
       statusEl.textContent = String(error && error.message ? error.message : error);
     }
@@ -1496,16 +1749,69 @@
     return `${pad2(now.getHours())}:${pad2(now.getMinutes())}:${pad2(now.getSeconds())}`;
   }
 
-  function renderLog() {
+  // ----- 等待動畫：記錄最下面一行「◐ 等待 AI 回傳中……」，圓圈轉、字一個一個出現再重來 -----
+  const WAIT_FRAMES = ["◐", "◓", "◑", "◒"];
+  const WAIT_TEXT = "等待 AI 回傳中……";
+  let waitAnim = null; // { timer, tick }
+
+  function startWaitAnim() {
+    stopWaitAnim();
+    waitAnim = { tick: 0, timer: null };
+    waitAnim.timer = setInterval(() => {
+      if (!waitAnim) {
+        return;
+      }
+      waitAnim.tick += 1;
+      if (run.view === "log") {
+        renderLog(false); // 動畫更新不強制捲動，使用者往上看記錄時不會被拉回來
+      }
+    }, 180);
+    renderLog();
+  }
+
+  function stopWaitAnim() {
+    if (waitAnim) {
+      clearInterval(waitAnim.timer);
+      waitAnim = null;
+    }
+  }
+
+  function waitLine() {
+    const t = waitAnim.tick;
+    const frame = WAIT_FRAMES[t % WAIT_FRAMES.length];
+    // 秒數放最前面（位置固定）；後面的字一個一個出現，全部出現後停一下（多 6 拍）再從頭開始
+    const shown = Math.min(t % (WAIT_TEXT.length + 6), WAIT_TEXT.length);
+    const seconds = job && job.started ? Math.round((Date.now() - job.started) / 1000) : 0;
+    return `${frame} 思考 ${seconds} 秒　${WAIT_TEXT.slice(0, shown)}`;
+  }
+
+  // 狀態訊息（原本顯示在送出鈕下面的）→ 過程記錄的一行；切到「過程」畫面才看得到
+  function logStatus(text) {
+    try {
+      run.view = "log";
+      viewToggle.textContent = "看回傳內容";
+      addLog(`ℹ️ ${text}`);
+    } catch (_error) {
+      // 外掛剛載入、記錄還沒準備好時忽略
+    }
+  }
+
+  function renderLog(scroll = true) {
     let text = run.log.join("\n");
     if (run.live) {
       text += `\n\n────── 回答（即時）──────\n${run.live}`;
     }
+    if (waitAnim) {
+      text += `\n\n${waitLine()}`;
+    }
+    const nearBottom = output.scrollHeight - output.scrollTop - output.clientHeight < 40;
     output.value = text;
-    try {
-      output.scrollTop = output.scrollHeight; // 捲到最新
-    } catch (_error) {
-      // 忽略
+    if (scroll || nearBottom) {
+      try {
+        output.scrollTop = output.scrollHeight; // 捲到最新
+      } catch (_error) {
+        // 忽略
+      }
     }
   }
 
@@ -1703,6 +2009,7 @@
       addLog("⏳ 等待 Claude 回傳…（Claude 這裡沒有即時進度，完成後一次顯示）");
     }
     const current = startJob("等待回傳");
+    startWaitAnim();
     let thoughtCount = 0;
     try {
       const result = await callAI({
@@ -1771,7 +2078,6 @@
       }
       endJob();
       addLog(`❌ 失敗：${String(error && error.message ? error.message : error)}`);
-      statusEl.textContent = "失敗（「AI回傳內容」框裡有過程記錄）";
     }
   });
 })();
