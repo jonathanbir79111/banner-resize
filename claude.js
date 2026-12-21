@@ -337,7 +337,11 @@
     }
     return ((data && data.models) || [])
       .filter((m) => !m.supportedGenerationMethods || m.supportedGenerationMethods.includes("generateContent"))
-      .map((m) => `${String(m.name || "").replace(/^models\//, "")}　${m.displayName || ""}`);
+      .map((m) => ({
+        id: String(m.name || "").replace(/^models\//, ""),
+        displayName: String(m.displayName || ""),
+        description: String(m.description || ""),
+      }));
   }
 
   // ----- Claude：POST /v1/messages -----
@@ -616,16 +620,12 @@
     }
     const current = startJob("讀取模型清單");
     try {
-      const names = await listGeminiModels(apiKey, current.controller ? current.controller.signal : undefined);
+      const models = await listGeminiModels(apiKey, current.controller ? current.controller.signal : undefined);
       if (!isCurrent(current)) {
         return; // 已取消
       }
       endJob();
-      // 清單直接顯示在「AI回傳內容」框（當成回傳內容，不是過程記錄）
-      run.resultText = names.length
-        ? `可用模型共 ${names.length} 個（左邊的名稱貼到「模型」欄）：\n` + names.join("\n")
-        : "（沒有可用的模型）";
-      showView("result");
+      await pickModel(models);
     } catch (error) {
       if (!isCurrent(current)) {
         return;
@@ -634,6 +634,64 @@
       statusEl.textContent = `列出可用模型失敗：${error && error.message ? error.message : error}`;
     }
   });
+
+  // 「列出可用模型」：跳窗列出模型，點一個就填進「模型」欄（並記住）
+  async function pickModel(models) {
+    const dialog = $("ai-models-dialog");
+    const list = $("ai-models-list");
+    const filter = $("ai-models-filter");
+    if (!dialog || !list) {
+      // 只 Reload 沒 Unload→Load：HTML 還是舊的，退回顯示在回傳框
+      run.resultText = models.map((m) => `${m.id}　${m.displayName}`).join("\n") || "（沒有可用的模型）";
+      showView("result");
+      return;
+    }
+    const currentModel = modelInput.value.trim();
+    const render = () => {
+      const q = String(filter.value || "").trim().toLowerCase();
+      const shown = models.filter(
+        (m) => !q || m.id.toLowerCase().includes(q) || m.displayName.toLowerCase().includes(q)
+      );
+      list.innerHTML = "";
+      $("ai-models-count").textContent = `共 ${models.length} 個${q ? `，符合 ${shown.length} 個` : ""}；點一個就換成那個模型`;
+      shown.forEach((m) => {
+        const row = document.createElement("div");
+        row.className = "ai-model-row" + (m.id === currentModel ? " is-current" : "");
+        const id = document.createElement("div");
+        id.className = "ai-model-id";
+        id.textContent = m.id + (m.id === currentModel ? "（目前）" : "");
+        const name = document.createElement("div");
+        name.className = "ai-model-name";
+        name.textContent = m.displayName;
+        row.appendChild(id);
+        row.appendChild(name);
+        if (m.description) {
+          row.title = m.description;
+        }
+        row.addEventListener("click", () => dialog.close(m.id));
+        list.appendChild(row);
+      });
+    };
+    filter.value = "flash";
+    filter.oninput = render;
+    render();
+    openDialogCount += 1;
+    let picked = "";
+    try {
+      picked = await (dialog.uxpShowModal
+        ? dialog.uxpShowModal({ title: "可用模型", resize: "both", size: { width: 560, height: 620 } })
+        : dialog.showModal());
+    } catch (_error) {
+      picked = "";
+    } finally {
+      releaseDialog();
+    }
+    if (picked && typeof picked === "string" && models.some((m) => m.id === picked)) {
+      modelInput.value = picked;
+      writePref(modelPrefName(provider), picked);
+      statusEl.textContent = `模型換成 ${picked}`;
+    }
+  }
 
   // ----- AI 回傳的 JSON → Resize 模組 -----
 
@@ -1041,6 +1099,9 @@
     }
   });
   $("btn-ai-preview-close").addEventListener("click", () => $("ai-preview-dialog").close());
+  if ($("btn-ai-models-close")) {
+    $("btn-ai-models-close").addEventListener("click", () => $("ai-models-dialog").close(""));
+  }
 
   // ----- 尺寸（模組名稱＋寬 x 高，可以好幾組） -----
 
@@ -1917,7 +1978,7 @@
 
   // ----- Prompt／回傳框下方的「拖拉調整高度」把手 -----
   // 往下拖變高、往上拖變矮（最矮 80px）；按兩下在原本高度和 520px 之間切換；高度會記住
-  document.querySelectorAll("#tool-claude .ai-resizer").forEach((handle) => {
+  document.querySelectorAll("#tool-claude .ai-resizer, #tool-layer-ai .ai-resizer").forEach((handle) => {
     const box = $(handle.getAttribute("data-resize-target"));
     if (!box) {
       return;
@@ -2147,4 +2208,20 @@
       addLog(`❌ 失敗：${String(error && error.message ? error.message : error)}`);
     }
   });
+
+  // ----- 給「圖層製作」的 AI 重排（layerai.js）共用：AI 服務、API Key、模型、思考程度都用 AI工具 這裡的設定 -----
+  window.aiShared = {
+    settings: () => ({
+      provider,
+      label: PROVIDERS[provider].label,
+      model: modelInput.value.trim() || PROVIDERS[provider].defaultModel,
+      thinkingLevel: provider === "gemini" ? readThinkingLevel() : "",
+    }),
+    apiKey: () => currentKey(),
+    callAI,
+    extractJson,
+    capturePhoto,
+    captureWire,
+    previewNote,
+  };
 })();

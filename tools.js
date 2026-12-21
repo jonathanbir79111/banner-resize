@@ -395,7 +395,57 @@
     await reload("all");
     setStatus("");
     await saveSnapshot();
+    // 通知 AI 重排區塊（layerai.js）帶入原圖尺寸、新圖尺寸、圖層
+    if (typeof window.onLayerToolLoaded === "function") {
+      try {
+        window.onLayerToolLoaded();
+      } catch (_error) {
+        // 忽略
+      }
+    }
     return copy;
+  }
+
+  // 只留下這個圖層（群組）：其他圖層刪掉，畫布裁成它的範圍（左上角對齊 0,0）。
+  // 圖層製作的原圖尺寸＝$KV 本身的大小，AI 重排和匯入版面.json 都以它為準
+  async function isolateLayer(doc, name) {
+    const target = findLayerByName(doc, name);
+    if (!target) {
+      return;
+    }
+    const contains = (node) =>
+      canSearchChildren(node) &&
+      listLayers(node).some((child) => child.id === target.id || contains(child));
+    const prune = async (container) => {
+      for (const layer of listLayers(container)) {
+        if (layer.id === target.id) {
+          continue;
+        }
+        if (contains(layer)) {
+          await prune(layer);
+          continue;
+        }
+        try {
+          await layer.delete();
+        } catch (_error) {
+          // 刪不掉（例如鎖定）就留著
+        }
+      }
+    };
+    await prune(doc);
+    const b = readLayerBounds(target);
+    const w = Math.max(1, Math.round(b.right - b.left));
+    const h = Math.max(1, Math.round(b.bottom - b.top));
+    // 不用 translate 移圖層（群組在部分版本移不動，畫布裁完內容就被切掉）：
+    // 只用「版面尺寸」裁兩次：先固定右下角、裁掉左邊和上面的空白，再固定左上角、裁掉右邊和下面
+    const left = Math.max(0, Math.round(b.left));
+    const top = Math.max(0, Math.round(b.top));
+    const W = Math.round(unitNumber(doc.width));
+    const H = Math.round(unitNumber(doc.height));
+    if (left > 0 || top > 0) {
+      await doc.resizeCanvas(W - left, H - top, constants.AnchorPosition.BOTTOMRIGHT);
+    }
+    await doc.resizeCanvas(w, h, constants.AnchorPosition.TOPLEFT);
   }
 
   // ----- Resize 上傳真實素材時 $KV 比例不符 → 按「確認」帶到這裡重新製作 -----
@@ -424,7 +474,12 @@
       await loadToolCopy(
         async () => {
           app.activeDocument = info.doc;
-          return info.doc.duplicate(`${base}_${info.layerName.replace(/^\$/, "")}製作`);
+          const copy = await info.doc.duplicate(`${base}_${info.layerName.replace(/^\$/, "")}製作`);
+          if (copy) {
+            app.activeDocument = copy;
+            await isolateLayer(copy, info.layerName);
+          }
+          return copy;
         },
         `${base}.psd`,
         (copy) => {
@@ -2148,7 +2203,8 @@
   //      nineSlice＝九宮格拉伸，四角不變形（$Border 預設）。json 裡可以自己寫 "fit" 覆蓋
 
   function defaultFit(name) {
-    if (sameLayerName(name, "$Border")) return "nineSlice";
+    // $Border、Border、Border2、Frame…：框類用九宮格（四角不變形）
+    if (/^\$?(border|frame)\d*$/i.test(String(name).trim())) return "nineSlice";
     if (sameLayerName(name, "$BG")) return "stretch";
     return "contain";
   }
@@ -2405,6 +2461,12 @@
       await app.showAlert(`讀不懂這個 json：${error.message || error}`);
       return;
     }
+    await importLayoutData(data);
+  });
+
+  // 套用版面.json：{ width, height, elements }。preset：{ width, height } 直接用這個版面尺寸，不跳「版面尺寸」視窗
+  // （AI 重排回傳後自動匯入用）；回傳 true＝有套用
+  async function importLayoutData(data, preset) {
     const jsonW = Math.round(Number(data && data.width));
     const jsonH = Math.round(Number(data && data.height));
     const elements = data && data.elements;
@@ -2418,18 +2480,22 @@
       );
       return;
     }
-    // 先問版面尺寸：預設＝json 寫的；AI 常忘了改 width／height，或想換比例（例如 300×336）就在這裡改
-    const { W: curW, H: curH } = docSize();
-    $("tool-canvas-w").value = String(jsonW);
-    $("tool-canvas-h").value = String(jsonH);
-    $("tool-canvas-error").textContent =
-      `json 寫的版面是 ${jsonW}×${jsonH}（目前圖檔 ${Math.round(curW)}×${Math.round(curH)}）。` +
-      "可以改成要的尺寸；圖層位置會照比例換算。";
-    if (!(await showDialog($("tool-canvas-dialog"), "匯入版面：版面尺寸"))) {
-      return;
+    let W = preset && preset.width > 0 ? Math.round(preset.width) : 0;
+    let H = preset && preset.height > 0 ? Math.round(preset.height) : 0;
+    if (!(W > 0 && H > 0)) {
+      // 先問版面尺寸：預設＝json 寫的；AI 常忘了改 width／height，或想換比例（例如 300×336）就在這裡改
+      const { W: curW, H: curH } = docSize();
+      $("tool-canvas-w").value = String(jsonW);
+      $("tool-canvas-h").value = String(jsonH);
+      $("tool-canvas-error").textContent =
+        `json 寫的版面是 ${jsonW}×${jsonH}（目前圖檔 ${Math.round(curW)}×${Math.round(curH)}）。` +
+        "可以改成要的尺寸；圖層位置會照比例換算。";
+      if (!(await showDialog($("tool-canvas-dialog"), "匯入版面：版面尺寸"))) {
+        return false;
+      }
+      W = parseInt($("tool-canvas-w").value, 10);
+      H = parseInt($("tool-canvas-h").value, 10);
     }
-    const W = parseInt($("tool-canvas-w").value, 10);
-    const H = parseInt($("tool-canvas-h").value, 10);
     if (!(W > 0 && H > 0 && W <= MAX_CANVAS_SIZE && H <= MAX_CANVAS_SIZE)) {
       await app.showAlert("請輸入正確的寬度、高度（像素）");
       return;
@@ -2530,7 +2596,28 @@
         await showToast(lines[0]);
       }
     });
-  });
+    return true;
+  }
+
+  // 給 layerai.js（圖層製作的 AI 重排）用
+  window.importToolLayoutJson = async (data, preset) => {
+    if (view.busy) {
+      throw new Error("圖層製作正在處理中，請稍後再試");
+    }
+    if (!docOpen()) {
+      throw new Error("圖層製作還沒有圖檔：請先上傳 PSD");
+    }
+    return importLayoutData(data, preset);
+  };
+  window.getToolLayerAiInfo = () =>
+    docOpen()
+      ? {
+          doc: toolStore.doc,
+          fileName: toolStore.fileName,
+          layout: buildLayoutJson(),
+          kvTarget: toolStore.kvTarget,
+        }
+      : null;
 
   // ----- 上傳真實素材：原圖 PSD 裡同名的圖層，照目前的位置大小換掉調黑的圖層 -----
 
