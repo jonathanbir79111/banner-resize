@@ -4804,6 +4804,91 @@ function renderRealMaterialLabel() {
 // → { 名稱: { count: 用到它的樣板數, width, height: 用到的最大尺寸（px，量不到高度時為 0） } }
 // Resize 分頁目前選的模組（由 Resize 工作面板設定）
 let currentResizeTemplate = null;
+// Resize 分頁目前選的 layout（樣板）
+let currentResizeVariant = null;
+
+// ---------- 真實素材的 $KV 比例檢查 ----------
+// 目前選的 layout 裡 $KV 的框（例如直式 220x295）跟真實素材的 $KV（例如 455x193）比例差太多
+// → 問要不要到「圖層製作」重新做一張 $KV。差多少算太多：寬高比相差超過 1.3 倍
+const KV_RATIO_TOLERANCE = 1.3;
+
+function kvRatioMismatch(doc) {
+  const template = currentResizeTemplate ? currentResizeTemplate() : null;
+  const variant = currentResizeVariant ? currentResizeVariant() : null;
+  if (!doc || !template || !template.values || !variant || !variant.elements) {
+    return null;
+  }
+  const key = Object.keys(variant.elements).find((name) => sameLayerName(name, "$KV"));
+  const spec = key ? variant.elements[key] : null;
+  if (!spec || spec.hidden || !(Number(spec.heightPercent) > 0)) {
+    return null;
+  }
+  const canvas = variantCanvasSize(template.values, variant);
+  const frameW = Math.round((Number(spec.widthPercent) / 100) * canvas.width);
+  const frameH = Math.round((Number(spec.heightPercent) / 100) * canvas.height);
+  const layer = findLayerByName(doc, key);
+  if (!layer || !(frameW > 0 && frameH > 0)) {
+    return null;
+  }
+  let b;
+  try {
+    b = readLayerBounds(layer);
+  } catch (_error) {
+    return null;
+  }
+  const layerW = Math.round(b.right - b.left);
+  const layerH = Math.round(b.bottom - b.top);
+  if (!(layerW > 0 && layerH > 0)) {
+    return null;
+  }
+  const diff = Math.max((frameW / frameH) / (layerW / layerH), (layerW / layerH) / (frameW / frameH));
+  if (diff < KV_RATIO_TOLERANCE) {
+    return null;
+  }
+  return {
+    layerName: String(layer.name),
+    frameW,
+    frameH,
+    layerW,
+    layerH,
+    canvasW: canvas.width,
+    canvasH: canvas.height,
+    templateName: template.name || "",
+    variantName: variant.outputDocument || "",
+  };
+}
+
+// 跳窗問：確認＝到「圖層製作」重新做 $KV；取消＝照現有圖層套入
+async function askKvRemake(info) {
+  const dialog = document.getElementById("kv-ratio-dialog");
+  if (!dialog) {
+    return false;
+  }
+  const direction = info.frameH > info.frameW ? "直向" : "橫向";
+  document.getElementById("kv-ratio-text").textContent =
+    `目前尺寸為${direction} Banner（${info.variantName || info.templateName}：$KV 框 ${info.frameW}x${info.frameH}），` +
+    `真實素材的 $KV 是 ${info.layerW}x${info.layerH}，比例需要重新製作。\n\n` +
+    `請問要移至「圖層製作」工具生成嗎？\n如不需要，還是依照現有圖層套入。`;
+  return showDialog(dialog, "$KV 比例不符");
+}
+
+// 上傳真實素材的最後一步：先檢查 $KV 比例（跳窗要在擷取預覽之前），再更新預覽；選「確認」就帶去圖層製作
+async function finishRealMaterialUpload(doc) {
+  const mismatch = kvRatioMismatch(doc);
+  const remake = mismatch ? await askKvRemake(mismatch) : false;
+  if (remake) {
+    // 先切到「工具」分頁：Resize 看不到時預覽會延後擷取，不會跟圖層製作的複製搶 Photoshop
+    const tab = document.querySelector('[data-main-tab="tools"]');
+    if (tab) {
+      tab.click();
+    }
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  notifyRealMaterialChanged();
+  if (remake && typeof window.openLayerToolForKv === "function") {
+    await window.openLayerToolForKv({ doc, ...mismatch });
+  }
+}
 
 // only：只看這個模組（目前選的）；沒給就看全部模組。隱藏（hidden: true）的圖層不算
 function missingRealLayers(names, only) {
@@ -5117,12 +5202,12 @@ async function uploadRealMaterial(picked) {
     if (!Object.keys(missing).length) {
       // 先顯示提示、關掉後才重新擷取預覽：提示開著時擷取會被打斷（少圖層、留下 preview-temp）
       await showToast("已套用真實素材");
-      notifyRealMaterialChanged();
+      await finishRealMaterialUpload(doc);
       return;
     }
     const files = await askMissingLayerFiles(missing);
     if (!files) {
-      notifyRealMaterialChanged();
+      await finishRealMaterialUpload(doc);
       return; // 略過：照舊，缺的圖層產出時少這一塊
     }
     const { placed, failed } = await placeMissingLayers(doc, files, missing);
@@ -5147,7 +5232,7 @@ async function uploadRealMaterial(picked) {
     } else {
       await showToast(lines.join(""));
     }
-    notifyRealMaterialChanged(); // 提示關掉後才重新擷取預覽
+    await finishRealMaterialUpload(doc); // 提示關掉後才重新擷取預覽
   } catch (error) {
     await app.showAlert(error.message || String(error));
     if (activeRealMaterial()) {
@@ -11586,6 +11671,7 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
   // 上傳／取消真實素材：Resize 的預覽改用真圖（或改回母版）
   if (!isApply) {
     currentResizeTemplate = () => currentTemplate();
+    currentResizeVariant = () => currentVariant();
   }
   onRealMaterialChanged((force) => {
     if (!isApply) {
@@ -14656,6 +14742,15 @@ document
       button.addEventListener("click", () => dialog.close(value));
     }
   });
+})();
+(() => {
+  const dialog = document.getElementById("kv-ratio-dialog");
+  const cancel = document.getElementById("btn-kv-ratio-cancel");
+  const ok = document.getElementById("btn-kv-ratio-ok");
+  if (dialog && cancel && ok) {
+    cancel.addEventListener("click", () => dialog.close("cancel"));
+    ok.addEventListener("click", () => dialog.close("confirm"));
+  }
 })();
 (() => {
   const dialog = document.getElementById("missing-layers-dialog");

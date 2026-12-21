@@ -1497,6 +1497,15 @@
   }
 
   // ----- 「AI 自行規劃」公版：只給設計原則和硬性限制，每組怎麼排交給 AI 依尺寸、原圖判斷 -----
+  // 橫轉直時每組指定的手法組合（對齊軸 × $KV 位置 × 角落），讓各組真的長得不一樣
+  const TALL_RECIPES = [
+    "全部靠左對齊在同一條左邊線；$KV 放在上方（$Logo 在左上角、$KV 緊接在下面）；$Headline 緊貼在 $KV 下方、$CTA 接在 $Headline 下方，兩者靠左；$URL 在右下角",
+    "置中對齊；$Headline 在上方、$KV 在畫面正中間當視覺重心；$CTA 緊接在 $KV 下方；$Logo 在右上角、$URL 在左下角（對角）",
+    "全部靠右對齊在同一條右邊線；$Logo 在右上角、$Headline 在它下方；$KV 偏下方當收尾，$CTA 夾在 $Headline 和 $KV 之間靠右；$URL 在左下角",
+    "上下分兩區：上半部 $KV 撐滿寬度；下半部 $Headline＋$CTA 成一組靠左，和 $KV 之間留一段明顯的空白；$Logo 在左上角、$KV 緊接在它下方（不重疊）、$URL 在右下角",
+    "置中對齊但有節奏：$Logo 在左上角；$Headline＋$KV 緊靠成一組放在畫面上 2/3，$CTA 單獨放在下方三分之一處，和上面那組留大空白；$URL 在右下角",
+  ];
+
   function orientationOf(w, h) {
     const r = w / h;
     if (r >= 4) {
@@ -1545,6 +1554,9 @@
       lines.push("- 圖層說明：");
       described.forEach((name) => lines.push(`  ・${name}：${desc[name]}`));
     }
+    if (list.some((size) => size.w === srcW && size.h === srcH)) {
+      lines.push("- 注意：原圖本身就是這個尺寸，原本的版面只是讓你看內容，請重新設計，不要照抄原本的座標。");
+    }
     lines.push("");
     lines.push("## 要產出的尺寸");
     list.forEach((size) => {
@@ -1567,16 +1579,55 @@
     }
     lines.push("3. $Logo 放在四個角落之一，小而清楚；$Subhead 緊跟在 $Headline 下面；$CTA 靠近文案或主圖，讓人看完文案就看到按鈕。");
     lines.push("4. 小圖層（$Badge、$Price 等）放在不干擾主視覺的空位，可以拿來平衡畫面。");
-    lines.push("5. 整體平衡：內容在畫布裡上下、左右都置中，四周留白差不多，不要整組擠在一邊、另一邊空一大塊；閱讀順序自然（先主視覺或標題，最後按鈕）。");
+    lines.push("5. 整體平衡：整組內容在畫布裡不偏向一邊（靠左或靠右對齊時，整體的重量仍要平衡），不要整組擠在一邊、另一邊空一大塊；閱讀順序自然（先主視覺或標題，最後按鈕）。");
     lines.push("6. 參考原圖：保留原設計的風格和圖層之間的關係；文字圖層縮小後要還看得清楚。");
+    // 橫轉直：$KV 是橫的、等比放進直式畫布會不到畫布高 1/3 → 這些尺寸的 $KV 改成直長的框
+    // （之後會另外為這個框做一張直式 $KV，所以框的寬高比可以變，不用管原本扁長版放進去的樣子）
+    const kvRatio = kv ? ratio(kv) : 0;
+    const usableOf = (size) => size.w - 2 * safeMarginFor(size.w, size.h);
+    const tallSizes = kvRatio > 0
+      ? list.filter((size) => size.w / size.h <= 1.2 && usableOf(size) / kvRatio < size.h / 3)
+      : [];
+    const isTallKv = (size) => tallSizes.includes(size);
+    const wideToTall = tallSizes.length > 0;
+    const allTallKv = wideToTall && tallSizes.length === list.length;
+    if (wideToTall) {
+      const targets = tallSizes
+        .map((size) => {
+          const minH = Math.ceil(size.h / 3);
+          return `${size.w}x${size.h}：寬約 ${Math.round(usableOf(size) * 0.85)}～${usableOf(size)}、高 ${minH}～${Math.round(size.h / 2)}`;
+        })
+        .join("；");
+      lines.push(
+        `7. 橫轉直的 $KV（原本的 $KV 是橫的，寬高比 ${kvRatio}，等比放進 ${tallSizes.map((size) => `${size.w}x${size.h}`).join("、")} 會太扁太小）：`
+      );
+      lines.push("   ・這些尺寸會另外製作一張「直式版 $KV」，所以 $KV 的框要改成直長的大區塊，不用維持原本的寬高比，也不用管原本扁長的 $KV 放進去會不會變形。");
+      lines.push(`   ・$KV 高度至少要佔畫布高的 1/3（h ≥ 畫布高 ÷ 3），寬度用滿或接近可用寬度：${targets}。`);
+      lines.push("   ・$KV 是整個直式畫面的視覺重心，不要讓它跟其他圖層一樣只是一條扁扁的橫條。");
+      lines.push("8. 直式構圖要有設計感，不要每個圖層都置中、由上往下等距排成一直列（那是最普通的排法）。可以運用這些手法，每組至少用到兩種、而且組跟組之間的手法要不同：");
+      lines.push("   ・對齊軸：全部靠左對齊在同一條左邊線（文字、按鈕、Logo 對齊），或靠右對齊，或置中；同一組裡對齊方式要統一。");
+      lines.push("   ・$KV 的位置：放在最上方（$Logo 放在它上面的角落，不能重疊）、正中間、或偏下方當作收尾。");
+      lines.push("   ・成組與節奏：相關的元素靠近成一組（例如 $Headline 緊貼 $KV、$CTA 緊接在文案後），組與組之間留比較大的空白；不要所有間距都一樣。");
+      lines.push("   ・角落對角平衡：$Logo 和 $URL 放在對角（例如左上＋右下、右上＋左下），而不是都置中。");
+      lines.push("   ・$CTA 可以靠左／靠右，跟文案的對齊軸一致，不一定置中。");
+      lines.push("   各組請照下面的指定去排（指定的是方向，細節你自己設計）：");
+      for (let i = 0; i < layoutCount; i += 1) {
+        const recipe = TALL_RECIPES[i];
+        lines.push(`   ・第 ${i + 1} 組：${recipe || "自己設計一種跟前面幾組都不一樣的排法（對齊軸、$KV 位置、角落至少兩項不同）"}`);
+      }
+    }
     lines.push("");
     lines.push("## 一定要遵守（外掛會直接照數字套用，違反就會出錯）");
     lines.push(`1. 圖層：${names.join("、")}。每組都要全部輸出，名稱大小寫完全一樣，不能多也不能少。`);
     lines.push(
       `2. 寬高比不能變（w ÷ h 跟原本一樣，誤差 2% 以內，只能等比縮放）：${others
+        .filter((name) => !(allTallKv && sameLayerName(name, "$KV")))
         .map((name) => `${name} ${ratio(layout.elements[name])}`)
         .join("、")}`
     );
+    if (wideToTall && !allTallKv) {
+      lines.push(`   $KV 例外：${tallSizes.map((size) => `${size.w}x${size.h}`).join("、")} 的 $KV 照第 7 條改成直長的框（高 ≥ 畫布高 ÷ 3），不用維持 ${kvRatio}。`);
+    }
     if (hasBg) {
       lines.push("   $BG 例外：固定 { \"x\": 0, \"y\": 0, \"w\": 畫布寬, \"h\": 畫布高 }。");
     }
@@ -1587,11 +1638,21 @@
     });
     lines.push("4. 圖層不能互相重疊（$BG 除外），彼此至少留 m 的間距（$Subhead 和 $Headline 之間可以只留 m 的一半）。");
     lines.push("5. 座標和大小都是整數像素，相對於該尺寸的畫布。");
+    if (wideToTall) {
+      lines.push("6. $KV 的框一定要是直長的大區塊（照第 7 條；原本 JSON 裡扁長的 $KV 尺寸不能沿用）：");
+      tallSizes.forEach((size) => {
+        lines.push(
+          `   ・${size.w}x${size.h}：$KV 的 w 在 ${Math.round(usableOf(size) * 0.85)}～${usableOf(size)}、h 在 ${Math.ceil(size.h / 3)}～${Math.round(size.h / 2)}（h 比 w 大或差不多）`
+        );
+      });
+    }
     lines.push("");
     lines.push("## 參考大小（依原圖等比換算，構圖需要時可以調整）");
     list.forEach((size) => {
       const parts = [];
-      if (kv) {
+      if (kv && isTallKv(size)) {
+        parts.push(`$KV（直式版）約 ${usableOf(size)}x${Math.ceil(size.h / 3)} 以上（高 ≥ 畫布高 ÷ 3）`);
+      } else if (kv) {
         const r = ratio(kv);
         const m = safeMarginFor(size.w, size.h);
         let kw = Math.round(Math.sqrt(0.35 * size.w * size.h * r));
@@ -1621,7 +1682,13 @@
     });
     lines.push("");
     lines.push("## 輸出");
-    lines.push("- 先規劃每組的構圖，再用數字逐一檢查「一定要遵守」的 5 條和整體平衡（上下、左右留白），不符合的先修正。");
+    lines.push("- 先規劃每組的構圖，再用數字逐一檢查（實際算，不要用看的），不符合的先修正：");
+    lines.push("  ・「一定要遵守」的每一條：每個圖層都在可用區域裡、寬高比誤差 2% 以內（$KV 照第 6 條）、每兩個圖層之間都沒重疊（特別是 $CTA 和 $KV、$Headline 和 $KV）。");
+    lines.push("  ・$KV 面積最大、$Headline 第二；$Logo 在角落；$CTA 在 $Headline 下方（上下排列時也在 $KV 下方）。");
+    lines.push(`  ・同一個尺寸的 ${layoutCount > 1 ? "每組構圖都不一樣、" : ""}整體重量平衡，沒有一邊空一大塊。`);
+    if (wideToTall) {
+      lines.push("  ・橫轉直的尺寸：$KV 高度 ≥ 畫布高 ÷ 3、寬度接近可用寬度；每組不是「全部置中、等距排一直列」，組跟組之間用的手法（對齊軸、$KV 位置、角落）不同。");
+    }
     lines.push("- 只回「一個」```json 程式碼區塊，區塊外不要有任何文字；每個尺寸的每一組都要完整寫出，不要省略、不要用「…」。");
     lines.push("- layouts 裡每組的 name 用一句話寫你的構圖（例如「左文右圖，按鈕在標題下方」）。");
     lines.push("{");

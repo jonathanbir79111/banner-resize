@@ -24,6 +24,10 @@
     blackout: new Map(),
     blackoutAll: false,
     blocks: new Map(),
+    // 從 Resize 帶過來重新製作的 $ 群組（例如 $KV）：列出它裡面的子圖層，方便一個一個調
+    expandName: "",
+    // 要做的目標框 { layerName, width, height, canvasW, canvasH, templateName, variantName }
+    kvTarget: null,
     // psd調黑的範圍：所有圖層（$BG、背景圖層除外）
     targets: (doc) =>
       toolLayers(doc).filter(
@@ -131,7 +135,9 @@
           continue;
         }
         const name = String(layer.name || "").trim();
-        if (!name.startsWith("$") && canSearchChildren(layer)) {
+        const expand =
+          Boolean(toolStore.expandName) && sameLayerName(name, toolStore.expandName);
+        if ((!name.startsWith("$") || expand) && canSearchChildren(layer)) {
           walk(layer);
         } else {
           out.push(layer);
@@ -298,6 +304,8 @@
     toolStore.blackout = new Map();
     toolStore.blackoutAll = false;
     toolStore.blocks = new Map();
+    toolStore.expandName = "";
+    toolStore.kvTarget = null;
     view.layers = [];
     view.info = {};
     view.images = {};
@@ -334,45 +342,133 @@
     }
     view.busy = true;
     try {
-      // 上一份工具複本關掉（不存檔）
-      if (docOpen()) {
-        const old = toolStore.doc;
-        await runModal(() => closeDocumentQuietly(old), "關閉工具複本");
-      }
-      resetAll();
-      const opened = findOpenDocumentByPath(file.nativePath);
-      let copy = null;
-      await runModal(async () => {
-        const src = opened || (await app.open(file));
-        app.activeDocument = src;
-        copy = await src.duplicate(`${stripExtension(src.name)}_工具複本`);
-        if (!opened) {
-          await closeDocumentQuietly(src);
-        }
-        if (copy) {
-          app.activeDocument = copy;
-        }
-      }, "開啟工具圖檔（複本）");
-      if (!copy) {
-        throw new Error("無法建立 PSD 的複本");
-      }
-      toolStore.doc = copy;
-      toolStore.fileName = `${file.name}（複本）`;
-      toolStore.baseName = stripExtension(file.name);
-      $("btn-tool-blackout-all").style.display = "";
-      $("btn-tool-upload-real").style.display = "";
-      setStatus("擷取預覽中…");
-      refreshLayers();
-      view.selectedId = view.layers.length ? view.layers[0].id : null;
-      await reload("all");
-      setStatus("");
-      await saveSnapshot();
+      await loadToolCopy(
+        async () => {
+          const opened = findOpenDocumentByPath(file.nativePath);
+          const src = opened || (await app.open(file));
+          app.activeDocument = src;
+          const copy = await src.duplicate(`${stripExtension(src.name)}_工具複本`);
+          if (!opened) {
+            await closeDocumentQuietly(src);
+          }
+          return copy;
+        },
+        file.name,
+      );
     } catch (error) {
       await app.showAlert(`上傳失敗：${describeModalError(error)}`);
     } finally {
       view.busy = false;
     }
   });
+
+  // 關掉上一份工具複本 → makeCopy() 做出新複本（在 modal 裡跑）→ 載入預覽。
+  // setup(copy)：載入預覽前要先設定的（例如要展開的 $ 群組）；pickSelected()：預設選哪個圖層 id
+  async function loadToolCopy(makeCopy, fileName, setup, pickSelected) {
+    if (docOpen()) {
+      const old = toolStore.doc;
+      await runModal(() => closeDocumentQuietly(old), "關閉工具複本");
+    }
+    resetAll();
+    let copy = null;
+    await runModal(async () => {
+      copy = await makeCopy();
+      if (copy) {
+        app.activeDocument = copy;
+      }
+    }, "開啟工具圖檔（複本）");
+    if (!copy) {
+      throw new Error("無法建立 PSD 的複本");
+    }
+    toolStore.doc = copy;
+    toolStore.fileName = `${fileName}（複本）`;
+    toolStore.baseName = stripExtension(fileName);
+    if (setup) {
+      setup(copy);
+    }
+    $("btn-tool-blackout-all").style.display = "";
+    $("btn-tool-upload-real").style.display = "";
+    setStatus("擷取預覽中…");
+    refreshLayers();
+    const picked = pickSelected ? pickSelected() : null;
+    view.selectedId = picked != null ? picked : view.layers.length ? view.layers[0].id : null;
+    await reload("all");
+    setStatus("");
+    await saveSnapshot();
+    return copy;
+  }
+
+  // ----- Resize 上傳真實素材時 $KV 比例不符 → 按「確認」帶到這裡重新製作 -----
+  // info：{ doc（真實素材複本）, layerName, frameW, frameH, layerW, layerH, canvasW, canvasH, templateName, variantName }
+  // 真實素材複本再複製一份給圖層製作用（Resize 的真實素材不受影響）；$KV 是群組就列出裡面的子圖層
+  window.openLayerToolForKv = async (info) => {
+    const tab = document.querySelector('[data-main-tab="tools"]');
+    if (tab) {
+      tab.click();
+    }
+    setPickerIndex(toolPicker, TOOL_LAYER);
+    showTool(TOOL_LAYER);
+    if (view.busy) {
+      await app.showAlert("圖層製作正在處理中，請稍後再試");
+      return;
+    }
+    if (!info || !info.doc || !isDocumentOpen(info.doc)) {
+      await app.showAlert("找不到真實素材的 PSD（可能已經關掉了）");
+      return;
+    }
+    view.busy = true;
+    let groupChildIds = new Set();
+    let groupId = null;
+    try {
+      const base = stripExtension(String(info.doc.name || "真實素材")).replace(/_真實素材複本$/, "");
+      await loadToolCopy(
+        async () => {
+          app.activeDocument = info.doc;
+          return info.doc.duplicate(`${base}_${info.layerName.replace(/^\$/, "")}製作`);
+        },
+        `${base}.psd`,
+        (copy) => {
+          toolStore.kvTarget = {
+            layerName: info.layerName,
+            width: info.frameW,
+            height: info.frameH,
+            canvasW: info.canvasW,
+            canvasH: info.canvasH,
+            templateName: info.templateName,
+            variantName: info.variantName,
+          };
+          const group = findLayerByName(copy, info.layerName);
+          if (group && canSearchChildren(group)) {
+            toolStore.expandName = info.layerName;
+            groupId = group.id;
+            (function collect(node) {
+              for (const child of listLayers(node)) {
+                groupChildIds.add(child.id);
+                if (canSearchChildren(child)) {
+                  collect(child);
+                }
+              }
+            })(group);
+          } else if (group) {
+            groupId = group.id;
+          }
+        },
+        () => {
+          const child = view.layers.find((layer) => groupChildIds.has(layer.id));
+          return child ? child.id : groupId;
+        },
+      );
+      setStatus(
+        `${info.layerName} 要重新製作：目標 ${info.frameW}x${info.frameH}` +
+          `（${info.variantName || info.templateName}），目前 ${info.layerW}x${info.layerH}` +
+          (groupChildIds.size ? `；已列出 ${info.layerName} 群組裡的 ${groupChildIds.size} 個圖層` : ""),
+      );
+    } catch (error) {
+      await app.showAlert(`帶入 ${info.layerName} 失敗：${describeModalError(error)}`);
+    } finally {
+      view.busy = false;
+    }
+  };
 
   // ----- 新增Prompt模板：帶 PSD 尺寸和圖層名稱到 Prompt模板的「圖層製作」 -----
 

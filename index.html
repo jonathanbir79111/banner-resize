@@ -1665,6 +1665,19 @@
           </div>
         </dialog>
 
+        <!-- 真實素材的 $KV 比例跟目前 layout 的 $KV 框差太多：問要不要到「圖層製作」重新做 -->
+        <dialog id="kv-ratio-dialog">
+          <div class="dialog-body" style="min-width: 360px; max-width: 460px">
+            <p id="kv-ratio-text" class="dialog-text" style="white-space: pre-wrap"></p>
+            <div class="settings-row">
+              <sp-button id="btn-kv-ratio-cancel" variant="secondary"
+                >取消</sp-button
+              >
+              <sp-button id="btn-kv-ratio-ok" variant="cta">確認</sp-button>
+            </div>
+          </div>
+        </dialog>
+
         <!-- 匯入的模組沒有樣板 PSD：上傳一份含這些 $ 圖層的 PSD 當母版 -->
         <dialog id="import-master-dialog">
           <div class="dialog-body import-master-body">
