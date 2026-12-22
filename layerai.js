@@ -1,5 +1,5 @@
 // ---------- 圖層製作：AI 重排圖層 ----------
-// 把「圖層製作」目前圖檔裡的圖層交給 AI，重新排成新尺寸（例如橫式 $KV 455x190 → 直式 220x295），
+// 把「圖層製作」目前圖檔裡的圖層交給 AI，重新排成新尺寸（例如橫式 $Product 455x190 → 直式 220x295），
 // 回傳的版面.json 自動套用（跟按「匯入版面.json」一樣）。
 // AI 服務、模型、思考程度在這裡自己選（跟 AI工具 互不影響）；API Key 共用 AI工具 存的（claude.js 的 window.aiShared）。
 // tools.js 提供：window.getToolLayerAiInfo()、window.importToolLayoutJson(data, preset)、window.onLayerToolLoaded
@@ -362,7 +362,7 @@
   });
   $("btn-tool-ai-preview-close").addEventListener("click", () => $("tool-ai-preview-dialog").close());
 
-  // ----- 帶入目前圖檔：原圖尺寸、新圖尺寸（從 Resize 帶過來的 $KV 框）、圖層 -----
+  // ----- 帶入目前圖檔：原圖尺寸、新圖尺寸（從 Resize 帶過來的 $Product 框）、圖層 -----
 
   // 「- Title1：說明」→ { name, desc }
   function parseLine(line) {
@@ -415,7 +415,7 @@
   }
 
   $("btn-tool-ai-fill").addEventListener("click", () => fillFromTool(false));
-  // 圖層製作載入新圖檔（上傳、或從 Resize 帶 $KV 過來）時自動帶入；新圖尺寸換成 Resize 的 $KV 框
+  // 圖層製作載入新圖檔（上傳、或從 Resize 帶 $Product 過來）時自動帶入；新圖尺寸換成 Resize 的 $Product 框
   window.onLayerToolLoaded = () => {
     layersBox.value = "";
     shots.photo = null;

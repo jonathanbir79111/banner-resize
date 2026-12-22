@@ -24,7 +24,7 @@
     blackout: new Map(),
     blackoutAll: false,
     blocks: new Map(),
-    // 從 Resize 帶過來重新製作的 $ 群組（例如 $KV）：列出它裡面的子圖層，方便一個一個調
+    // 從 Resize 帶過來重新製作的 $ 群組（例如 $Product）：列出它裡面的子圖層，方便一個一個調
     expandName: "",
     // 要做的目標框 { layerName, width, height, canvasW, canvasH, templateName, variantName }
     kvTarget: null,
@@ -126,7 +126,7 @@
   // $ 開頭的圖層（群組也算一個）；其他群組往裡找；「圖層調黑」藏起來的原圖層不列
   function toolLayers(doc) {
     const out = collectToolLayers(doc);
-    // 沒記得要展開哪個群組（例如 Reload 外掛後，_KV製作 複本還開著）：
+    // 沒記得要展開哪個群組（例如 Reload 外掛後，_Product製作 複本還開著）：
     // 整份圖檔除了 $BG 只剩一個 $ 群組＝就是要製作的那個元素，自動展開它的子圖層
     if (!toolStore.expandName) {
       const parts = out.filter((layer) => !sameLayerName(String(layer.name || "").trim(), "$BG"));
@@ -421,7 +421,7 @@
   }
 
   // 只留下這個圖層（群組）：其他圖層刪掉，畫布裁成它的範圍（左上角對齊 0,0）。
-  // 圖層製作的原圖尺寸＝$KV 本身的大小，AI 重排和匯入版面.json 都以它為準
+  // 圖層製作的原圖尺寸＝$Product 本身的大小，AI 重排和匯入版面.json 都以它為準
   async function isolateLayer(doc, name) {
     const target = findLayerByName(doc, name);
     if (!target) {
@@ -462,9 +462,9 @@
     await doc.resizeCanvas(w, h, constants.AnchorPosition.TOPLEFT);
   }
 
-  // ----- Resize 上傳真實素材時 $KV 比例不符 → 按「確認」帶到這裡重新製作 -----
+  // ----- Resize 上傳真實素材時 $Product 比例不符 → 按「確認」帶到這裡重新製作 -----
   // info：{ doc（真實素材複本）, layerName, frameW, frameH, layerW, layerH, canvasW, canvasH, templateName, variantName }
-  // 真實素材複本再複製一份給圖層製作用（Resize 的真實素材不受影響）；$KV 是群組就列出裡面的子圖層
+  // 真實素材複本再複製一份給圖層製作用（Resize 的真實素材不受影響）；$Product 是群組就列出裡面的子圖層
   window.openLayerToolForKv = async (info) => {
     const tab = document.querySelector('[data-main-tab="tools"]');
     if (tab) {

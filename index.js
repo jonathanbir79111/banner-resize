@@ -624,7 +624,6 @@ const LEGACY_LAYER_ALIASES = {
   subtext: "subhead",
   discount: "badge",
   head: "headline",
-  product: "prod",
 };
 
 // 比對用的名稱：小寫、舊名換成新名（$SM2 → $thumb2、$LOGO → $logo）
@@ -640,11 +639,11 @@ function sameLayerName(a, b) {
   return layerNameKey(a) === layerNameKey(b);
 }
 
-// ---------- 長版圖層：「$名稱_L」是「$名稱」的長版（例如 $KV_L 是直式用的 $KV） ----------
+// ---------- 長版圖層：「$名稱_L」是「$名稱」的長版（例如 $Product_L 是直式用的 $Product） ----------
 // 素材同時有兩張時，模組一律寫「$名稱」，預覽和產出依「畫布」的寬高比決定用哪一張：
-//   橫幅（寬 ÷ 高 ≥ 1.7）、方形（0.75 ～ 1.7）→ 原本的寬圖 $KV
-//   直式（寬 ÷ 高 < 0.75）                    → 長圖 $KV_L
-// 不看框的形狀：$KV 置中的橫幅版型框常常偏高，比框會誤挑長圖（2560x960_3 那種）
+//   橫幅（寬 ÷ 高 ≥ 1.7）、方形（0.75 ～ 1.7）→ 原本的寬圖 $Product
+//   直式（寬 ÷ 高 < 0.75）                    → 長圖 $Product_L
+// 不看框的形狀：$Product 置中的橫幅版型框常常偏高，比框會誤挑長圖（2560x960_3 那種）
 
 const LONG_LAYER_MAX_RATIO = 0.75;
 
@@ -652,7 +651,7 @@ function longLayerNameOf(name) {
   return `${name}_L`;
 }
 
-// name 是不是 names 裡某個圖層的長版（$KV_L，而且 $KV 也在）
+// name 是不是 names 裡某個圖層的長版（$Product_L，而且 $Product 也在）
 function isLongLayerName(name, names) {
   const m = /^(.*)_L$/i.exec(String(name || ""));
   return Boolean(
@@ -666,7 +665,7 @@ function useLongLayerFor(canvasW, canvasH) {
 }
 
 // 產出的文件（需在 modal 內）：直式畫布就刪掉原本那張、長版改名成原本的名稱，
-// 後面排版、借圖（$KV2）就都用長版；沒用到的長版沒有設定，排版時會被隱藏
+// 後面排版、借圖（$Product2）就都用長版；沒用到的長版沒有設定，排版時會被隱藏
 async function swapLongLayers(doc, variant, canvasW, canvasH) {
   if (!useLongLayerFor(canvasW, canvasH)) {
     return;
@@ -1258,7 +1257,7 @@ async function createBannerCanvasFromMaster(
 
 const MCD_SMART_LAYER_NAMES = [
   "$BG",
-  "$Prod",
+  "$Product",
   "$Headline",
   "$Logo",
   "$Thumb",
@@ -1267,7 +1266,7 @@ const MCD_SMART_LAYER_NAMES = [
 const MCD_POSITION_ELEMENT_NAMES = [
   "$Logo",
   "$Headline",
-  "$Prod",
+  "$Product",
   "$Thumb",
   "$CTA",
 ];
@@ -1312,7 +1311,7 @@ const BUILTIN_RESIZE_VALUES = {
           topPercent: 16.69,
           widthPercent: 50.83,
         },
-        $Prod: {
+        $Product: {
           leftPercent: 48.75,
           topPercent: 13.51,
           widthPercent: 49.17,
@@ -1342,7 +1341,7 @@ const BUILTIN_RESIZE_VALUES = {
           topPercent: 11.13,
           widthPercent: 56.67,
         },
-        $Prod: {
+        $Product: {
           leftPercent: 22.5,
           topPercent: 41.34,
           widthPercent: 54.92,
@@ -1372,7 +1371,7 @@ const BUILTIN_RESIZE_VALUES = {
           topPercent: 15.1,
           widthPercent: 48.75,
         },
-        $Prod: {
+        $Product: {
           leftPercent: 0.83,
           topPercent: 21.46,
           widthPercent: 54.17,
@@ -1396,7 +1395,7 @@ const BUILTIN_RESIZE_VALUES = {
 const DEFAULT_VARIANT_ELEMENTS = {
   $Logo: { leftPercent: 3.33, topPercent: 4.45, widthPercent: 17.5 },
   $Headline: { leftPercent: 21.67, topPercent: 11.13, widthPercent: 56.67 },
-  $Prod: { leftPercent: 22.5, topPercent: 41.34, widthPercent: 54.92 },
+  $Product: { leftPercent: 22.5, topPercent: 41.34, widthPercent: 54.92 },
   $Thumb: { leftPercent: 2.92, topPercent: 79.49, widthPercent: 25.0 },
   $CTA: { leftPercent: 60.83, topPercent: 87.44, widthPercent: 37.5 },
 };
@@ -1532,11 +1531,10 @@ function normalizeElements(raw) {
 }
 
 // ---------- 預設的圖層前後順序（沒在面板調過「層級」時用） ----------
-// 數字越大越上面：$Logo > $Headline > $Subhead > 價格／標章／網址／按鈕／小圖… > $KV、$Prod > $BG（固定最底）
+// 數字越大越上面：$Logo > $Headline > $Subhead > 價格／標章／網址／按鈕／小圖… > $Product > $BG（固定最底）
 // 編號不影響（$Headline2 同 $Headline）；同一級照母版 PSD 原本的上下順序；沒列到的圖層放在中間那一級
 const LAYER_STACK_RANK = {
-  $KV: 1,
-  $Prod: 1,
+  $Product: 1,
   $Model: 1,
   $Deco: 2,
   $Frame: 2,
@@ -1670,15 +1668,14 @@ function resolveAlign(name, spec) {
 //   stretch 拉伸（底色照框拉伸，文字等比；適合色塊／按鈕）
 const FIT_MODES = ["contain", "cover", "stretch"];
 
-// 各圖層名稱的預設填滿方式（見 README「圖層命名規定」）；編號不影響（$KV2 同 $KV），舊名稱（$Subtext、$SM…）同新名稱
-//   cover   裁切填滿：商品圖、人物、小圖，吃滿框不變形（$KV 主視覺常整張含文案，裁掉會少內容，所以用等比放入）
+// 各圖層名稱的預設填滿方式（見 README「圖層命名規定」）；編號不影響（$Product2 同 $Product），舊名稱（$Subtext、$SM…）同新名稱
+//   cover   裁切填滿：商品圖、人物、小圖，吃滿框不變形（$Product 主視覺常整張含文案，裁掉會少內容，所以用等比放入）
 //   stretch 拉伸：色帶、框（文字圖層在預覽裡是一張圖，拉伸會變形，所以文字類不用）
 //   contain 等比放入：不能變形、不能被切的（文字類、Logo、按鈕、標章、QR）
 // 沒列到的圖層一律等比放入
 const DEFAULT_FIT_BY_NAME = {
   // 視覺類
-  $KV: "contain",
-  $Prod: "cover",
+  $Product: "contain",
   $Model: "cover",
   $Thumb: "cover",
   $Deco: "contain",
@@ -2425,7 +2422,7 @@ const REFERENCE_NAME_CASE = {
   subhead: "Subhead",
   badge: "Badge",
   headline: "Headline",
-  prod: "Prod",
+  product: "Product",
   logo: "Logo",
 };
 
@@ -3426,8 +3423,7 @@ function pastelHex(hue) {
 
 // 常用圖層固定色相（其餘圖層補上離它們最遠的色相）；舊名稱（$SM、$Subtext…）用對應新名稱的顏色
 const BUILD_HUES = {
-  $KV: 205,
-  $Prod: 165,
+  $Product: 205,
   $Thumb: 50,
   $Subhead: 120,
   $Logo: 280,
@@ -3690,7 +3686,7 @@ async function buildMasterPsdFromJson(template, file) {
         height,
       };
     });
-    // 圖層上下順序：面積大的在下面（主視覺 $KV 最底），小的（Logo、文字、標章）疊在上面，才不會被大色塊蓋住
+    // 圖層上下順序：面積大的在下面（主視覺 $Product 最底），小的（Logo、文字、標章）疊在上面，才不會被大色塊蓋住
     const names = Object.keys(specs).sort(
       (a, b) =>
         rects[b].width * rects[b].height - rects[a].width * rects[a].height,
@@ -3961,7 +3957,7 @@ async function openPsdAsMaster(file) {
 
 /**
  * 依模組的各版型，從母版複製六個智慧物件，各另存一份 PSD。
- * 母版須含 $BG $Prod $Headline $Logo $Thumb $CTA；不修改母版、不使用工作區域。
+ * 母版須含 $BG $Product $Headline $Logo $Thumb $CTA；不修改母版、不使用工作區域。
  * 尚未命名的版型（outputDocument 為空）會略過。
  */
 // 六個元件 + 「新增文字」加的 $TEXT1…
@@ -3992,7 +3988,7 @@ async function buildResizeVariantDocument(
     canvasH,
     variant.order,
   );
-  await swapLongLayers(newDoc, variant, canvasW, canvasH); // $KV_L：直式畫布就換成長版
+  await swapLongLayers(newDoc, variant, canvasW, canvasH); // $Product_L：直式畫布就換成長版
   await addAliasLayers(newDoc, variant);
   if (isIndependentVariant(variant) && variant.textOverrides) {
     // 獨立樣板自己的文字只改在這份文件
@@ -4132,7 +4128,7 @@ async function rasterizeBlackedOutLayers(newDoc, source) {
   }
 }
 
-// 樣板要顯示、但來源 PSD 沒有的編號圖層（例如真實素材只有 $KV，樣板要 $KV2）：
+// 樣板要顯示、但來源 PSD 沒有的編號圖層（例如真實素材只有 $Product，樣板要 $Product2）：
 // 複製去掉編號的那個圖層來用（需在 modal 內）
 async function addAliasLayers(doc, variant) {
   for (const name of Object.keys(variant.elements)) {
@@ -4750,7 +4746,7 @@ function releaseDialog() {
 // ---------- 真實素材：上傳一份圖層名稱一樣的真圖 PSD，Resize 的預覽和產出都改用它 ----------
 //
 // 樣板只存百分比位置，跟用哪張圖無關；模組的母版（假圖）只負責編輯版面。
-// 真實素材沒有的編號圖層（例如 $KV2）會改用去掉編號的同名圖層（$KV）。
+// 真實素材沒有的編號圖層（例如 $Product2）會改用去掉編號的同名圖層（$Product）。
 
 // 「產出Resize圖」上方勾選的模組（記在這台電腦）
 const EXPORT_MODULES_KEY = "bannerResizer.exportModules";
@@ -4809,9 +4805,9 @@ let currentResizeTemplate = null;
 // Resize 分頁目前選的 layout（樣板）
 let currentResizeVariant = null;
 
-// ---------- 真實素材的 $KV 比例檢查 ----------
-// 目前選的 layout 裡 $KV 的框（例如直式 220x295）跟真實素材的 $KV（例如 455x193）比例差太多
-// → 問要不要到「圖層製作」重新做一張 $KV。差多少算太多：寬高比相差超過 1.3 倍
+// ---------- 真實素材的 $Product 比例檢查 ----------
+// 目前選的 layout 裡 $Product 的框（例如直式 220x295）跟真實素材的 $Product（例如 455x193）比例差太多
+// → 問要不要到「圖層製作」重新做一張 $Product。差多少算太多：寬高比相差超過 1.3 倍
 const KV_RATIO_TOLERANCE = 1.3;
 
 function kvRatioMismatch(doc) {
@@ -4820,7 +4816,7 @@ function kvRatioMismatch(doc) {
   if (!doc || !template || !template.values || !variant || !variant.elements) {
     return null;
   }
-  const key = Object.keys(variant.elements).find((name) => sameLayerName(name, "$KV"));
+  const key = Object.keys(variant.elements).find((name) => sameLayerName(name, "$Product"));
   const spec = key ? variant.elements[key] : null;
   if (!spec || spec.hidden || !(Number(spec.heightPercent) > 0)) {
     return null;
@@ -4860,28 +4856,28 @@ function kvRatioMismatch(doc) {
   };
 }
 
-// 跳窗問：確認＝到「圖層製作」重新做 $KV；取消＝照現有圖層套入
+// 跳窗問：確認＝到「圖層製作」重新做 $Product；取消＝照現有圖層套入
 async function askKvRemake(info) {
   const dialog = document.getElementById("kv-ratio-dialog");
   if (!dialog) {
     return false;
   }
-  // 看畫布的方向（$KV 框可能接近正方形，例如 350x750 的 322x320）
+  // 看畫布的方向（$Product 框可能接近正方形，例如 350x750 的 322x320）
   const direction =
     info.canvasH > info.canvasW ? "直向" : info.canvasH < info.canvasW ? "橫向" : "方形";
   document.getElementById("kv-ratio-text").textContent =
-    `目前尺寸為${direction} Banner（${info.variantName || info.templateName}：$KV 框 ${info.frameW}x${info.frameH}），` +
-    `真實素材的 $KV 是 ${info.layerW}x${info.layerH}，比例需要重新製作。\n\n` +
-    `請問要移至「圖層製作」工具生成嗎？\n不論選哪個，$KV 都先不套入（預覽用假圖），其他圖層照常套入。`;
-  return showDialog(dialog, "$KV 比例不符");
+    `目前尺寸為${direction} Banner（${info.variantName || info.templateName}：$Product 框 ${info.frameW}x${info.frameH}），` +
+    `真實素材的 $Product 是 ${info.layerW}x${info.layerH}，比例需要重新製作。\n\n` +
+    `請問要移至「圖層製作」工具生成嗎？\n不論選哪個，$Product 都先不套入（預覽用假圖），其他圖層照常套入。`;
+  return showDialog(dialog, "$Product 比例不符");
 }
 
-// 上傳真實素材的最後一步：先檢查 $KV 比例（跳窗要在擷取預覽之前），再更新預覽；選「確認」就帶去圖層製作
+// 上傳真實素材的最後一步：先檢查 $Product 比例（跳窗要在擷取預覽之前），再更新預覽；選「確認」就帶去圖層製作
 async function finishRealMaterialUpload(doc) {
   const mismatch = kvRatioMismatch(doc);
   const remake = mismatch ? await askKvRemake(mismatch) : false;
   if (mismatch) {
-    // 比例不對的 $KV 不套入（確認或取消都一樣）：預覽先用母版的假色圖，其他圖層照常套入真實素材
+    // 比例不對的 $Product 不套入（確認或取消都一樣）：預覽先用母版的假色圖，其他圖層照常套入真實素材
     realMaterial.placeholder.add(layerNameKey(mismatch.layerName));
   }
   if (remake) {
@@ -5179,7 +5175,7 @@ async function placeMissingLayers(doc, files, missing, replace = false) {
           }
         }
         const container = getMcdSourceContainer(doc, [], dollarLayerNames(doc));
-        // 舊的是群組（例如 $KV 資料夾）：上傳的檔案是一個群組就保留成群組
+        // 舊的是群組（例如 $Product 資料夾）：上傳的檔案是一個群組就保留成群組
         const layer = await placeFileAsLayer(doc, files[name], wasGroup);
         layer.name = name;
         if (anchor && typeof layer.move === "function") {
@@ -5383,7 +5379,7 @@ async function uploadRealLayer(name, template) {
     }
     realMaterial.names = dollarLayerNames(doc);
     if (placed.length) {
-      realMaterial.placeholder.delete(layerNameKey(name)); // 換上新圖（例如重新做好的 $KV）：預覽改回用真實素材
+      realMaterial.placeholder.delete(layerNameKey(name)); // 換上新圖（例如重新做好的 $Product）：預覽改回用真實素材
     }
     if (failed.length) {
       await app.showAlert(`放入失敗：\n${failed.join("\n")}`);
@@ -5655,7 +5651,7 @@ async function toggleLayerBlackout(layer) {
     } else {
       await blockOutLayer(doc, layer);
     }
-    // 長版（$KV_L）跟著一起調黑／原色
+    // 長版（$Product_L）跟著一起調黑／原色
     if (matchLayerName(dollarLayerNames(doc), longName)) {
       const long = findLayerByName(doc, longName);
       if (long && isLayerBlackedOut(long) === wasBlack) {
@@ -6178,7 +6174,7 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
     }
     if (usingRealMaterial()) {
       // 預覽的是真實素材：圖層清單＝真實素材的圖層，加上這個樣板有設定、
-      // 由去掉編號的圖層代替的（例如 $KV2 用 $KV 的圖）；母版裡其他的圖層不列
+      // 由去掉編號的圖層代替的（例如 $Product2 用 $Product 的圖）；母版裡其他的圖層不列
       const variant = currentVariant();
       // 真實素材沒有、改用母版假色圖的圖層也列出來（才能選取、調整）
       const fallbackNames =
@@ -6233,7 +6229,7 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
 
   // 「圖層」下拉：有 PSD 時只列 PSD 裡有的 $ 圖層（預設清單的順序在前，其餘照 PSD 順序）
   function editableNames() {
-    // 長版（$KV_L）不列在圖層清單：選 $KV 就好，用哪一張依框的形狀自動決定
+    // 長版（$Product_L）不列在圖層清單：選 $Product 就好，用哪一張依框的形狀自動決定
     const present = (state.extraNames || []).filter(
       (name, _i, all) => !isLongLayerName(name, all),
     );
@@ -6471,8 +6467,8 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
     return !isApply && Boolean(activeRealMaterial());
   }
 
-  // 來源 PSD 裡要找的圖層名稱：真實素材沒有的編號圖層（$KV2）改用去掉編號的（$KV）
-  // 樣板的圖層名稱 → 真實素材裡對應的圖層名稱（不分大小寫；沒有就用去掉編號的，例如 $KV2 → $KV）
+  // 來源 PSD 裡要找的圖層名稱：真實素材沒有的編號圖層（$Product2）改用去掉編號的（$Product）
+  // 樣板的圖層名稱 → 真實素材裡對應的圖層名稱（不分大小寫；沒有就用去掉編號的，例如 $Product2 → $Product）
   function sourceLayerName(name) {
     if (!usingRealMaterial()) {
       return name;
@@ -6501,7 +6497,7 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
     return usingRealMaterial() ? realMaterial.names : layerNames();
   }
 
-  // 真實素材的預覽：樣板要的編號圖層（$KV2）沿用去掉編號那層（$KV）的圖，排在它上面
+  // 真實素材的預覽：樣板要的編號圖層（$Product2）沿用去掉編號那層（$Product）的圖，排在它上面
   function withAliasImages(cache) {
     const out = {
       ...cache,
@@ -6591,7 +6587,7 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
     return longImageFor(name) || (cache && cache.images[name]) || null;
   }
 
-  // 素材有長版（$KV_L）、而且這個版型是直式畫布時，回傳長版的圖；否則 null
+  // 素材有長版（$Product_L）、而且這個版型是直式畫布時，回傳長版的圖；否則 null
   function longImageFor(name) {
     const cache = state.previewCache;
     if (isApply || !cache || name === "$BG" || !cache.images[name]) {
@@ -8263,11 +8259,11 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
     const variant = currentVariant();
     snapContainFrames(variant);
     cache.order.forEach((name, index) => {
-      // 長版（$KV_L）不單獨畫：由 $KV 依框的形狀決定要不要改用它的圖
+      // 長版（$Product_L）不單獨畫：由 $Product 依框的形狀決定要不要改用它的圖
       if (isLongLayerName(name, cache.order)) {
         return;
       }
-      // 借圖的編號圖層（$KV2 用 $KV 的圖）只畫在有設定它、而且沒隱藏的樣板
+      // 借圖的編號圖層（$Product2 用 $Product 的圖）只畫在有設定它、而且沒隱藏的樣板
       if (cache.aliases && cache.aliases.has(name)) {
         const spec = variant && variant.elements[name];
         if (!spec || spec.hidden) {
@@ -11062,7 +11058,7 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
     }
     state.variantIndex = readPickerIndex(event);
     if (usingRealMaterial()) {
-      // 每個樣板用 $KV 代替的編號圖層不一樣，圖層清單和代替用的圖重算
+      // 每個樣板用 $Product 代替的編號圖層不一樣，圖層清單和代替用的圖重算
       if (state.previewCache) {
         state.previewCache = withAliasImages(state.previewCache);
       }
@@ -12078,7 +12074,7 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
         .join("、");
       if (!sets.length) {
         await app.showAlert(
-          `資料夾裡找不到圖檔（${summary}）。子資料夾名稱需為圖層名去掉 $，例如 PROD、CTA。`,
+          `資料夾裡找不到圖檔（${summary}）。子資料夾名稱需為圖層名去掉 $，例如 Product、CTA。`,
         );
         return null;
       }
@@ -12456,13 +12452,13 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
 // ---------- 套圖：依 PSD 原稿位置，把勾選的圖層換成資料夾裡的圖 ----------
 //
 // 套圖模組（module.json 的 image-set，與 Resize 分開）：
-//   { name, source: { fileName, path }, layers: ["$Prod", "$CTA"], srcPath: "…/MCD" }
-// 圖檔資料夾結構：srcPath/Prod/01.jpg、02.jpg…；srcPath/CTA/01.jpg…（資料夾名稱＝圖層名去掉 $）
+//   { name, source: { fileName, path }, layers: ["$Product", "$CTA"], srcPath: "…/MCD" }
+// 圖檔資料夾結構：srcPath/Product/01.jpg、02.jpg…；srcPath/CTA/01.jpg…（資料夾名稱＝圖層名去掉 $）
 // 第 n 組＝各圖層資料夾排序後的第 n 張，產出「套圖0n.psd」；某圖層沒有第 n 張時保留原圖。
 
 const APPLY_LAYER_NAMES = [
   "$Logo",
-  "$Prod",
+  "$Product",
   "$Headline",
   "$CTA",
   "$Thumb",
@@ -12758,7 +12754,7 @@ async function collectApplySets(folder, layerNames) {
   const entries = await folder.getEntries();
   const perLayer = {};
   for (const name of layerNames) {
-    // 資料夾名稱＝圖層名去掉 $（不分大小寫；舊名資料夾 SM、PROD 也對得上 $Thumb、$Prod）
+    // 資料夾名稱＝圖層名去掉 $（不分大小寫；舊名資料夾 SM 也對得上 $Thumb）
     const sub = entries.find(
       (entry) => entry.isFolder && sameLayerName(`$${entry.name}`, name),
     );
