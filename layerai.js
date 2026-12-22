@@ -1,7 +1,7 @@
 // ---------- 圖層製作：AI 重排圖層 ----------
 // 把「圖層製作」目前圖檔裡的圖層交給 AI，重新排成新尺寸（例如橫式 $KV 455x190 → 直式 220x295），
 // 回傳的版面.json 自動套用（跟按「匯入版面.json」一樣）。
-// AI 服務、API Key、模型、思考程度共用「AI工具」的設定（claude.js 的 window.aiShared），這裡不用再填 Key。
+// AI 服務、模型、思考程度在這裡自己選（跟 AI工具 互不影響）；API Key 共用 AI工具 存的（claude.js 的 window.aiShared）。
 // tools.js 提供：window.getToolLayerAiInfo()、window.importToolLayoutJson(data, preset)、window.onLayerToolLoaded
 
 (function setupLayerAi() {
@@ -33,21 +33,240 @@
     return window.aiShared || null;
   }
 
-  // 「使用 AI工具 的設定：Gemini／模型／思考程度」
-  function renderService() {
+  // ----- 圖層製作自己的 AI 服務／模型／思考程度（跟「AI工具」互不影響；API Key 共用 AI工具 存的）-----
+  // 第一次用（還沒選過）會沿用 AI工具 目前的設定，之後各記各的
+  const own = { provider: "gemini", thinking: "LOW" };
+  const providerPicker = $("tool-ai-provider");
+  const modelInput = $("tool-ai-model");
+  const thinkingPicker = $("tool-ai-thinking");
+  const modelPref = (key) => `layerAiModel_${key}`;
+
+  function setupOwnSettings() {
+    const ai = shared();
+    if (!ai || !ai.readPref) {
+      return;
+    }
+    const base = ai.settings();
+    own.provider = ai.readPref("layerAiProvider", base.provider);
+    if (!ai.providers[own.provider]) {
+      own.provider = "gemini";
+    }
+    own.thinking = ai.readPref("layerAiThinking", base.thinkingLevel || "default");
+    if (own.thinking === "default") {
+      own.thinking = "";
+    }
+    if (!ai.thinkingLevels.includes(own.thinking)) {
+      own.thinking = "LOW";
+    }
+    if (providerPicker && typeof setPickerIndex === "function") {
+      setPickerIndex(providerPicker, ai.providerOrder.indexOf(own.provider));
+    }
+    if (thinkingPicker && typeof setPickerIndex === "function") {
+      setPickerIndex(thinkingPicker, ai.thinkingLevels.indexOf(own.thinking));
+    }
+    applyProvider(own.provider, base);
+  }
+
+  function applyProvider(next, base) {
+    const ai = shared();
+    own.provider = next;
+    ai.writePref("layerAiProvider", next);
+    const fallback =
+      base && base.provider === next ? base.model : ai.providers[next].defaultModel;
+    modelInput.value = ai.readPref(modelPref(next), fallback);
+    $("btn-tool-ai-list-models").style.display = next === "gemini" ? "" : "none";
+    $("tool-ai-thinking-field").style.display = next === "gemini" ? "" : "none";
+    renderService();
+  }
+
+  function ownSettings() {
+    const ai = shared();
+    const p = ai.providers[own.provider] || ai.providers.gemini;
+    return {
+      provider: own.provider,
+      label: p.label,
+      model: text(modelInput).trim() || p.defaultModel,
+      thinkingLevel: own.provider === "gemini" ? own.thinking : "",
+    };
+  }
+
+  if (providerPicker) {
+    providerPicker.addEventListener("change", (event) => {
+      const ai = shared();
+      if (!ai) return;
+      const index = typeof readPickerIndex === "function" ? readPickerIndex(event) : event.target.selectedIndex;
+      applyProvider(ai.providerOrder[index] || "gemini");
+    });
+  }
+  if (thinkingPicker) {
+    thinkingPicker.addEventListener("change", (event) => {
+      const ai = shared();
+      if (!ai) return;
+      const index = typeof readPickerIndex === "function" ? readPickerIndex(event) : event.target.selectedIndex;
+      own.thinking = ai.thinkingLevels[index] != null ? ai.thinkingLevels[index] : "LOW";
+      ai.writePref("layerAiThinking", own.thinking || "default");
+      renderService();
+    });
+  }
+  modelInput.addEventListener("change", () => {
+    const ai = shared();
+    if (!ai) return;
+    ai.writePref(modelPref(own.provider), text(modelInput).trim() || ai.providers[own.provider].defaultModel);
+    renderService();
+  });
+
+  // 按鈕下方的狀態列（看得到的地方）；清單也展開在這裡
+  // 「模型」那一格（input → .real-material-row → .prompt-field）
+  function modelField() {
+    return modelInput.parentNode.parentNode;
+  }
+
+  // （用自己的一行，不跟 API Key 狀態共用：滑鼠移進來會刷新 Key 狀態，訊息才不會被蓋掉）
+  function modelStatus(message) {
+    let el = $("tool-ai-model-status");
+    if (!el) {
+      el = document.createElement("span");
+      el.id = "tool-ai-model-status";
+      el.className = "prompt-unit";
+      modelField().appendChild(el);
+    }
+    el.textContent = message;
+  }
+
+  function useModel(picked) {
+    const ai = shared();
+    modelInput.value = picked;
+    ai.writePref(modelPref(own.provider), picked);
+    closeInlineModels();
+    renderService();
+    log(`🔀 圖層製作的模型換成 ${picked}`);
+  }
+
+  function closeInlineModels() {
+    const box = $("tool-ai-models-inline");
+    if (box) {
+      box.remove();
+    }
+  }
+
+  // 跳窗開不起來時的備案：直接在「模型」欄下面展開清單，點一個就換
+  function showInlineModels(models) {
+    closeInlineModels();
+    const box = document.createElement("div");
+    box.id = "tool-ai-models-inline";
+    box.className = "ai-models-body";
+    box.style.minWidth = "0";
+    const filter = document.createElement("input");
+    filter.className = "prompt-input";
+    filter.type = "text";
+    filter.value = "flash";
+    const count = document.createElement("span");
+    count.className = "prompt-unit";
+    const list = document.createElement("div");
+    list.className = "ai-models-list";
+    list.style.height = "260px";
+    list.style.maxHeight = "260px";
+    const close = document.createElement("button");
+    close.type = "button";
+    close.className = "small-btn";
+    close.textContent = "收起清單";
+    close.addEventListener("click", closeInlineModels);
+    const current = text(modelInput).trim();
+    const render = () => {
+      const q = String(filter.value || "").trim().toLowerCase();
+      const shown = models.filter(
+        (m) => !q || m.id.toLowerCase().includes(q) || String(m.displayName || "").toLowerCase().includes(q)
+      );
+      count.textContent = `共 ${models.length} 個${q ? `，符合 ${shown.length} 個` : ""}；點一個就換成那個模型`;
+      list.innerHTML = "";
+      shown.forEach((m) => {
+        const row = document.createElement("div");
+        row.className = "ai-model-row" + (m.id === current ? " is-current" : "");
+        const id = document.createElement("div");
+        id.className = "ai-model-id";
+        id.textContent = m.id + (m.id === current ? "（目前）" : "");
+        const name = document.createElement("div");
+        name.className = "ai-model-name";
+        name.textContent = m.displayName || "";
+        row.appendChild(id);
+        row.appendChild(name);
+        if (m.description) {
+          row.title = m.description;
+        }
+        row.addEventListener("click", () => {
+          useModel(m.id);
+          modelStatus(`✅ 模型換成 ${m.id}`);
+        });
+        list.appendChild(row);
+      });
+    };
+    filter.addEventListener("input", render);
+    box.appendChild(filter);
+    box.appendChild(count);
+    box.appendChild(list);
+    box.appendChild(close);
+    modelField().appendChild(box);
+    render();
+  }
+
+  $("btn-tool-ai-list-models").addEventListener("click", async () => {
+    modelStatus("讀取模型清單中…");
+    try {
+      const ai = shared();
+      if (!ai || !ai.listModels || !ai.pickModel) {
+        modelStatus("❌ AI工具還沒載入（請 Unload → Load 外掛）");
+        return;
+      }
+      if (job) {
+        modelStatus("⏳ 正在等 AI 回傳，等它結束（或按取消）再列出模型");
+        return;
+      }
+      const apiKey = await ai.loadKey("gemini");
+      if (!apiKey) {
+        modelStatus("❌ 還沒有 Gemini 的 API Key：請到「工具 → AI工具」輸入並儲存");
+        return;
+      }
+      const models = await ai.listModels(apiKey);
+      modelStatus(`讀到 ${models.length} 個模型，開啟選擇視窗…`);
+      let picked = "";
+      try {
+        picked = await ai.pickModel(models, text(modelInput).trim());
+      } catch (error) {
+        if (!(error && error.dialogFailed)) {
+          throw error;
+        }
+        modelStatus(`跳窗開不起來，改在下面列出 ${models.length} 個模型（${error.message}）`);
+        showInlineModels(models);
+        return;
+      }
+      if (picked) {
+        useModel(picked);
+        modelStatus(`✅ 模型換成 ${picked}`);
+      } else {
+        modelStatus("沒有換模型");
+      }
+    } catch (error) {
+      modelStatus(`❌ 列出可用模型失敗：${error && error.message ? error.message : error}`);
+    }
+  });
+
+  // 顯示：API Key 狀態＋目前用的服務／模型／思考程度
+  async function renderService() {
     const ai = shared();
     const el = $("tool-ai-service");
     if (!ai) {
       el.textContent = "AI工具還沒載入，無法送出";
       return;
     }
-    const s = ai.settings();
+    const s = ownSettings();
     el.textContent =
-      `使用「AI工具」的設定：${s.label}／${s.model}` +
-      (s.provider === "gemini" ? `／思考程度 ${THINKING_LABELS[s.thinkingLevel] || s.thinkingLevel}` : "") +
-      "（API Key 也共用，要換到「工具 → AI工具」改）";
+      `送出時使用：${s.label}／${s.model}` +
+      (s.provider === "gemini" ? `／思考程度 ${THINKING_LABELS[s.thinkingLevel] || s.thinkingLevel}` : "");
+    const key = await ai.loadKey(s.provider);
+    $("tool-ai-key-status").textContent = key
+      ? `API Key：共用「AI工具」存的 ${s.label} Key（…${String(key).slice(-4)}）`
+      : `API Key：還沒有 ${s.label} 的 Key，請到「工具 → AI工具」輸入並儲存`;
   }
-  $("tool-layer-ai").addEventListener("mouseenter", renderService);
 
   // ----- 預覽：原圖／示意圖（跟 AI工具 一樣；點縮圖放大）-----
 
@@ -180,7 +399,8 @@
     srcW.value = String(layout.width);
     srcH.value = String(layout.height);
     const target = info.kvTarget;
-    if (target && (overwriteTarget || !int(dstW) || !int(dstH))) {
+    const alreadyTarget = target && layout.width === target.width && layout.height === target.height;
+    if (target && (overwriteTarget || ((!int(dstW) || !int(dstH)) && !alreadyTarget))) {
       dstW.value = String(target.width);
       dstH.value = String(target.height);
     }
@@ -209,7 +429,9 @@
 
   // 框類圖層（外框、底框、色帶）：可以改寬高比，匯入時用九宮格拉伸
   function isFrameLayer(name, desc) {
-    return /border|frame|框|底板|色帶/i.test(name) || /外框|邊框|底框|框線/.test(desc || "");
+    // 說明只看第一段（它「是什麼」）：「放在邊框頂端…」這種只是在講位置，不算框
+    const what = String(desc || "").split(/[，,。；;（(]/)[0];
+    return /border|frame|框|底板|色帶/i.test(name) || /外框|邊框|底框|框線/.test(what);
   }
 
   function orientation(w, h) {
@@ -234,12 +456,20 @@
       throw new Error("圖層製作還沒有圖檔：請先上傳 PSD");
     }
     const layout = info.layout;
-    const sw = int(srcW) || layout.width;
-    const sh = int(srcH) || layout.height;
-    const dw = int(dstW);
-    const dh = int(dstH);
-    if (!dw || !dh) {
-      throw new Error("請填新圖尺寸的寬、高");
+    // 新圖尺寸沒填（或跟目前圖檔一樣）＝微調模式：畫布不變，照「版面規則」修目前的版面；
+    // 微調時原圖尺寸一律用目前圖檔的（欄位沒更新到也不會寫錯）
+    const refine =
+      !int(dstW) || !int(dstH) || (int(dstW) === layout.width && int(dstH) === layout.height);
+    const sw = refine ? layout.width : int(srcW) || layout.width;
+    const sh = refine ? layout.height : int(srcH) || layout.height;
+    if (refine) {
+      srcW.value = String(sw);
+      srcH.value = String(sh);
+    }
+    const dw = refine ? sw : int(dstW);
+    const dh = refine ? sh : int(dstH);
+    if (refine && !text(rulesBox).trim()) {
+      throw new Error("新圖尺寸沒填＝微調目前的版面：請在「版面規則」寫要怎麼改（或填新圖尺寸，重新排成新尺寸）");
     }
     const names = layerNames(layout);
     if (!names.length) {
@@ -258,16 +488,27 @@
     const widthScale = Math.round((dw / sw) * 100) / 100;
 
     const lines = [];
-    lines.push(
-      `你是資深的廣告 Banner 設計師。下面是一個 Banner 元素${target ? `（${target.layerName}）` : ""}裡的圖層，原本排在 ${sw}x${sh} 的畫布上。`
-    );
-    lines.push(`請把同一組圖層重新排進 ${dw}x${dh}（${orientation(dw, dh)}）的新畫布，做成適合這個比例、好看又好讀的版面。`);
+    if (refine) {
+      lines.push(
+        `你是資深的廣告 Banner 設計師。下面是一個 Banner 元素${target ? `（${target.layerName}）` : ""}目前已經排好的版面，畫布 ${sw}x${sh}（${orientation(sw, sh)}）。`
+      );
+      lines.push("請照下面「要修改的地方」微調這個版面；畫布尺寸不變，沒提到的圖層盡量維持原本的位置和大小。");
+    } else {
+      lines.push(
+        `你是資深的廣告 Banner 設計師。下面是一個 Banner 元素${target ? `（${target.layerName}）` : ""}裡的圖層，原本排在 ${sw}x${sh} 的畫布上。`
+      );
+      lines.push(`請把同一組圖層重新排進 ${dw}x${dh}（${orientation(dw, dh)}）的新畫布，做成適合這個比例、好看又好讀的版面。`);
+    }
     lines.push("");
     lines.push("## 你拿到的資料");
     lines.push("- 附圖「原圖」：目前的完整設計，看每個圖層的實際內容、風格、哪些東西是一組。");
     lines.push("- 附圖「示意圖」：每個圖層的位置和名稱（色塊顏色沒有意義）。");
-    lines.push("- 最下面的「原本的版面 JSON」：每個圖層在原畫布的 x、y、w、h。");
-    if (target) {
+    lines.push(
+      refine
+        ? "- 最下面的「原本的版面 JSON」：每個圖層現在的 x、y、w、h（就是附圖的樣子）。"
+        : "- 最下面的「原本的版面 JSON」：每個圖層在原畫布的 x、y、w、h。"
+    );
+    if (target && !refine) {
       lines.push(
         `- 用途：這是 Resize 版面「${target.variantName || target.templateName}」裡的 ${target.layerName}，那裡的框是 ${target.width}x${target.height}，所以要重新排成這個比例。`
       );
@@ -277,14 +518,27 @@
       lines.push("- 圖層說明：");
       described.forEach((name) => lines.push(`  ・${name}：${descOf(name)}`));
     }
+    if (refine) {
+      lines.push("");
+      lines.push("## 要修改的地方（優先遵守）");
+      text(rulesBox)
+        .trim()
+        .split(/\r?\n/)
+        .filter((line) => line.trim())
+        .forEach((line) => lines.push(line.trim()));
+    }
     lines.push("");
-    lines.push("## 設計原則（請依原圖自己判斷怎麼套用）");
+    lines.push(refine ? "## 設計原則（修改時注意）" : "## 設計原則（請依原圖自己判斷怎麼套用）");
     lines.push("1. 保留原設計的閱讀順序和層次（例如 標題 → 內容 → 附註），以及圖層之間的群組關係：icon 和它旁邊的文字是一組，要一起移動、保持對齊。");
-    if (wideToTall) {
+    if (refine) {
+      lines.push("2. 只改「要修改的地方」提到的部分；連帶需要讓位的圖層可以跟著移動，其他的不要動。");
+      lines.push("3. 改完之後整體還是要平衡：四周留白平均、內容不要擠在一邊。");
+    } else if (wideToTall) {
       lines.push("2. 橫式改直式：原本左右並排的內容改成上下堆疊；原本排成一列的東西可以拆成多列，讓內容填滿直式的高度。");
     } else {
       lines.push("2. 依新畫布的比例調整排列方向：變寬就往左右展開，變高就往上下堆疊。");
     }
+    if (!refine) {
     lines.push(
       `3. 文字和 icon 要看得清楚：寬度從 ${sw} 變成 ${dw}（${widthScale} 倍），改成上下排列後橫向空間比較寬鬆，文字可以比 ${widthScale} 倍大；同類的文字圖層縮放倍率要一致。`
     );
@@ -294,8 +548,9 @@
       );
     }
     lines.push(`${frames.length ? 5 : 4}. 整體在新畫布裡置中、四周留白平均，內容大約填滿畫布的 85%～95%，不要縮在中間一小塊、也不要一邊空一大塊。`);
+    }
     const rules = text(rulesBox).trim();
-    if (rules) {
+    if (rules && !refine) {
       lines.push("");
       lines.push("## 額外要求（優先遵守）");
       rules
@@ -318,7 +573,7 @@
     lines.push(
       `4. 圖層不能互相重疊${frames.length ? `（框類圖層和它框住的內容除外）` : ""}，彼此至少留 4px 間距。`
     );
-    lines.push("5. 座標和大小都是整數像素，相對於新畫布。");
+    lines.push(`5. 座標和大小都是整數像素，相對於${refine ? "畫布" : "新畫布"}。`);
     lines.push("");
     lines.push("## 輸出");
     lines.push("- 先規劃構圖，再用數字逐一檢查「一定要遵守」的每一條（實際算，不要用看的），不符合的先修正。");
@@ -454,10 +709,10 @@
       return;
     }
     renderService();
-    const settings = ai.settings();
-    const apiKey = await ai.apiKey();
+    const settings = ownSettings();
+    const apiKey = await ai.loadKey(settings.provider);
     if (!apiKey) {
-      log("❌ 還沒有 API Key：請到「工具 → AI工具」輸入並儲存");
+      log(`❌ 還沒有 ${settings.label} 的 API Key：請到「工具 → AI工具」輸入並儲存`);
       return;
     }
     let prompt = text(promptBox).trim();
@@ -622,7 +877,15 @@
     try {
       const done = await window.importToolLayoutJson(layout, { width: dw, height: dh });
       if (done) {
-        log("✅ 已套用到圖層製作（不滿意可以按「還原預設值」回到套用前，或修改 Prompt 再送出）");
+        // 接著微調：原圖尺寸＝現在的版面，新圖尺寸清空（＝微調模式）
+        srcW.value = String(dw);
+        srcH.value = String(dh);
+        dstW.value = "";
+        dstH.value = "";
+        log(
+          `✅ 已套用到圖層製作。原圖尺寸已更新成 ${dw}x${dh}、新圖尺寸清空：` +
+            "要繼續修，在「版面規則」寫要改什麼 → 確認Prompt設定 → 送出（不滿意也可以按「還原預設值」回到套用前）"
+        );
         capturePreviews().catch(() => {});
       }
     } catch (error) {
@@ -642,5 +905,8 @@
     importResult();
   });
 
+  setupOwnSettings();
   renderService();
+  // 在 AI工具 存了新的 Key 再回來：滑過這區就更新 Key 狀態
+  $("tool-layer-ai").addEventListener("mouseenter", () => renderService());
 })();

@@ -131,11 +131,15 @@
     if (isAbort(error)) {
       return cancelledError();
     }
-    return new Error(
+    const result = new Error(
       `連不到 ${host}：` +
         (error && error.message ? error.message : error) +
         "\n（請確認 manifest.json 的 network 權限有這個網域、外掛有 Unload→Load、網路正常）"
     );
+    result.network = true;
+    result.host = host;
+    result.detail = error && error.message ? error.message : String(error);
+    return result;
   }
 
   // ----- Gemini：POST /v1beta/models/{model}:generateContent -----
@@ -186,7 +190,7 @@
             thinkingConfig: thinkingLevel ? { includeThoughts: true, thinkingLevel } : { includeThoughts: true },
           },
         }),
-        signal,
+        ...(signal ? { signal } : {}),
       });
     } catch (error) {
       throw networkError("generativelanguage.googleapis.com", error);
@@ -324,10 +328,12 @@
   async function listGeminiModels(apiKey, signal) {
     let res;
     try {
-      res = await fetch(`${GEMINI_HOST}/v1beta/models?pageSize=1000`, {
-        headers: { "x-goog-api-key": apiKey },
-        signal,
-      });
+      // UXP 的 fetch 看到 signal 欄位就會呼叫 signal.addEventListener：沒有 signal 時整個欄位都不能放
+      const init = { headers: { "x-goog-api-key": apiKey } };
+      if (signal) {
+        init.signal = signal;
+      }
+      res = await fetch(`${GEMINI_HOST}/v1beta/models?pageSize=1000`, init);
     } catch (error) {
       throw networkError("generativelanguage.googleapis.com", error);
     }
@@ -379,7 +385,7 @@
           fallbacks: "default",
           messages: [{ role: "user", content }],
         }),
-        signal,
+        ...(signal ? { signal } : {}),
       });
     } catch (error) {
       throw networkError("api.anthropic.com", error);
@@ -420,10 +426,11 @@
   // ----- 統一入口 -----
   // images：[{ mimeType: "image/png", base64: "..." }]（之後放反黑圖用）
   // 回傳 { text, stopReason, truncated, inputTokens, outputTokens, model, raw }；失敗丟出中文錯誤
-  // 伺服器忙碌（500／502／503／504／Claude 的 529）時自動重試：等 3 秒、8 秒、15 秒，共 3 次
+  // 伺服器忙碌（500／502／503／504／Claude 的 529）時自動重試 1 次（等 8 秒）；
+  // 免費方案每天有次數上限，失敗的請求也可能算次數，所以只重試 1 次，還是忙就讓使用者自己決定
   // onRetry(第幾次, 等幾秒, 錯誤) 給面板更新狀態；按「取消」（signal.aborted）就不再重試
   const RETRY_STATUSES = [500, 502, 503, 504, 529];
-  const RETRY_WAITS = [3, 8, 15];
+  const RETRY_WAITS = [8];
 
   function sleep(seconds, signal) {
     return new Promise((resolve, reject) => {
@@ -443,6 +450,13 @@
       try {
         return await call(options);
       } catch (error) {
+        // 重試時才連不到：第一次明明連得到，所以不是權限問題，是 Google 忙碌時把連線切斷
+        if (attempt > 0 && error && error.network) {
+          throw new Error(
+            `重試時連線被中斷（${error.detail}）。` +
+              "\n第一次有連到 Google，所以不是權限或網路設定問題，是伺服器太忙把連線切掉；請過幾分鐘再送，或換一個模型"
+          );
+        }
         const retryable = error && RETRY_STATUSES.includes(error.httpStatus);
         if (!retryable || attempt >= RETRY_WAITS.length || (options.signal && options.signal.aborted)) {
           throw error;
@@ -625,7 +639,18 @@
         return; // 已取消
       }
       endJob();
-      await pickModel(models);
+      let picked = "";
+      try {
+        picked = await pickModel(models, modelInput.value.trim());
+      } catch (error) {
+        statusEl.textContent = String(error && error.message ? error.message : error);
+        return;
+      }
+      if (picked) {
+        modelInput.value = picked;
+        writePref(modelPrefName(provider), picked);
+        statusEl.textContent = `模型換成 ${picked}`;
+      }
     } catch (error) {
       if (!isCurrent(current)) {
         return;
@@ -635,8 +660,8 @@
     }
   });
 
-  // 「列出可用模型」：跳窗列出模型，點一個就填進「模型」欄（並記住）
-  async function pickModel(models) {
+  // 「列出可用模型」：跳窗列出模型，點一個就回傳那個模型名稱（沒選回傳 ""）；AI工具和圖層製作共用
+  async function pickModel(models, currentModel) {
     const dialog = $("ai-models-dialog");
     const list = $("ai-models-list");
     const filter = $("ai-models-filter");
@@ -644,9 +669,8 @@
       // 只 Reload 沒 Unload→Load：HTML 還是舊的，退回顯示在回傳框
       run.resultText = models.map((m) => `${m.id}　${m.displayName}`).join("\n") || "（沒有可用的模型）";
       showView("result");
-      return;
+      return "";
     }
-    const currentModel = modelInput.value.trim();
     const render = () => {
       const q = String(filter.value || "").trim().toLowerCase();
       const shown = models.filter(
@@ -672,6 +696,10 @@
         list.appendChild(row);
       });
     };
+    // 跳窗原本放在 AI工具 區塊裡；從圖層製作打開時 AI工具 是隱藏的，跳窗會開不出來 → 移到 body 底下
+    if (dialog.parentNode !== document.body) {
+      document.body.appendChild(dialog);
+    }
     filter.value = "flash";
     filter.oninput = render;
     render();
@@ -681,16 +709,15 @@
       picked = await (dialog.uxpShowModal
         ? dialog.uxpShowModal({ title: "可用模型", resize: "both", size: { width: 560, height: 620 } })
         : dialog.showModal());
-    } catch (_error) {
-      picked = "";
+    } catch (error) {
+      // 跳窗開不起來：丟出去讓呼叫的地方改用別的方式顯示清單
+      const failed = new Error(`模型清單跳窗開不起來：${error && error.message ? error.message : error}`);
+      failed.dialogFailed = true;
+      throw failed;
     } finally {
       releaseDialog();
     }
-    if (picked && typeof picked === "string" && models.some((m) => m.id === picked)) {
-      modelInput.value = picked;
-      writePref(modelPrefName(provider), picked);
-      statusEl.textContent = `模型換成 ${picked}`;
-    }
+    return picked && typeof picked === "string" && models.some((m) => m.id === picked) ? picked : "";
   }
 
   // ----- AI 回傳的 JSON → Resize 模組 -----
@@ -2149,7 +2176,7 @@
         signal: current.controller ? current.controller.signal : undefined,
         thinkingLevel: provider === "gemini" ? readThinkingLevel() : "",
         onRetry: (n, wait, error) => {
-          current.label = `${label} 伺服器忙碌，${wait} 秒後第 ${n} 次重試（最多 3 次）`;
+          current.label = `${label} 伺服器忙碌，${wait} 秒後第 ${n} 次重試（最多 1 次）`;
           addLog(`⚠️ ${label} 回 HTTP ${error && error.httpStatus}（伺服器忙碌），${wait} 秒後第 ${n} 次重試`);
           run.live = "";
         },
@@ -2218,6 +2245,15 @@
       thinkingLevel: provider === "gemini" ? readThinkingLevel() : "",
     }),
     apiKey: () => currentKey(),
+    // 給圖層製作自己選服務／模型／思考程度用
+    providers: PROVIDERS,
+    providerOrder: PROVIDER_ORDER,
+    thinkingLevels: THINKING_LEVELS,
+    loadKey: (key) => (key === provider && keyInput.value.trim()) || loadApiKey(key),
+    listModels: listGeminiModels,
+    pickModel,
+    readPref,
+    writePref,
     callAI,
     extractJson,
     capturePhoto,

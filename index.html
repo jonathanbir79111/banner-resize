@@ -3985,9 +3985,38 @@
           </div>
 
           <!-- AI 重排圖層：把目前圖檔的圖層交給 AI 重新排成新尺寸，回傳的版面.json 自動匯入（layerai.js）。
-               AI 服務、API Key、模型、思考程度共用「AI工具」的設定 -->
+               AI 服務、模型、思考程度自己選（跟「AI工具」互不影響）；API Key 共用「AI工具」存的 -->
           <div class="divider"></div>
           <div id="tool-layer-ai" class="prompt-layout-fields">
+            <div class="prompt-field">
+              <span class="prompt-label">AI 服務</span>
+              <sp-picker id="tool-ai-provider" size="m" label="請選擇 AI 服務" style="width: 100%">
+                <sp-menu slot="options">
+                  <sp-menu-item value="gemini" selected>Google Gemini（有免費方案）</sp-menu-item>
+                  <sp-menu-item value="claude">Anthropic Claude</sp-menu-item>
+                </sp-menu>
+              </sp-picker>
+              <span id="tool-ai-key-status" class="prompt-unit"></span>
+            </div>
+            <div class="prompt-field">
+              <span class="prompt-label">模型（只用在圖層製作，跟「AI工具」各選各的）</span>
+              <div class="real-material-row">
+                <input id="tool-ai-model" class="prompt-input" style="flex: 1" value="gemini-3.8-flash" />
+                <button type="button" id="btn-tool-ai-list-models" class="small-btn">列出可用模型</button>
+              </div>
+            </div>
+            <div class="prompt-field" id="tool-ai-thinking-field">
+              <span class="prompt-label">思考程度（Gemini 3 以後的模型；越低越快，但排版可能比較粗）</span>
+              <sp-picker id="tool-ai-thinking" size="m" label="思考程度" style="width: 100%">
+                <sp-menu slot="options">
+                  <sp-menu-item value="LOW" selected>低（快，建議先用這個）</sp-menu-item>
+                  <sp-menu-item value="MEDIUM">中</sp-menu-item>
+                  <sp-menu-item value="HIGH">高（最慢）</sp-menu-item>
+                  <sp-menu-item value="">模型預設</sp-menu-item>
+                </sp-menu>
+              </sp-picker>
+            </div>
+            <div class="divider"></div>
             <span class="prompt-label">AI 重排圖層</span>
             <span id="tool-ai-service" class="prompt-unit"></span>
             <div class="ai-setup">

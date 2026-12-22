@@ -125,6 +125,20 @@
 
   // $ 開頭的圖層（群組也算一個）；其他群組往裡找；「圖層調黑」藏起來的原圖層不列
   function toolLayers(doc) {
+    const out = collectToolLayers(doc);
+    // 沒記得要展開哪個群組（例如 Reload 外掛後，_KV製作 複本還開著）：
+    // 整份圖檔除了 $BG 只剩一個 $ 群組＝就是要製作的那個元素，自動展開它的子圖層
+    if (!toolStore.expandName) {
+      const parts = out.filter((layer) => !sameLayerName(String(layer.name || "").trim(), "$BG"));
+      if (parts.length === 1 && canSearchChildren(parts[0]) && listLayers(parts[0]).length) {
+        toolStore.expandName = String(parts[0].name || "").trim();
+        return collectToolLayers(doc);
+      }
+    }
+    return out;
+  }
+
+  function collectToolLayers(doc) {
     const hiddenOriginals = new Set(
       [...toolStore.blocks.values()].map((record) => record.originalId),
     );
@@ -666,6 +680,12 @@
     return img;
   }
 
+  // 預覽區可以用的寬度（外層的寬，不是預覽區本身：預覽區縮窄後自己的寬會變小）
+  function stageAvailWidth() {
+    const parent = stage.parentNode;
+    return (parent && (parent.clientWidth || parent.offsetWidth)) || stage.clientWidth || 600;
+  }
+
   function render() {
     while (stage.firstChild) {
       stage.removeChild(stage.firstChild);
@@ -675,6 +695,7 @@
     if (!docOpen()) {
       // 還沒上傳：跟 Resize 面板一樣先顯示預覽區和下面的工具，預覽區放提示
       stage.style.height = "160px";
+      stage.style.width = "";
       const empty = document.createElement("div");
       empty.className = "tool-stage-empty";
       empty.textContent = "請先按「上傳圖檔」選一份 .psd";
@@ -682,9 +703,15 @@
       return;
     }
     const { W, H } = docSize();
-    const stageW = stage.clientWidth || stage.offsetWidth || 600;
-    view.renderedWidth = stageW;
-    view.scale = W > 0 ? stageW / W : 1;
+    // 寬度照面板寬；直式圖（例如 220x295）照寬度放大會比螢幕還高，所以高度最多到面板視窗的 6 成，
+    // 整張圖一定看得到；縮小時預覽區改窄、置中
+    const availW = stageAvailWidth();
+    const maxH = Math.max(240, Math.round((window.innerHeight || 900) * 0.6));
+    view.renderedWidth = availW;
+    view.scale = W > 0 && H > 0 ? Math.min(availW / W, maxH / H) : 1;
+    stage.style.width = `${Math.round(W * view.scale)}px`;
+    stage.style.marginLeft = "auto";
+    stage.style.marginRight = "auto";
     stage.style.height = `${Math.round(H * view.scale)}px`;
 
     // UXP 不支援 z-index：由下往上依序放進預覽區
@@ -886,7 +913,7 @@
       if ($("tool-blackout").style.display === "none" || !docOpen()) {
         return;
       }
-      const width = stage.clientWidth || 0;
+      const width = stageAvailWidth();
       if (Math.abs(width - view.renderedWidth) > 24) {
         render();
       }
@@ -1118,10 +1145,12 @@
   }
 
   // 「儲存設定值」：只套用有改過的欄位
-  async function applyFields() {
+  // feedback：按「儲存設定值」／Enter 時給回饋（已儲存、沒有變更、沒選圖層）；微調箭頭不跳提示
+  async function applyFields(feedback = false) {
     const shown = view.shownFields;
     const id = view.selectedId;
     if (!shown || id == null) {
+      if (feedback) await showToast("請先在預覽圖上點選一個圖層");
       return;
     }
     const values = {};
@@ -1134,8 +1163,10 @@
     const info = view.info[id];
     const visibilityChanged = Boolean(info) && hidden === info.visible;
     if (!FIELD_KEYS.some(changed) && !visibilityChanged) {
+      if (feedback) await showToast("數值沒有變更，不用儲存");
       return;
     }
+    let saved = false;
     if (
       (changed("width") && values.width < 1) ||
       (changed("height") && values.height < 1)
@@ -1185,15 +1216,20 @@
         }
       }, "工具：儲存設定值");
       await reload(rescaled || visibilityChanged ? [id] : null);
+      saved = true;
     });
+    if (feedback && saved) {
+      const layer = findLayer(id);
+      await showToast(`已儲存${layer ? `：${layer.name}` : ""}`);
+    }
   }
 
-  $("btn-tool-apply").addEventListener("click", () => applyFields());
+  $("btn-tool-apply").addEventListener("click", () => applyFields(true));
   $("tool-field-hidden").addEventListener("change", () => applyFields());
   FIELD_KEYS.forEach((key) => {
     fieldInput(key).addEventListener("keydown", (event) => {
       if (event.key === "Enter") {
-        applyFields();
+        applyFields(true);
       }
     });
   });
@@ -2231,17 +2267,14 @@
   };
 
   // 切段：src 原本的長度、dst 目標長度、c 兩端固定的長度、mid 中間固定的長度（0＝不固定）
+  // 有 mid：兩端 c 和正中間 mid 都維持原尺寸，只拉伸／壓縮兩段之間（放大、縮小都適用）
   // 回傳 [[srcStart, srcEnd, dstStart, dstEnd], …]
   function sliceAxis(src, dst, c, mid) {
-    if (mid > 0 && dst >= src && src - 2 * c - mid > 4) {
+    if (mid > 0 && src - 2 * c - mid > 4 && dst - 2 * c - mid >= 2) {
       const a = Math.floor((src - 2 * c - mid) / 2);
-      const b = src - 2 * c - mid - a;
-      const extra = dst - src;
-      const ea = Math.floor(extra / 2);
-      const eb = extra - ea;
+      const da = Math.floor((dst - 2 * c - mid) / 2);
       const s = [0, c, c + a, c + a + mid, src - c, src];
-      const d = [0, c, c + a + ea, c + a + ea + mid, dst - c, dst];
-      void b;
+      const d = [0, c, c + da, c + da + mid, dst - c, dst];
       return [0, 1, 2, 3, 4].map((i) => [s[i], s[i + 1], d[i], d[i + 1]]);
     }
     return [
@@ -2282,11 +2315,26 @@
       }
     }
     work.visible = true;
+    // 原圖層可能比新畫布大、或跑到畫布外（例如 454 寬的框放進 220 寬的畫布）：
+    // 畫布外選不到、也填不了點，切片會失敗。先把它移到左上角，畫布不夠大就暫時往右下加大，切完再改回來
+    const b0 = readLayerBounds(work);
+    await translateLayer(work, -Math.floor(b0.left), -Math.floor(b0.top));
     const b = readLayerBounds(work);
     const sl = Math.floor(b.left);
     const st = Math.floor(b.top);
     const sw = Math.ceil(b.right) - sl;
     const sh = Math.ceil(b.bottom) - st;
+    const { W: canvasW, H: canvasH } = docSize();
+    const keepW = Math.round(canvasW);
+    const keepH = Math.round(canvasH);
+    const grow = sl + sw > keepW || st + sh > keepH;
+    if (grow) {
+      await doc.resizeCanvas(
+        Math.max(keepW, sl + sw),
+        Math.max(keepH, st + sh),
+        constants.AnchorPosition.TOPLEFT,
+      );
+    }
     const tl = Math.round(target.left);
     const tt = Math.round(target.top);
     const tw = Math.max(Math.round(target.right - target.left), 3);
@@ -2301,7 +2349,16 @@
         Math.floor(th / 2) - 1,
       ),
     );
-    const cols = sliceAxis(sw, tw, c, Math.round(sw * 0.45));
+    // 上下邊正中間（例如放「即日起 - 10/31」的缺口）維持原寬度。
+    // 縮窄時（例如 454 寬 → 212 寬）放不下：先把四角縮小一點（還是比圓角大），再把中間段縮到剛好放得下
+    let cc = c;
+    let mid = Math.round(sw * 0.45);
+    if (tw - 2 * cc - mid < 2) {
+      cc = Math.min(cc, Math.max(4, Math.round(Math.min(sw, sh) * 0.15)));
+      mid = Math.min(mid, tw - 2 * cc - 2);
+      if (mid < 8) mid = 0;
+    }
+    const cols = sliceAxis(sw, tw, cc, mid);
     const rows = sliceAxis(sh, th, c, 0);
     const pieces = [];
     for (const [sx0, sx1, dx0, dx1] of cols) {
@@ -2373,6 +2430,9 @@
     const merged = doc.activeLayers[0];
     await work.delete();
     await layer.delete();
+    if (grow) {
+      await doc.resizeCanvas(keepW, keepH, constants.AnchorPosition.TOPLEFT);
+    }
     merged.name = name;
     merged.visible = visible;
     return merged;
