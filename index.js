@@ -4868,7 +4868,7 @@ async function askKvRemake(info) {
   document.getElementById("kv-ratio-text").textContent =
     `目前尺寸為${direction} Banner（${info.variantName || info.templateName}：$Product 框 ${info.frameW}x${info.frameH}），` +
     `真實素材的 $Product 是 ${info.layerW}x${info.layerH}，比例需要重新製作。\n\n` +
-    `請問要移至「圖層製作」工具生成嗎？\n不論選哪個，$Product 都先不套入（預覽用假圖），其他圖層照常套入。`;
+    `請問要移至「AI面板 → 圖層重製」生成嗎？\n不論選哪個，$Product 都先不套入（預覽用假圖），其他圖層照常套入。`;
   return showDialog(dialog, "$Product 比例不符");
 }
 
@@ -5020,7 +5020,8 @@ async function askMissingLayerFiles(missing, options = {}) {
 }
 
 // 把檔案放進 doc 成為一個智慧型物件圖層，回傳新圖層
-// keepGroup：檔案裡只有一個群組時，直接把群組複製過來（保留資料夾和裡面的圖層），不包成智慧型物件
+// keepGroup：保留圖層，不包成智慧型物件——檔案裡只有一個群組就直接複製那個群組；
+// 有好幾個圖層（例如圖層重製下載的 Tablet、Title1…Border）就先包成一個群組再複製
 async function placeFileAsLayer(doc, file, keepGroup = false) {
   const before = allLayerIdsIn(doc);
   const findNew = () =>
@@ -5051,7 +5052,24 @@ async function placeFileAsLayer(doc, file, keepGroup = false) {
       ],
       { synchronousExecution: true },
     );
-    const asGroup = keepGroup && tops.length === 1 && isLayerGroup(tops[0]);
+    let groupLayer = keepGroup && tops.length === 1 && isLayerGroup(tops[0]) ? tops[0] : null;
+    if (keepGroup && !groupLayer && tops.length > 1) {
+      // 上面已經全選了：「群組圖層」（Cmd+G）
+      await action.batchPlay(
+        [
+          {
+            _obj: "make",
+            _target: [{ _ref: "layerSection" }],
+            from: { _ref: "layer", _enum: "ordinal", _value: "targetEnum" },
+            _options: { dialogOptions: "dontDisplay" },
+          },
+        ],
+        { synchronousExecution: true },
+      );
+      const made = src.activeLayers && src.activeLayers[0];
+      groupLayer = made && isLayerGroup(made) ? made : null;
+    }
+    const asGroup = Boolean(groupLayer);
     if (!asGroup && (tops.length > 1 || !isSmartObject(tops[0]))) {
       await action.batchPlay(
         [
@@ -5064,7 +5082,7 @@ async function placeFileAsLayer(doc, file, keepGroup = false) {
       );
     }
     const packed = asGroup
-      ? tops[0]
+      ? groupLayer
       : (src.activeLayers && src.activeLayers[0]) || listLayers(src)[0];
     const copied = await packed.duplicate(doc);
     if (copied && copied.id && !before.has(copied.id)) {
@@ -5175,8 +5193,8 @@ async function placeMissingLayers(doc, files, missing, replace = false) {
           }
         }
         const container = getMcdSourceContainer(doc, [], dollarLayerNames(doc));
-        // 舊的是群組（例如 $Product 資料夾）：上傳的檔案是一個群組就保留成群組
-        const layer = await placeFileAsLayer(doc, files[name], wasGroup);
+        // 「上傳圖層psd」換圖（或舊的是群組）：PSD 裡的圖層保留成群組，之後「AI圖層重製」才看得到子圖層
+        const layer = await placeFileAsLayer(doc, files[name], replace || wasGroup);
         layer.name = name;
         if (anchor && typeof layer.move === "function") {
           try {
@@ -8810,6 +8828,14 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
       state.stretchFailures = {};
       state.stretchGeneration += 1;
     }
+    // 還沒選模組（也沒有草稿）就上傳了真實素材：沒有版面可以套，先不顯示預覽，選了模組再擷取
+    if (!isApply && usingRealMaterial() && isNothingSelected()) {
+      state.previewCache = null;
+      renderElementPicker();
+      renderPreview();
+      setStatus("已上傳真實素材：請在「選擇尺寸」選一個模組，預覽才會顯示");
+      return;
+    }
     // 有真實素材就預覽真圖，否則預覽模組的母版
     let master = sourceDoc();
     const snapshot =
@@ -11179,6 +11205,71 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
         button.disabled = false;
         updateLayerBlackoutButton();
       }
+    });
+  }
+  // Resize：「AI圖層重製」把目前選的圖層（含子圖層）帶到 AI面板 → 圖層重製，
+  // 目標尺寸＝這個 layout 裡它的框；來源＝真實素材（有上傳時）或模組的母版 PSD，都只複製一份去做，不改原檔
+  if (el("btn-ai-remake")) {
+    el("btn-ai-remake").addEventListener("click", async () => {
+      if (state.drag) {
+        return;
+      }
+      commitFields();
+      const name = state.elementName;
+      const template = currentTemplate();
+      const variant = currentVariant();
+      if (!name || !template || !template.values || !variant) {
+        await app.showAlert("請先在「圖層」選擇要重製的圖層");
+        return;
+      }
+      if (typeof window.openLayerToolForKv !== "function") {
+        await app.showAlert("AI面板還沒載入，請 Unload → Load 外掛");
+        return;
+      }
+      const real = usingRealMaterial();
+      const doc = real ? activeRealMaterial() : await ensureMasterOpen(false);
+      if (!isDocumentOpen(doc)) {
+        await app.showAlert("找不到這個模組的 PSD：請確認母版在存取資料夾裡，或先上傳真實素材");
+        return;
+      }
+      const layer = findLayerByName(doc, real ? sourceLayerName(name) : name);
+      if (!layer) {
+        await app.showAlert(`${doc.name} 裡找不到圖層 ${name}`);
+        return;
+      }
+      let b;
+      try {
+        b = readLayerBounds(layer);
+      } catch (error) {
+        await app.showAlert(`讀不到 ${name} 的大小：${error.message || error}`);
+        return;
+      }
+      const layerW = Math.max(1, Math.round(b.right - b.left));
+      const layerH = Math.max(1, Math.round(b.bottom - b.top));
+      const canvas = variantCanvasSize(template.values, variant);
+      const spec = variant.elements[name] || {};
+      // 框的大小：$BG 或沒設定寬度＝整個畫布；沒設定高度＝照圖層比例
+      let frameW = canvas.width;
+      let frameH = canvas.height;
+      if (!sameLayerName(name, "$BG") && Number(spec.widthPercent) > 0) {
+        frameW = Math.round((Number(spec.widthPercent) / 100) * canvas.width);
+        frameH =
+          Number(spec.heightPercent) > 0
+            ? Math.round((Number(spec.heightPercent) / 100) * canvas.height)
+            : Math.round((frameW * layerH) / layerW);
+      }
+      await window.openLayerToolForKv({
+        doc,
+        layerName: String(layer.name),
+        frameW: Math.max(1, frameW),
+        frameH: Math.max(1, frameH),
+        layerW,
+        layerH,
+        canvasW: canvas.width,
+        canvasH: canvas.height,
+        templateName: template.name || "",
+        variantName: variant.outputDocument || "",
+      });
     });
   }
   // Resize：把選的圖層換成上傳的檔案（放進真實素材）

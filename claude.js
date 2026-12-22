@@ -1887,7 +1887,7 @@
   $("btn-ai-insert-layout").addEventListener("click", () => {
     const layout = readLayoutJson();
     if (!layout) {
-      statusEl.textContent = "沒有開著的 PSD：請在「圖層製作」上傳，或在 Photoshop 打開一份 PSD";
+      statusEl.textContent = "沒有開著的 PSD：請在「圖層重製」上傳，或在 Photoshop 打開一份 PSD";
       return;
     }
     const promptBox = $("claude-prompt");

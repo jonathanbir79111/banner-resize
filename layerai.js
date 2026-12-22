@@ -139,7 +139,7 @@
     ai.writePref(modelPref(own.provider), picked);
     closeInlineModels();
     renderService();
-    log(`🔀 圖層製作的模型換成 ${picked}`);
+    log(`🔀 圖層重製的模型換成 ${picked}`);
   }
 
   function closeInlineModels() {
@@ -214,7 +214,7 @@
     try {
       const ai = shared();
       if (!ai || !ai.listModels || !ai.pickModel) {
-        modelStatus("❌ AI工具還沒載入（請 Unload → Load 外掛）");
+        modelStatus("❌ 新增尺寸版型還沒載入（請 Unload → Load 外掛）");
         return;
       }
       if (job) {
@@ -223,7 +223,7 @@
       }
       const apiKey = await ai.loadKey("gemini");
       if (!apiKey) {
-        modelStatus("❌ 還沒有 Gemini 的 API Key：請到「工具 → AI工具」輸入並儲存");
+        modelStatus("❌ 還沒有 Gemini 的 API Key：請到「AI面板 → 新增尺寸版型」輸入並儲存");
         return;
       }
       const models = await ai.listModels(apiKey);
@@ -255,7 +255,7 @@
     const ai = shared();
     const el = $("tool-ai-service");
     if (!ai) {
-      el.textContent = "AI工具還沒載入，無法送出";
+      el.textContent = "新增尺寸版型還沒載入，無法送出";
       return;
     }
     const s = ownSettings();
@@ -264,8 +264,8 @@
       (s.provider === "gemini" ? `／思考程度 ${THINKING_LABELS[s.thinkingLevel] || s.thinkingLevel}` : "");
     const key = await ai.loadKey(s.provider);
     $("tool-ai-key-status").textContent = key
-      ? `API Key：共用「AI工具」存的 ${s.label} Key（…${String(key).slice(-4)}）`
-      : `API Key：還沒有 ${s.label} 的 Key，請到「工具 → AI工具」輸入並儲存`;
+      ? `API Key：共用「新增尺寸版型」存的 ${s.label} Key（…${String(key).slice(-4)}）`
+      : `API Key：還沒有 ${s.label} 的 Key，請到「AI面板 → 新增尺寸版型」輸入並儲存`;
   }
 
   // ----- 預覽：原圖／示意圖（跟 AI工具 一樣；點縮圖放大）-----
@@ -295,7 +295,7 @@
     const ai = shared();
     const info = typeof window.getToolLayerAiInfo === "function" ? window.getToolLayerAiInfo() : null;
     if (!ai || !info) {
-      previewError = !ai ? "AI工具還沒載入" : "圖層製作還沒有圖檔";
+      previewError = !ai ? "新增尺寸版型還沒載入" : "圖層重製還沒有圖檔";
       showShot();
       return [];
     }
@@ -392,7 +392,7 @@
     const info = typeof window.getToolLayerAiInfo === "function" ? window.getToolLayerAiInfo() : null;
     const status = $("tool-ai-layers-status");
     if (!info) {
-      status.textContent = "圖層製作還沒有圖檔：請先上傳 PSD";
+      status.textContent = "圖層重製還沒有圖檔：請先上傳 PSD";
       return null;
     }
     const layout = info.layout;
@@ -453,7 +453,7 @@
   function buildPrompt() {
     const info = typeof window.getToolLayerAiInfo === "function" ? window.getToolLayerAiInfo() : null;
     if (!info) {
-      throw new Error("圖層製作還沒有圖檔：請先上傳 PSD");
+      throw new Error("圖層重製還沒有圖檔：請先上傳 PSD");
     }
     const layout = info.layout;
     // 新圖尺寸沒填（或跟目前圖檔一樣）＝微調模式：畫布不變，照「版面規則」修目前的版面；
@@ -705,14 +705,14 @@
     run.resultText = "";
     showView("log");
     if (!ai) {
-      log("❌ AI工具還沒載入，無法送出");
+      log("❌ 新增尺寸版型還沒載入，無法送出");
       return;
     }
     renderService();
     const settings = ownSettings();
     const apiKey = await ai.loadKey(settings.provider);
     if (!apiKey) {
-      log(`❌ 還沒有 ${settings.label} 的 API Key：請到「工具 → AI工具」輸入並儲存`);
+      log(`❌ 還沒有 ${settings.label} 的 API Key：請到「AI面板 → 新增尺寸版型」輸入並儲存`);
       return;
     }
     let prompt = text(promptBox).trim();
@@ -725,7 +725,7 @@
     const marker = prompt.match(/[【\[]\s*原本的版面\s*JSON\s*[】\]]/i);
     if (marker && !/[{[]/.test(prompt.slice(marker.index + marker[0].length))) {
       if (!info) {
-        log("❌ Prompt 需要版面 JSON，但圖層製作還沒有圖檔");
+        log("❌ Prompt 需要版面 JSON，但圖層重製還沒有圖檔");
         return;
       }
       prompt = `${prompt.slice(0, marker.index + marker[0].length)}\n${JSON.stringify(compactLayout(info.layout), null, 2)}`;
@@ -742,7 +742,7 @@
     }
     if (kinds.length) {
       if (!info) {
-        log("❌ 圖層製作還沒有圖檔，無法附上原圖／示意圖（可以取消勾選再送出）");
+        log("❌ 圖層重製還沒有圖檔，無法附上原圖／示意圖（可以取消勾選再送出）");
         return;
       }
       log(`🖼️ 重新擷取目前圖檔的${kinds.map((kind) => (kind === "wire" ? "示意圖" : "原圖")).join("和")}…`);
@@ -873,7 +873,7 @@
       layout.width = dw;
       layout.height = dh;
     }
-    log(`📥 匯入版面到圖層製作（${dw}x${dh}，${Object.keys(layout.elements || {}).length} 個圖層）…`);
+    log(`📥 匯入版面到圖層重製（${dw}x${dh}，${Object.keys(layout.elements || {}).length} 個圖層）…`);
     try {
       const done = await window.importToolLayoutJson(layout, { width: dw, height: dh });
       if (done) {
@@ -883,7 +883,7 @@
         dstW.value = "";
         dstH.value = "";
         log(
-          `✅ 已套用到圖層製作。原圖尺寸已更新成 ${dw}x${dh}、新圖尺寸清空：` +
+          `✅ 已套用到圖層重製。原圖尺寸已更新成 ${dw}x${dh}、新圖尺寸清空：` +
             "要繼續修，在「版面規則」寫要改什麼 → 確認Prompt設定 → 送出（不滿意也可以按「還原預設值」回到套用前）"
         );
         capturePreviews().catch(() => {});
@@ -895,7 +895,7 @@
 
   $("btn-tool-ai-import").addEventListener("click", () => {
     if (!shared()) {
-      log("❌ AI工具還沒載入");
+      log("❌ 新增尺寸版型還沒載入");
       return;
     }
     if (!run.resultText && !text(output).trim()) {

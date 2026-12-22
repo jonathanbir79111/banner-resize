@@ -59,15 +59,21 @@
 
   // ----- 選工具 -----
 
-  // 選單順序：0＝AI工具（claude.js）、1＝圖層製作
+  // 選單順序：0＝AI工具（claude.js）、1＝圖層製作、2＝將KV轉換Product（renametool.js）
   const TOOL_AI = 0;
   const TOOL_LAYER = 1;
+  const TOOL_RENAME = 2;
   let currentTool = TOOL_AI;
 
   function showTool(index) {
     currentTool = index;
-    $("tools-empty").style.display = index === TOOL_AI || index === TOOL_LAYER ? "none" : "";
+    $("tools-empty").style.display =
+      index === TOOL_AI || index === TOOL_LAYER || index === TOOL_RENAME ? "none" : "";
     $("tool-blackout").style.display = index === TOOL_LAYER ? "" : "none";
+    const renameView = $("tool-rename");
+    if (renameView) {
+      renameView.style.display = index === TOOL_RENAME ? "" : "none";
+    }
     const aiView = $("tool-claude");
     if (aiView) {
       aiView.style.display = index === TOOL_AI ? "" : "none";
@@ -462,6 +468,31 @@
     await doc.resizeCanvas(w, h, constants.AnchorPosition.TOPLEFT);
   }
 
+  // 圖層重製用的複本裡，目標圖層是智慧型物件（例如舊的「上傳圖層psd」把好幾個圖層包成一個）：
+  // 「轉換為圖層」拆回群組＋子圖層，才能一個一個調。只改複本；Photoshop 不支援或失敗就維持原樣
+  async function expandSmartObject(doc, name) {
+    const target = findLayerByName(doc, name);
+    if (!target || !isSmartObject(target)) {
+      return;
+    }
+    try {
+      await selectOnlyLayer(target);
+      await action.batchPlay(
+        [{ _obj: "placedLayerConvertToLayers", _options: { dialogOptions: "dontDisplay" } }],
+        { synchronousExecution: true },
+      );
+    } catch (_error) {
+      return;
+    }
+    // 轉出來的群組名稱跟原本一樣；萬一不一樣（或只有一層）就把轉出來的那層改回原名
+    if (!findLayerByName(doc, name)) {
+      const made = doc.activeLayers && doc.activeLayers[0];
+      if (made) {
+        made.name = name;
+      }
+    }
+  }
+
   // ----- Resize 上傳真實素材時 $Product 比例不符 → 按「確認」帶到這裡重新製作 -----
   // info：{ doc（真實素材複本）, layerName, frameW, frameH, layerW, layerH, canvasW, canvasH, templateName, variantName }
   // 真實素材複本再複製一份給圖層製作用（Resize 的真實素材不受影響）；$Product 是群組就列出裡面的子圖層
@@ -473,7 +504,7 @@
     setPickerIndex(toolPicker, TOOL_LAYER);
     showTool(TOOL_LAYER);
     if (view.busy) {
-      await app.showAlert("圖層製作正在處理中，請稍後再試");
+      await app.showAlert("圖層重製正在處理中，請稍後再試");
       return;
     }
     if (!info || !info.doc || !isDocumentOpen(info.doc)) {
@@ -492,6 +523,7 @@
           if (copy) {
             app.activeDocument = copy;
             await isolateLayer(copy, info.layerName);
+            await expandSmartObject(copy, info.layerName);
           }
           return copy;
         },
@@ -2662,10 +2694,10 @@
   // 給 layerai.js（圖層製作的 AI 重排）用
   window.importToolLayoutJson = async (data, preset) => {
     if (view.busy) {
-      throw new Error("圖層製作正在處理中，請稍後再試");
+      throw new Error("圖層重製正在處理中，請稍後再試");
     }
     if (!docOpen()) {
-      throw new Error("圖層製作還沒有圖檔：請先上傳 PSD");
+      throw new Error("圖層重製還沒有圖檔：請先上傳 PSD");
     }
     return importLayoutData(data, preset);
   };

@@ -1637,7 +1637,7 @@
       <div class="main-nav-btn" data-main-tab="prompt" style="display: none">
         Prompt模板
       </div>
-      <div class="main-nav-btn" data-main-tab="tools">工具</div>
+      <div class="main-nav-btn" data-main-tab="tools">AI面板</div>
     </div>
 
     <div class="field" id="main-view-resize">
@@ -1899,6 +1899,14 @@
                     title="把目前選的圖層（真實素材）蓋成黑色剪影；再按一次還原"
                   >
                     圖層調黑
+                  </button>
+                  <button
+                    type="button"
+                    class="small-btn"
+                    data-role="btn-ai-remake"
+                    title="把目前選的圖層（含裡面的子圖層）帶到「AI面板 → 圖層重製」，目標尺寸＝這個 layout 裡它的框"
+                  >
+                    AI圖層重製
                   </button>
                   <button
                     type="button"
@@ -3637,8 +3645,11 @@
           style="width: 100%"
         >
           <sp-menu slot="options">
-            <sp-menu-item value="claude" selected>AI工具</sp-menu-item>
-            <sp-menu-item value="blackout">AI圖層製作</sp-menu-item>
+            <sp-menu-item value="claude" selected>新增尺寸版型</sp-menu-item>
+            <sp-menu-item value="blackout">圖層重製</sp-menu-item>
+            <!-- 「更改psd圖層名稱」（$KV → $Product，renametool.js）先藏起來；要用時把這行的註解拿掉
+            <sp-menu-item value="rename">更改psd圖層名稱</sp-menu-item>
+            -->
           </sp-menu>
         </sp-picker>
       </div>
@@ -4014,7 +4025,7 @@
             </div>
             <div class="prompt-field">
               <span class="prompt-label"
-                >模型（只用在圖層製作，跟「AI工具」各選各的）</span
+                >模型（只用在圖層重製，跟「新增尺寸版型」各選各的）</span
               >
               <div class="real-material-row">
                 <input
@@ -4120,7 +4131,7 @@
                   type="button"
                   id="btn-tool-ai-capture"
                   class="small-btn"
-                  title="重新擷取圖層製作目前圖檔的原圖和示意圖"
+                  title="重新擷取圖層重製目前圖檔的原圖和示意圖"
                 >
                   讀取目前圖檔
                 </button>
@@ -4135,7 +4146,7 @@
                 id="btn-tool-ai-fill"
                 class="small-btn"
                 style="margin-left: auto"
-                title="帶入圖層製作目前圖檔的尺寸和圖層"
+                title="帶入圖層重製目前圖檔的尺寸和圖層"
               >
                 帶入目前 PSD 圖層
               </button>
@@ -4195,7 +4206,7 @@
             </div>
             <label
               class="prompt-unit"
-              title="送出時擷取圖層製作目前的畫面，跟 Prompt 一起送給 AI"
+              title="送出時擷取圖層重製目前的畫面，跟 Prompt 一起送給 AI"
             >
               <input type="checkbox" id="tool-ai-attach-photo" checked />
               附上原圖（送出時自動重新擷取）
@@ -4219,7 +4230,7 @@
             <div class="real-material-row">
               <label
                 class="prompt-unit"
-                title="AI 回傳裡有版面 JSON 時，自動套用到圖層製作（跟按「匯入版面.json」一樣）"
+                title="AI 回傳裡有版面 JSON 時，自動套用到圖層重製（跟按「匯入版面.json」一樣）"
               >
                 <input type="checkbox" id="tool-ai-auto-import" checked />
                 回傳後自動匯入版面.json
@@ -4228,7 +4239,7 @@
                 type="button"
                 id="btn-tool-ai-import"
                 class="small-btn"
-                title="把下面 AI 回傳的 JSON 套用到圖層製作"
+                title="把下面 AI 回傳的 JSON 套用到圖層重製"
               >
                 匯入回傳的版面
               </button>
@@ -4559,8 +4570,10 @@
             <input type="checkbox" id="ai-attach-wire" checked />
             附上示意圖（色塊＋圖層名稱，送出時自動重新產生）
           </label>
+          <!-- 先藏起來：外掛產生的 Prompt 已經有「【原本的版面 JSON】」（含尺寸、圖層名稱、位置），再勾會重複送 -->
           <label
             class="prompt-unit"
+            style="display: none"
             title="把目前工具 PSD（或作用中文件）的寬高與圖層名稱附在 prompt 後面"
           >
             <input type="checkbox" id="claude-attach-layers" /> 附上目前 PSD
@@ -4647,6 +4660,45 @@
           </dialog>
         </div>
       </div>
+
+      <!-- 更改psd圖層名稱（選單項目目前藏起來）：選多個 PSD → 圖層 $KV／$KV2／$KV_L 改成 $Product…，
+           圖層裡（含智慧型物件內容）只寫著「KV」的文字改成「Product」，存回原檔（renametool.js） -->
+      <div id="tool-rename" class="prompt-layout-fields" style="display: none">
+        <p class="prompt-hint" style="margin: 8px 0">
+          選擇要轉換的 PSD（可一次選很多個）→ 按「轉換」。<br />
+          ・圖層名稱：$KV → $Product、$KV2 → $Product2、$KV_L → $Product_L（大小寫不拘）<br />
+          ・圖層裡的字：內容只寫「KV」的文字改成「Product」（包含智慧型物件裡面的），字會縮放置中放回原本的色塊<br />
+          ・轉換完直接存回原檔（不會另外備份；需要的話請先自己複製一份）
+        </p>
+        <div class="real-material-row tool-file-row">
+          <button type="button" id="btn-rename-pick" class="small-btn">
+            選擇 PSD（可多選）
+          </button>
+          <button type="button" id="btn-rename-clear" class="small-btn">
+            清除清單
+          </button>
+          <span id="rename-count" class="real-material-label"></span>
+        </div>
+        <div
+          id="rename-list"
+          class="prompt-textarea"
+          style="min-height: 80px; max-height: 220px; overflow-y: auto; padding: 6px; white-space: normal"
+        ></div>
+        <sp-button
+          id="btn-rename-run"
+          variant="cta"
+          style="width: 100%; margin: 10px 0"
+          >轉換</sp-button
+        >
+        <span class="prompt-label">轉換記錄：</span>
+        <textarea
+          id="rename-log"
+          class="prompt-textarea"
+          rows="10"
+          readonly
+          style="height: 200px; min-height: 200px"
+        ></textarea>
+      </div>
     </div>
     <dialog id="json-editor-dialog">
       <div class="dialog-body manager-body json-editor-body">
@@ -4699,5 +4751,6 @@
     <script src="tools.js"></script>
     <script src="claude.js"></script>
     <script src="layerai.js"></script>
+    <script src="renametool.js"></script>
   </body>
 </html>
