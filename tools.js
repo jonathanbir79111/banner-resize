@@ -80,7 +80,7 @@
     }
   }
 
-  // AI工具出現在畫面上（「工具」分頁正在顯示）時通知 claude.js：第一次會自動讀取目前 PSD
+  // AI工具出現在畫面上（「工具」分頁正在顯示）時通知 claude.js（只顯示提示，不自動讀取）
   function notifyAiToolShown() {
     const tab = $("main-view-tools");
     if (tab && tab.style.display === "none") {
@@ -99,7 +99,7 @@
   // 預選「AI工具」
   setPickerIndex(toolPicker, TOOL_AI);
   showTool(TOOL_AI);
-  // 切到「工具」分頁時：圖層製作的預覽區才有寬度，重畫一次；AI工具第一次進來自動讀取目前 PSD
+  // 切到「工具」分頁時：圖層製作的預覽區才有寬度，重畫一次；AI工具只提示按「讀取目前 PSD」
   document.querySelectorAll('[data-main-tab="tools"]').forEach((button) => {
     button.addEventListener("click", () =>
       setTimeout(() => {

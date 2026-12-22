@@ -1633,7 +1633,10 @@
       <div class="main-nav-btn is-active" data-main-tab="resize">
         Resize面板
       </div>
-      <div class="main-nav-btn" data-main-tab="prompt">Prompt模板</div>
+      <!-- Prompt模板 分頁先隱藏（功能還在：工具「新增Prompt模板」、Excel 比對「新增到Prompt模板」仍會跳過去）；要恢復就拿掉 style -->
+      <div class="main-nav-btn" data-main-tab="prompt" style="display: none">
+        Prompt模板
+      </div>
       <div class="main-nav-btn" data-main-tab="tools">工具</div>
     </div>
 
@@ -1715,7 +1718,11 @@
         <!-- 真實素材的 $KV 比例跟目前 layout 的 $KV 框差太多：問要不要到「圖層製作」重新做 -->
         <dialog id="kv-ratio-dialog">
           <div class="dialog-body" style="min-width: 360px; max-width: 460px">
-            <p id="kv-ratio-text" class="dialog-text" style="white-space: pre-wrap"></p>
+            <p
+              id="kv-ratio-text"
+              class="dialog-text"
+              style="white-space: pre-wrap"
+            ></p>
             <div class="settings-row">
               <sp-button id="btn-kv-ratio-cancel" variant="secondary"
                 >取消</sp-button
@@ -3631,7 +3638,7 @@
         >
           <sp-menu slot="options">
             <sp-menu-item value="claude" selected>AI工具</sp-menu-item>
-            <sp-menu-item value="blackout">圖層製作</sp-menu-item>
+            <sp-menu-item value="blackout">AI圖層製作</sp-menu-item>
           </sp-menu>
         </sp-picker>
       </div>
@@ -3990,26 +3997,56 @@
           <div id="tool-layer-ai" class="prompt-layout-fields">
             <div class="prompt-field">
               <span class="prompt-label">AI 服務</span>
-              <sp-picker id="tool-ai-provider" size="m" label="請選擇 AI 服務" style="width: 100%">
+              <sp-picker
+                id="tool-ai-provider"
+                size="m"
+                label="請選擇 AI 服務"
+                style="width: 100%"
+              >
                 <sp-menu slot="options">
-                  <sp-menu-item value="gemini" selected>Google Gemini（有免費方案）</sp-menu-item>
+                  <sp-menu-item value="gemini" selected
+                    >Google Gemini（有免費方案）</sp-menu-item
+                  >
                   <sp-menu-item value="claude">Anthropic Claude</sp-menu-item>
                 </sp-menu>
               </sp-picker>
               <span id="tool-ai-key-status" class="prompt-unit"></span>
             </div>
             <div class="prompt-field">
-              <span class="prompt-label">模型（只用在圖層製作，跟「AI工具」各選各的）</span>
+              <span class="prompt-label"
+                >模型（只用在圖層製作，跟「AI工具」各選各的）</span
+              >
               <div class="real-material-row">
-                <input id="tool-ai-model" class="prompt-input" style="flex: 1" value="gemini-3.8-flash" />
-                <button type="button" id="btn-tool-ai-list-models" class="small-btn">列出可用模型</button>
+                <input
+                  id="tool-ai-model"
+                  class="prompt-input"
+                  style="flex: 1"
+                  value="gemini-3.8-flash"
+                />
+                <button
+                  type="button"
+                  id="btn-tool-ai-list-models"
+                  class="small-btn"
+                >
+                  列出可用模型
+                </button>
               </div>
             </div>
             <div class="prompt-field" id="tool-ai-thinking-field">
-              <span class="prompt-label">思考程度（Gemini 3 以後的模型；越低越快，但排版可能比較粗）</span>
-              <sp-picker id="tool-ai-thinking" size="m" label="思考程度" style="width: 100%">
+              <span class="prompt-label"
+                >思考程度（Gemini 3
+                以後的模型；越低越快，但排版可能比較粗）</span
+              >
+              <sp-picker
+                id="tool-ai-thinking"
+                size="m"
+                label="思考程度"
+                style="width: 100%"
+              >
                 <sp-menu slot="options">
-                  <sp-menu-item value="LOW" selected>低（快，建議先用這個）</sp-menu-item>
+                  <sp-menu-item value="LOW" selected
+                    >低（快，建議先用這個）</sp-menu-item
+                  >
                   <sp-menu-item value="MEDIUM">中</sp-menu-item>
                   <sp-menu-item value="HIGH">高（最慢）</sp-menu-item>
                   <sp-menu-item value="">模型預設</sp-menu-item>
@@ -4020,85 +4057,211 @@
             <span class="prompt-label">AI 重排圖層</span>
             <span id="tool-ai-service" class="prompt-unit"></span>
             <div class="ai-setup">
-            <div class="ai-setup-main">
-            <span class="prompt-label">原圖尺寸</span>
-            <div class="ai-row">
-              <span class="prompt-unit">寬</span>
-              <input id="tool-ai-src-w" class="prompt-input prompt-input-size" type="number" min="1" />
-              <span class="prompt-unit">px　高</span>
-              <input id="tool-ai-src-h" class="prompt-input prompt-input-size" type="number" min="1" />
-              <span class="prompt-unit">px</span>
-            </div>
-            <span class="prompt-label">新圖尺寸</span>
-            <div class="ai-row">
-              <span class="prompt-unit">寬</span>
-              <input id="tool-ai-dst-w" class="prompt-input prompt-input-size" type="number" min="1" />
-              <span class="prompt-unit">px　高</span>
-              <input id="tool-ai-dst-h" class="prompt-input prompt-input-size" type="number" min="1" />
-              <span class="prompt-unit">px</span>
-            </div>
-            </div>
-            <div class="ai-preview-box">
-              <sp-picker id="tool-ai-preview-kind" size="s" label="預覽" style="width: 110px">
-                <sp-menu slot="options">
-                  <sp-menu-item value="photo" selected>原圖</sp-menu-item>
-                  <sp-menu-item value="wire">示意圖</sp-menu-item>
-                </sp-menu>
-              </sp-picker>
-              <img id="tool-ai-preview-img" class="ai-preview-img" style="display: none" title="點一下放大" />
-              <span id="tool-ai-preview-info" class="prompt-unit">還沒讀取</span>
-              <button type="button" id="btn-tool-ai-capture" class="small-btn" title="重新擷取圖層製作目前圖檔的原圖和示意圖">
-                讀取目前圖檔
-              </button>
-            </div>
+              <div class="ai-setup-main">
+                <span class="prompt-label">原圖尺寸</span>
+                <div class="ai-row">
+                  <span class="prompt-unit">寬</span>
+                  <input
+                    id="tool-ai-src-w"
+                    class="prompt-input prompt-input-size"
+                    type="number"
+                    min="1"
+                  />
+                  <span class="prompt-unit">px　高</span>
+                  <input
+                    id="tool-ai-src-h"
+                    class="prompt-input prompt-input-size"
+                    type="number"
+                    min="1"
+                  />
+                  <span class="prompt-unit">px</span>
+                </div>
+                <span class="prompt-label">新圖尺寸</span>
+                <div class="ai-row">
+                  <span class="prompt-unit">寬</span>
+                  <input
+                    id="tool-ai-dst-w"
+                    class="prompt-input prompt-input-size"
+                    type="number"
+                    min="1"
+                  />
+                  <span class="prompt-unit">px　高</span>
+                  <input
+                    id="tool-ai-dst-h"
+                    class="prompt-input prompt-input-size"
+                    type="number"
+                    min="1"
+                  />
+                  <span class="prompt-unit">px</span>
+                </div>
+              </div>
+              <div class="ai-preview-box">
+                <sp-picker
+                  id="tool-ai-preview-kind"
+                  size="s"
+                  label="預覽"
+                  style="width: 110px"
+                >
+                  <sp-menu slot="options">
+                    <sp-menu-item value="photo" selected>原圖</sp-menu-item>
+                    <sp-menu-item value="wire">示意圖</sp-menu-item>
+                  </sp-menu>
+                </sp-picker>
+                <img
+                  id="tool-ai-preview-img"
+                  class="ai-preview-img"
+                  style="display: none"
+                  title="點一下放大"
+                />
+                <span id="tool-ai-preview-info" class="prompt-unit"
+                  >還沒讀取</span
+                >
+                <button
+                  type="button"
+                  id="btn-tool-ai-capture"
+                  class="small-btn"
+                  title="重新擷取圖層製作目前圖檔的原圖和示意圖"
+                >
+                  讀取目前圖檔
+                </button>
+              </div>
             </div>
             <div class="ai-row" style="margin-top: 6px">
-              <span class="prompt-label">【圖層說明】每行一個圖層，冒號後面寫它是什麼（可留空）</span>
-              <button type="button" id="btn-tool-ai-fill" class="small-btn" style="margin-left: auto" title="帶入圖層製作目前圖檔的尺寸和圖層">
+              <span class="prompt-label"
+                >【圖層說明】每行一個圖層，冒號後面寫它是什麼（可留空）</span
+              >
+              <button
+                type="button"
+                id="btn-tool-ai-fill"
+                class="small-btn"
+                style="margin-left: auto"
+                title="帶入圖層製作目前圖檔的尺寸和圖層"
+              >
                 帶入目前 PSD 圖層
               </button>
             </div>
-            <textarea id="tool-ai-layers" class="prompt-textarea" rows="5" style="height: 110px; min-height: 110px"></textarea>
-            <div class="ai-resizer" data-resize-target="tool-ai-layers" title="上下拖拉調整高度；按兩下切換大／小">═══ 拖拉調整高度 ═══</div>
-            <span id="tool-ai-layers-status" class="prompt-unit"></span>
-            <span class="prompt-label">【版面規則】想怎麼排（可留空，留空就讓 AI 自行規劃）</span>
-            <textarea id="tool-ai-rules" class="prompt-textarea" rows="6" style="height: 130px; min-height: 130px" placeholder="例：買、贈兩行改成上下排；日期放在框的上緣中間"></textarea>
-            <div class="ai-resizer" data-resize-target="tool-ai-rules" title="上下拖拉調整高度；按兩下切換大／小">═══ 拖拉調整高度 ═══</div>
-            <div class="settings-row" style="margin-top: 6px">
-              <sp-button id="btn-tool-ai-build" variant="secondary">確認Prompt設定</sp-button>
+            <textarea
+              id="tool-ai-layers"
+              class="prompt-textarea"
+              rows="5"
+              style="height: 110px; min-height: 110px"
+            ></textarea>
+            <div
+              class="ai-resizer"
+              data-resize-target="tool-ai-layers"
+              title="上下拖拉調整高度；按兩下切換大／小"
+            >
+              ═══ 拖拉調整高度 ═══
             </div>
-            <span class="prompt-label">Prompt（按「確認Prompt設定」產生，可以直接修改）</span>
-            <textarea id="tool-ai-prompt" class="prompt-textarea" rows="6" style="height: 130px; min-height: 130px" placeholder="請輸入送給AI的prompt"></textarea>
-            <div class="ai-resizer" data-resize-target="tool-ai-prompt" title="上下拖拉調整高度；按兩下切換大／小">═══ 拖拉調整高度 ═══</div>
-            <label class="prompt-unit" title="送出時擷取圖層製作目前的畫面，跟 Prompt 一起送給 AI">
-              <input type="checkbox" id="tool-ai-attach-photo" checked /> 附上原圖（送出時自動重新擷取）
+            <span id="tool-ai-layers-status" class="prompt-unit"></span>
+            <span class="prompt-label"
+              >【版面規則】想怎麼排（可留空，留空就讓 AI 自行規劃）</span
+            >
+            <textarea
+              id="tool-ai-rules"
+              class="prompt-textarea"
+              rows="6"
+              style="height: 130px; min-height: 130px"
+              placeholder="例：買、贈兩行改成上下排；日期放在框的上緣中間"
+            ></textarea>
+            <div
+              class="ai-resizer"
+              data-resize-target="tool-ai-rules"
+              title="上下拖拉調整高度；按兩下切換大／小"
+            >
+              ═══ 拖拉調整高度 ═══
+            </div>
+            <div class="settings-row" style="margin-top: 6px">
+              <sp-button id="btn-tool-ai-build" variant="secondary"
+                >確認Prompt設定</sp-button
+              >
+            </div>
+            <span class="prompt-label"
+              >Prompt（按「確認Prompt設定」產生，可以直接修改）</span
+            >
+            <textarea
+              id="tool-ai-prompt"
+              class="prompt-textarea"
+              rows="6"
+              style="height: 130px; min-height: 130px"
+              placeholder="請輸入送給AI的prompt"
+            ></textarea>
+            <div
+              class="ai-resizer"
+              data-resize-target="tool-ai-prompt"
+              title="上下拖拉調整高度；按兩下切換大／小"
+            >
+              ═══ 拖拉調整高度 ═══
+            </div>
+            <label
+              class="prompt-unit"
+              title="送出時擷取圖層製作目前的畫面，跟 Prompt 一起送給 AI"
+            >
+              <input type="checkbox" id="tool-ai-attach-photo" checked />
+              附上原圖（送出時自動重新擷取）
             </label>
-            <label class="prompt-unit" title="送出時依目前圖層位置畫一張色塊＋名稱的示意圖，讓 AI 對得起圖層名稱和畫面">
-              <input type="checkbox" id="tool-ai-attach-wire" checked /> 附上示意圖（色塊＋圖層名稱，送出時自動重新產生）
+            <label
+              class="prompt-unit"
+              title="送出時依目前圖層位置畫一張色塊＋名稱的示意圖，讓 AI 對得起圖層名稱和畫面"
+            >
+              <input type="checkbox" id="tool-ai-attach-wire" checked />
+              附上示意圖（色塊＋圖層名稱，送出時自動重新產生）
             </label>
             <div class="settings-row">
               <sp-button id="btn-tool-ai-send" variant="cta">送出</sp-button>
-              <sp-button id="btn-tool-ai-cancel" variant="secondary" style="display: none">取消</sp-button>
+              <sp-button
+                id="btn-tool-ai-cancel"
+                variant="secondary"
+                style="display: none"
+                >取消</sp-button
+              >
             </div>
             <div class="real-material-row">
-              <label class="prompt-unit" title="AI 回傳裡有版面 JSON 時，自動套用到圖層製作（跟按「匯入版面.json」一樣）">
-                <input type="checkbox" id="tool-ai-auto-import" checked /> 回傳後自動匯入版面.json
+              <label
+                class="prompt-unit"
+                title="AI 回傳裡有版面 JSON 時，自動套用到圖層製作（跟按「匯入版面.json」一樣）"
+              >
+                <input type="checkbox" id="tool-ai-auto-import" checked />
+                回傳後自動匯入版面.json
               </label>
-              <button type="button" id="btn-tool-ai-import" class="small-btn" title="把下面 AI 回傳的 JSON 套用到圖層製作">
+              <button
+                type="button"
+                id="btn-tool-ai-import"
+                class="small-btn"
+                title="把下面 AI 回傳的 JSON 套用到圖層製作"
+              >
                 匯入回傳的版面
               </button>
-              <button type="button" id="btn-tool-ai-toggle" class="small-btn" title="切換：AI 回傳的內容／過程記錄">
+              <button
+                type="button"
+                id="btn-tool-ai-toggle"
+                class="small-btn"
+                title="切換：AI 回傳的內容／過程記錄"
+              >
                 看思考過程
               </button>
             </div>
             <span class="prompt-label">AI回傳內容：</span>
-            <textarea id="tool-ai-output" class="prompt-textarea" rows="10" style="height: 200px; min-height: 200px"></textarea>
-            <div class="ai-resizer" data-resize-target="tool-ai-output" title="上下拖拉調整高度；按兩下切換大／小">═══ 拖拉調整高度 ═══</div>
+            <textarea
+              id="tool-ai-output"
+              class="prompt-textarea"
+              rows="10"
+              style="height: 200px; min-height: 200px"
+            ></textarea>
+            <div
+              class="ai-resizer"
+              data-resize-target="tool-ai-output"
+              title="上下拖拉調整高度；按兩下切換大／小"
+            >
+              ═══ 拖拉調整高度 ═══
+            </div>
             <dialog id="tool-ai-preview-dialog">
               <div class="dialog-body ai-preview-dialog-body">
                 <img id="tool-ai-preview-large" class="ai-preview-large" />
                 <div class="settings-row">
-                  <sp-button id="btn-tool-ai-preview-close" variant="secondary">關閉</sp-button>
+                  <sp-button id="btn-tool-ai-preview-close" variant="secondary"
+                    >關閉</sp-button
+                  >
                 </div>
               </div>
             </dialog>
@@ -4132,34 +4295,75 @@
       <div id="tool-claude" class="prompt-layout-fields" style="display: none">
         <div class="prompt-field">
           <span class="prompt-label">AI 服務</span>
-          <sp-picker id="ai-provider" size="m" label="請選擇 AI 服務" style="width: 100%">
+          <sp-picker
+            id="ai-provider"
+            size="m"
+            label="請選擇 AI 服務"
+            style="width: 100%"
+          >
             <sp-menu slot="options">
-              <sp-menu-item value="gemini" selected>Google Gemini（有免費方案）</sp-menu-item>
+              <sp-menu-item value="gemini" selected
+                >Google Gemini（有免費方案）</sp-menu-item
+              >
               <sp-menu-item value="claude">Anthropic Claude</sp-menu-item>
             </sp-menu>
           </sp-picker>
         </div>
         <div class="prompt-field">
-          <span class="prompt-label">API Key（只存在這台電腦的 UXP 安全儲存區，不會寫進程式碼；每個服務各存一把）</span>
+          <span class="prompt-label"
+            >API Key（只存在這台電腦的 UXP
+            安全儲存區，不會寫進程式碼；每個服務各存一把）</span
+          >
           <div class="real-material-row">
-            <input id="claude-api-key" class="prompt-input" type="password" style="flex: 1" placeholder="貼上 API Key" />
-            <button type="button" id="btn-claude-save-key" class="small-btn">儲存 Key</button>
-            <button type="button" id="btn-claude-clear-key" class="small-btn">清除</button>
+            <input
+              id="claude-api-key"
+              class="prompt-input"
+              type="password"
+              style="flex: 1"
+              placeholder="貼上 API Key"
+            />
+            <button type="button" id="btn-claude-save-key" class="small-btn">
+              儲存 Key
+            </button>
+            <button type="button" id="btn-claude-clear-key" class="small-btn">
+              清除
+            </button>
           </div>
           <span id="claude-key-status" class="prompt-unit"></span>
         </div>
         <div class="prompt-field">
           <span class="prompt-label">模型</span>
           <div class="real-material-row">
-            <input id="claude-model" class="prompt-input" style="flex: 1" value="gemini-3.8-flash" />
-            <button type="button" id="btn-ai-list-models" class="small-btn" title="列出這把 Key 能用的模型（顯示在下面的回傳框）">列出可用模型</button>
+            <input
+              id="claude-model"
+              class="prompt-input"
+              style="flex: 1"
+              value="gemini-3.8-flash"
+            />
+            <button
+              type="button"
+              id="btn-ai-list-models"
+              class="small-btn"
+              title="列出這把 Key 能用的模型（顯示在下面的回傳框）"
+            >
+              列出可用模型
+            </button>
           </div>
         </div>
         <div class="prompt-field" id="ai-thinking-field">
-          <span class="prompt-label">思考程度（Gemini 3 以後的模型；越低越快，但排版可能比較粗）</span>
-          <sp-picker id="ai-thinking" size="m" label="思考程度" style="width: 100%">
+          <span class="prompt-label"
+            >思考程度（Gemini 3 以後的模型；越低越快，但排版可能比較粗）</span
+          >
+          <sp-picker
+            id="ai-thinking"
+            size="m"
+            label="思考程度"
+            style="width: 100%"
+          >
             <sp-menu slot="options">
-              <sp-menu-item value="LOW" selected>低（快，建議先用這個）</sp-menu-item>
+              <sp-menu-item value="LOW" selected
+                >低（快，建議先用這個）</sp-menu-item
+              >
               <sp-menu-item value="MEDIUM">中</sp-menu-item>
               <sp-menu-item value="HIGH">高（最慢）</sp-menu-item>
               <sp-menu-item value="">模型預設</sp-menu-item>
@@ -4172,10 +4376,31 @@
             <div class="ai-setup-main">
               <div class="ai-row">
                 <span class="prompt-unit ai-row-label">尺寸數量</span>
-                <input id="ai-size-count" class="prompt-input prompt-input-size" type="number" min="1" max="10" value="1" />
+                <input
+                  id="ai-size-count"
+                  class="prompt-input prompt-input-size"
+                  type="number"
+                  min="1"
+                  max="10"
+                  value="1"
+                />
                 <div class="stepper">
-                  <button type="button" data-ai-step="ai-size-count" data-dir="1" title="加 1">▲</button>
-                  <button type="button" data-ai-step="ai-size-count" data-dir="-1" title="減 1">▼</button>
+                  <button
+                    type="button"
+                    data-ai-step="ai-size-count"
+                    data-dir="1"
+                    title="加 1"
+                  >
+                    ▲
+                  </button>
+                  <button
+                    type="button"
+                    data-ai-step="ai-size-count"
+                    data-dir="-1"
+                    title="減 1"
+                  >
+                    ▼
+                  </button>
                 </div>
                 <span class="prompt-unit">組（要新增幾個尺寸模組）</span>
               </div>
@@ -4183,92 +4408,230 @@
               <div id="ai-size-rows" class="ai-size-rows"></div>
               <div class="ai-row">
                 <span class="prompt-unit ai-row-label">layout 數量</span>
-                <input id="ai-layout-count" class="prompt-input prompt-input-size" type="number" min="1" max="20" value="1" />
+                <input
+                  id="ai-layout-count"
+                  class="prompt-input prompt-input-size"
+                  type="number"
+                  min="1"
+                  max="20"
+                  value="1"
+                />
                 <div class="stepper">
-                  <button type="button" data-ai-step="ai-layout-count" data-dir="1" title="加 1">▲</button>
-                  <button type="button" data-ai-step="ai-layout-count" data-dir="-1" title="減 1">▼</button>
+                  <button
+                    type="button"
+                    data-ai-step="ai-layout-count"
+                    data-dir="1"
+                    title="加 1"
+                  >
+                    ▲
+                  </button>
+                  <button
+                    type="button"
+                    data-ai-step="ai-layout-count"
+                    data-dir="-1"
+                    title="減 1"
+                  >
+                    ▼
+                  </button>
                 </div>
-                <span class="prompt-unit">組（每個尺寸各產出幾種不同排法）</span>
+                <span class="prompt-unit"
+                  >組（每個尺寸各產出幾種不同排法）</span
+                >
               </div>
             </div>
             <div class="ai-preview-box">
-              <sp-picker id="ai-preview-kind" size="s" label="預覽" style="width: 110px">
+              <sp-picker
+                id="ai-preview-kind"
+                size="s"
+                label="預覽"
+                style="width: 110px"
+              >
                 <sp-menu slot="options">
                   <sp-menu-item value="photo" selected>原圖</sp-menu-item>
                   <sp-menu-item value="wire">示意圖</sp-menu-item>
                 </sp-menu>
               </sp-picker>
-              <img id="ai-preview-img" class="ai-preview-img" style="display: none" title="點一下放大" />
-              <span id="ai-preview-info" class="prompt-unit">Demo 圖尺寸：還沒讀取</span>
-              <button type="button" id="btn-ai-capture-preview" class="small-btn" title="讀 Photoshop 目前開著的 PSD：預覽圖、示意圖、尺寸、$ 圖層">
+              <img
+                id="ai-preview-img"
+                class="ai-preview-img"
+                style="display: none"
+                title="點一下放大"
+              />
+              <span id="ai-preview-info" class="prompt-unit"
+                >Demo 圖尺寸：還沒讀取</span
+              >
+              <button
+                type="button"
+                id="btn-ai-capture-preview"
+                class="small-btn"
+                title="讀 Photoshop 目前開著的 PSD：預覽圖、示意圖、尺寸、$ 圖層"
+              >
                 讀取目前 PSD
               </button>
             </div>
           </div>
-          <span class="prompt-label">請勾選預設圖層（自動帶入目前 PSD 的 $ 圖層；沒勾的不會出現在新版面）：</span>
+          <span class="prompt-label"
+            >請勾選預設圖層（自動帶入目前 PSD 的 $
+            圖層；沒勾的不會出現在新版面）：</span
+          >
           <div id="ai-layer-checks" class="ai-layer-checks">
             <span class="prompt-unit">（按「讀取目前 PSD」帶入）</span>
           </div>
-          <span class="prompt-label">圖層說明（每行一個圖層；寫它是什麼、排版要注意什麼，不寫就留空）</span>
-          <textarea id="ai-layer-desc" class="prompt-textarea" rows="5" style="height: 110px; min-height: 110px"></textarea>
-          <div class="ai-resizer" data-resize-target="ai-layer-desc" title="上下拖拉調整高度；按兩下切換大／小">═══ 拖拉調整高度 ═══</div>
+          <span class="prompt-label"
+            >圖層說明（每行一個圖層；寫它是什麼、排版要注意什麼，不寫就留空）</span
+          >
+          <textarea
+            id="ai-layer-desc"
+            class="prompt-textarea"
+            rows="5"
+            style="height: 110px; min-height: 110px"
+          ></textarea>
+          <div
+            class="ai-resizer"
+            data-resize-target="ai-layer-desc"
+            title="上下拖拉調整高度；按兩下切換大／小"
+          >
+            ═══ 拖拉調整高度 ═══
+          </div>
           <div class="prompt-field" style="margin-top: 6px">
             <span class="prompt-label">Prompt 寫法</span>
-            <sp-picker id="ai-prompt-style" size="m" label="Prompt 寫法" style="width: 100%">
+            <sp-picker
+              id="ai-prompt-style"
+              size="m"
+              label="Prompt 寫法"
+              style="width: 100%"
+            >
               <sp-menu slot="options">
-                <sp-menu-item value="guided" selected>AI 自行規劃（給原則和限制，排法由 AI 判斷，建議）</sp-menu-item>
-                <sp-menu-item value="detailed">詳細規則（照外掛的結構清單排每一組）</sp-menu-item>
+                <sp-menu-item value="guided" selected
+                  >AI 自行規劃（給原則和限制，排法由 AI
+                  判斷，建議）</sp-menu-item
+                >
+                <sp-menu-item value="detailed"
+                  >詳細規則（照外掛的結構清單排每一組）</sp-menu-item
+                >
               </sp-menu>
             </sp-picker>
           </div>
           <div class="settings-row" style="margin-top: 6px">
-            <sp-button id="btn-ai-build-prompt" variant="secondary">確認prompt設定</sp-button>
+            <sp-button id="btn-ai-build-prompt" variant="secondary"
+              >確認prompt設定</sp-button
+            >
           </div>
           <div class="ai-row" style="margin-top: 8px">
-            <span class="prompt-label">Prompt（按「確認prompt設定」產生公版，可以直接修改）</span>
-            <button type="button" id="btn-ai-insert-layout" class="small-btn" style="margin-left: auto" title="讀 Photoshop 目前開著的 PSD 的版面.json，放到 Prompt 的【原本的版面 JSON】下面">
+            <span class="prompt-label"
+              >Prompt（按「確認prompt設定」產生公版，可以直接修改）</span
+            >
+            <button
+              type="button"
+              id="btn-ai-insert-layout"
+              class="small-btn"
+              style="margin-left: auto"
+              title="讀 Photoshop 目前開著的 PSD 的版面.json，放到 Prompt 的【原本的版面 JSON】下面"
+            >
               帶入目前 PSD 版面.json
             </button>
           </div>
-          <textarea id="claude-prompt" class="prompt-textarea" rows="6" style="height: 130px; min-height: 130px" placeholder="請輸入送給AI的prompt"></textarea>
-          <div class="ai-resizer" data-resize-target="claude-prompt" title="上下拖拉調整高度；按兩下切換大／小">═══ 拖拉調整高度 ═══</div>
-          <label class="prompt-unit" title="送出時重新擷取目前 PSD 的畫面，跟 Prompt 一起送給 AI（AI 才看得到實際的構圖）">
-            <input type="checkbox" id="ai-attach-preview" checked /> 附上目前 PSD 的預覽圖（送出時自動重新擷取）
+          <textarea
+            id="claude-prompt"
+            class="prompt-textarea"
+            rows="6"
+            style="height: 130px; min-height: 130px"
+            placeholder="請輸入送給AI的prompt"
+          ></textarea>
+          <div
+            class="ai-resizer"
+            data-resize-target="claude-prompt"
+            title="上下拖拉調整高度；按兩下切換大／小"
+          >
+            ═══ 拖拉調整高度 ═══
+          </div>
+          <label
+            class="prompt-unit"
+            title="送出時重新擷取目前 PSD 的畫面，跟 Prompt 一起送給 AI（AI 才看得到實際的構圖）"
+          >
+            <input type="checkbox" id="ai-attach-preview" checked /> 附上目前
+            PSD 的預覽圖（送出時自動重新擷取）
           </label>
-          <label class="prompt-unit" title="送出時依目前 PSD 的圖層位置畫一張色塊＋名稱的示意圖，讓 AI 對得起圖層名稱和畫面">
-            <input type="checkbox" id="ai-attach-wire" checked /> 附上示意圖（色塊＋圖層名稱，送出時自動重新產生）
+          <label
+            class="prompt-unit"
+            title="送出時依目前 PSD 的圖層位置畫一張色塊＋名稱的示意圖，讓 AI 對得起圖層名稱和畫面"
+          >
+            <input type="checkbox" id="ai-attach-wire" checked />
+            附上示意圖（色塊＋圖層名稱，送出時自動重新產生）
           </label>
-          <label class="prompt-unit" title="把目前工具 PSD（或作用中文件）的寬高與圖層名稱附在 prompt 後面">
-            <input type="checkbox" id="claude-attach-layers" /> 附上目前 PSD 的尺寸＋圖層名稱
+          <label
+            class="prompt-unit"
+            title="把目前工具 PSD（或作用中文件）的寬高與圖層名稱附在 prompt 後面"
+          >
+            <input type="checkbox" id="claude-attach-layers" /> 附上目前 PSD
+            的尺寸＋圖層名稱
           </label>
         </div>
         <div class="settings-row">
           <sp-button id="btn-claude-send" variant="cta">送出</sp-button>
-          <sp-button id="btn-ai-cancel" variant="secondary" style="display: none">取消</sp-button>
+          <sp-button
+            id="btn-ai-cancel"
+            variant="secondary"
+            style="display: none"
+            >取消</sp-button
+          >
         </div>
         <span id="claude-status" class="prompt-unit"></span>
         <div class="prompt-field">
           <div class="real-material-row">
-            <label class="prompt-unit" title="AI 回傳裡有 JSON 時，自動跳到 Resize 面板新增成模組">
-              <input type="checkbox" id="ai-auto-import" /> 回傳後自動匯入 Resize 面板
+            <label
+              class="prompt-unit"
+              title="AI 回傳裡有 JSON 時，自動跳到 Resize 面板新增成模組"
+            >
+              <input type="checkbox" id="ai-auto-import" /> 回傳後自動匯入
+              Resize 面板
             </label>
-            <button type="button" id="btn-ai-import-resize" class="small-btn" title="把下面 AI 回傳的 JSON 新增成 Resize 模組（版面.json 格式或模組格式都可以）">
+            <button
+              type="button"
+              id="btn-ai-import-resize"
+              class="small-btn"
+              title="把下面 AI 回傳的 JSON 新增成 Resize 模組（版面.json 格式或模組格式都可以）"
+            >
               匯入到 Resize 面板
             </button>
-            <button type="button" id="btn-ai-toggle-log" class="small-btn" title="切換：AI 回傳的內容／送出後的過程記錄（思考摘要）">
+            <button
+              type="button"
+              id="btn-ai-toggle-log"
+              class="small-btn"
+              title="切換：AI 回傳的內容／送出後的過程記錄（思考摘要）"
+            >
               看思考過程
             </button>
           </div>
           <span class="prompt-label">AI回傳內容：</span>
-          <textarea id="claude-output" class="prompt-textarea" rows="12" style="height: 240px; min-height: 240px" readonly></textarea>
-          <div class="ai-resizer" data-resize-target="claude-output" title="上下拖拉調整高度；按兩下切換大／小">═══ 拖拉調整高度 ═══</div>
+          <textarea
+            id="claude-output"
+            class="prompt-textarea"
+            rows="12"
+            style="height: 240px; min-height: 240px"
+            readonly
+          ></textarea>
+          <div
+            class="ai-resizer"
+            data-resize-target="claude-output"
+            title="上下拖拉調整高度；按兩下切換大／小"
+          >
+            ═══ 拖拉調整高度 ═══
+          </div>
           <dialog id="ai-models-dialog">
             <div class="dialog-body ai-models-body">
-              <input id="ai-models-filter" class="prompt-input" type="text" placeholder="搜尋（例如 flash、pro、lite）" />
+              <input
+                id="ai-models-filter"
+                class="prompt-input"
+                type="text"
+                placeholder="搜尋（例如 flash、pro、lite）"
+              />
               <span id="ai-models-count" class="prompt-unit"></span>
               <div id="ai-models-list" class="ai-models-list"></div>
               <div class="settings-row">
-                <sp-button id="btn-ai-models-close" variant="secondary">關閉</sp-button>
+                <sp-button id="btn-ai-models-close" variant="secondary"
+                  >關閉</sp-button
+                >
               </div>
             </div>
           </dialog>
@@ -4276,7 +4639,9 @@
             <div class="dialog-body ai-preview-dialog-body">
               <img id="ai-preview-large" class="ai-preview-large" />
               <div class="settings-row">
-                <sp-button id="btn-ai-preview-close" variant="secondary">關閉</sp-button>
+                <sp-button id="btn-ai-preview-close" variant="secondary"
+                  >關閉</sp-button
+                >
               </div>
             </div>
           </dialog>

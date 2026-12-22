@@ -4765,6 +4765,8 @@ const realMaterial = {
   blackout: new Map(),
   blackoutAll: false,
   blocks: new Map(),
+  // 比例不符、選了「到圖層製作重新做」的圖層（layerNameKey）：預覽先用母版的假色圖，不放真實素材那張比例不對的圖
+  placeholder: new Set(),
 };
 const realMaterialListeners = new Set();
 
@@ -4864,11 +4866,13 @@ async function askKvRemake(info) {
   if (!dialog) {
     return false;
   }
-  const direction = info.frameH > info.frameW ? "直向" : "橫向";
+  // 看畫布的方向（$KV 框可能接近正方形，例如 350x750 的 322x320）
+  const direction =
+    info.canvasH > info.canvasW ? "直向" : info.canvasH < info.canvasW ? "橫向" : "方形";
   document.getElementById("kv-ratio-text").textContent =
     `目前尺寸為${direction} Banner（${info.variantName || info.templateName}：$KV 框 ${info.frameW}x${info.frameH}），` +
     `真實素材的 $KV 是 ${info.layerW}x${info.layerH}，比例需要重新製作。\n\n` +
-    `請問要移至「圖層製作」工具生成嗎？\n如不需要，還是依照現有圖層套入。`;
+    `請問要移至「圖層製作」工具生成嗎？\n不論選哪個，$KV 都先不套入（預覽用假圖），其他圖層照常套入。`;
   return showDialog(dialog, "$KV 比例不符");
 }
 
@@ -4876,6 +4880,10 @@ async function askKvRemake(info) {
 async function finishRealMaterialUpload(doc) {
   const mismatch = kvRatioMismatch(doc);
   const remake = mismatch ? await askKvRemake(mismatch) : false;
+  if (mismatch) {
+    // 比例不對的 $KV 不套入（確認或取消都一樣）：預覽先用母版的假色圖，其他圖層照常套入真實素材
+    realMaterial.placeholder.add(layerNameKey(mismatch.layerName));
+  }
   if (remake) {
     // 先切到「工具」分頁：Resize 看不到時預覽會延後擷取，不會跟圖層製作的複製搶 Photoshop
     const tab = document.querySelector('[data-main-tab="tools"]');
@@ -5016,7 +5024,8 @@ async function askMissingLayerFiles(missing, options = {}) {
 }
 
 // 把檔案放進 doc 成為一個智慧型物件圖層，回傳新圖層
-async function placeFileAsLayer(doc, file) {
+// keepGroup：檔案裡只有一個群組時，直接把群組複製過來（保留資料夾和裡面的圖層），不包成智慧型物件
+async function placeFileAsLayer(doc, file, keepGroup = false) {
   const before = allLayerIdsIn(doc);
   const findNew = () =>
     findLayerWhere(doc, (item) => !before.has(item.id)) ||
@@ -5046,7 +5055,8 @@ async function placeFileAsLayer(doc, file) {
       ],
       { synchronousExecution: true },
     );
-    if (tops.length > 1 || !isSmartObject(tops[0])) {
+    const asGroup = keepGroup && tops.length === 1 && isLayerGroup(tops[0]);
+    if (!asGroup && (tops.length > 1 || !isSmartObject(tops[0]))) {
       await action.batchPlay(
         [
           {
@@ -5057,9 +5067,13 @@ async function placeFileAsLayer(doc, file) {
         { synchronousExecution: true },
       );
     }
-    const packed =
-      (src.activeLayers && src.activeLayers[0]) || listLayers(src)[0];
-    await packed.duplicate(doc);
+    const packed = asGroup
+      ? tops[0]
+      : (src.activeLayers && src.activeLayers[0]) || listLayers(src)[0];
+    const copied = await packed.duplicate(doc);
+    if (copied && copied.id && !before.has(copied.id)) {
+      layer = copied;
+    }
   } catch (error) {
     reason = reason || describeModalError(error);
   } finally {
@@ -5072,11 +5086,70 @@ async function placeFileAsLayer(doc, file) {
     }
     app.activeDocument = doc;
   }
-  layer = findNew();
+  layer = layer || findNew();
   if (!layer) {
     throw new Error(`放入後找不到新圖層${reason ? `（${reason}）` : ""}`);
   }
   return layer;
+}
+
+// 圖層在面板上的位置：下面有同層的圖層 → 放在它上面；否則放在上面那層的下面；都沒有 → 放進同一個群組
+function stackAnchor(doc, layer) {
+  // 最上層圖層的 parent 是 null（或文件本身），群組／工作區域才算容器
+  const up = layer.parent;
+  const parent = up && (isLayerGroup(up) || up.isArtboard) ? up : doc;
+  const siblings = listLayers(parent);
+  const index = siblings.findIndex((item) => item.id === layer.id);
+  if (index < 0) {
+    return null;
+  }
+  const below = siblings[index + 1];
+  if (below) {
+    return { target: below, placement: constants.ElementPlacement.PLACEBEFORE };
+  }
+  const above = siblings[index - 1];
+  if (above) {
+    return { target: above, placement: constants.ElementPlacement.PLACEAFTER };
+  }
+  return parent !== doc ? { target: parent, placement: constants.ElementPlacement.PLACEINSIDE } : null;
+}
+
+// 刪掉圖層；是群組就連裡面的圖層一起刪（只刪群組時，有些版本會把子圖層留在外面）
+async function deleteLayerDeep(doc, layer) {
+  const ids = [layer.id];
+  if (canSearchChildren(layer)) {
+    (function walk(node) {
+      for (const child of listLayers(node)) {
+        ids.push(child.id);
+        if (canSearchChildren(child)) {
+          walk(child);
+        }
+      }
+    })(layer);
+  }
+  try {
+    await action.batchPlay(
+      [{ _obj: "delete", _target: [{ _ref: "layer", _id: layer.id }] }],
+      { synchronousExecution: true },
+    );
+  } catch (_error) {
+    await layer.delete();
+  }
+  // 還留著的子圖層（群組被刪但內容掉出來）也刪掉
+  const left = allLayerIdsIn(doc);
+  for (const id of ids.slice(1).reverse()) {
+    if (!left.has(id)) {
+      continue;
+    }
+    const stray = findLayerWhere(doc, (item) => item.id === id);
+    if (stray) {
+      try {
+        await stray.delete();
+      } catch (_error) {
+        // 刪不掉就留著
+      }
+    }
+  }
 }
 
 // 把選的檔案以智慧型物件放進真實素材，圖層改名成缺少的名稱，放在其他 $ 圖層所在的工作區域；
@@ -5089,17 +5162,34 @@ async function placeMissingLayers(doc, files, missing, replace = false) {
     app.activeDocument = doc;
     for (const name of Object.keys(files)) {
       try {
+        // 換圖：記住舊圖層在圖層面板的位置、是不是群組，新圖層放回同一個位置
+        let anchor = null;
+        let wasGroup = false;
         if (replace) {
-          let old = findLayerByName(doc, name);
-          while (old) {
-            await old.delete();
+          const first = findLayerByName(doc, name);
+          if (first) {
+            wasGroup = isLayerGroup(first);
+            anchor = stackAnchor(doc, first);
+          }
+          let old = first;
+          let guard = 0;
+          while (old && guard++ < 20) {
+            await deleteLayerDeep(doc, old);
             old = findLayerByName(doc, name);
           }
         }
         const container = getMcdSourceContainer(doc, [], dollarLayerNames(doc));
-        const layer = await placeFileAsLayer(doc, files[name]);
+        // 舊的是群組（例如 $KV 資料夾）：上傳的檔案是一個群組就保留成群組
+        const layer = await placeFileAsLayer(doc, files[name], wasGroup);
         layer.name = name;
-        if (container !== doc && typeof layer.move === "function") {
+        if (anchor && typeof layer.move === "function") {
+          try {
+            await layer.move(anchor.target, anchor.placement);
+          } catch (_error) {
+            anchor = null; // 放不回原位就照預設放
+          }
+        }
+        if (!anchor && container !== doc && typeof layer.move === "function") {
           await layer.move(container, constants.ElementPlacement.PLACEINSIDE);
         }
         const info = missing[name] || {};
@@ -5194,6 +5284,7 @@ async function uploadRealMaterial(picked) {
     realMaterial.blackout = new Map(); // 新的複本是原色
     realMaterial.blackoutAll = false;
     realMaterial.blocks = new Map();
+    realMaterial.placeholder = new Set(); // 新的真實素材：重新檢查比例
     realMaterial.names = names;
     // 先問缺少的圖層、再重新擷取預覽：對話框開著時 Photoshop 不能擷取，
     // 兩個同時進行會讓擷取卡住（留下 preview-temp、預覽一片空白）
@@ -5291,6 +5382,9 @@ async function uploadRealLayer(name, template) {
       await applyBlackout(doc); // psd調黑中換上的新圖層也蓋黑
     }
     realMaterial.names = dollarLayerNames(doc);
+    if (placed.length) {
+      realMaterial.placeholder.delete(layerNameKey(name)); // 換上新圖（例如重新做好的 $KV）：預覽改回用真實素材
+    }
     if (failed.length) {
       await app.showAlert(`放入失敗：\n${failed.join("\n")}`);
     } else if (placed.length) {
@@ -5306,6 +5400,7 @@ async function uploadRealLayer(name, template) {
 }
 
 function clearRealMaterial() {
+  realMaterial.placeholder = new Set();
   realMaterial.doc = null;
   realMaterial.fileName = "";
   realMaterial.names = [];
@@ -6420,6 +6515,17 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
       ...layerNames(),
       ...(variant ? Object.keys(variant.elements) : []),
     ]);
+    // 要重新製作的圖層（比例不符按了「確認」）：拿掉真實素材的圖，下面改用母版的假色圖
+    if (realMaterial.placeholder.size) {
+      Object.keys(out.images).forEach((name) => {
+        const key = layerNameKey(name);
+        const baseKey = layerNameKey(name.replace(/\d+$/, ""));
+        if (realMaterial.placeholder.has(key) || realMaterial.placeholder.has(baseKey)) {
+          delete out.images[name];
+          out.order = out.order.filter((item) => item !== name);
+        }
+      });
+    }
     wanted.forEach((name) => {
       const base = sourceLayerName(name);
       if (out.images[name] || base === name || !out.images[base]) {

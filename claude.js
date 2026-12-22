@@ -738,6 +738,16 @@
     const cleaned = typeof stripJsonComments === "function" ? stripJsonComments(body) : body;
     try {
       return JSON.parse(cleaned);
+    } catch (_first) {
+      // 小模型（例如 flash-lite）常見的小錯：最後多一個逗號、兩個屬性之間漏逗號、用單引號 → 修好再試一次
+      try {
+        return JSON.parse(repairJson(cleaned));
+      } catch (_second) {
+        // 修不好就照原本的錯誤回報
+      }
+    }
+    try {
+      return JSON.parse(cleaned);
     } catch (error) {
       // { 和 } 數量對不起來＝JSON 寫到一半就斷了（通常是超過輸出上限）
       const opens = (cleaned.match(/{/g) || []).length;
@@ -745,8 +755,29 @@
       if (opens > closes) {
         throw new Error("AI 回傳的 JSON 不完整（寫到一半被截斷），請再送出一次");
       }
-      throw new Error("AI 回傳的 JSON 格式有誤：" + (error.message || error));
+      throw new Error("AI 回傳的 JSON 格式有誤：" + (error.message || error) + jsonErrorContext(cleaned, error));
     }
+  }
+
+  // 修常見的小格式錯誤（不動字串內容以外的東西）
+  function repairJson(text) {
+    return String(text)
+      .replace(/,\s*([}\]])/g, "$1") // 結尾多的逗號：{ "a": 1, } → { "a": 1 }
+      .replace(/([}\]"]|\d|true|false|null)(\s*\n\s*)(?=["{[])/g, "$1,$2") // 換行處漏的逗號
+      .replace(/'([^'\n]*)'(\s*:)/g, '"$1"$2') // 單引號的屬性名稱
+      .replace(/([{,]\s*)([A-Za-z_$][\w$]*)(\s*:)/g, '$1"$2"$3'); // 沒加引號的屬性名稱
+  }
+
+  // 錯誤訊息附上出錯位置前後的文字，方便看 AI 寫錯了什麼
+  function jsonErrorContext(text, error) {
+    const match = String((error && error.message) || "").match(/position (\d+)/);
+    if (!match) {
+      return "";
+    }
+    const pos = Number(match[1]);
+    const before = text.slice(Math.max(0, pos - 60), pos);
+    const after = text.slice(pos, pos + 30);
+    return `\n出錯位置附近：${before}⟦這裡⟧${after}`.replace(/\s+/g, " ");
   }
 
   function pad2(n) {
@@ -1377,8 +1408,7 @@
 
   $("btn-ai-capture-preview").addEventListener("click", readCurrentPsdWithStatus);
 
-  // 進到「AI工具」時（tools.js 通知）：還沒讀過就自動讀目前 PSD；讀過就不重讀——
-  // 換了別份 PSD 要自己按「讀取目前 PSD」
+  // 進到「AI工具」時（tools.js 通知）：不自動讀取，只提示——要按「讀取目前 PSD」才會抓目前 PSD 的圖層和預覽
   window.onAiToolShown = () => {
     if (shots.photo || reading || job) {
       return;
@@ -1388,7 +1418,8 @@
       statusEl.textContent = "Photoshop 沒有開著的 PSD：打開後按「讀取目前 PSD」";
       return;
     }
-    readCurrentPsdWithStatus();
+    $("ai-preview-info").textContent = "還沒讀取";
+    statusEl.textContent = "要用目前的 PSD：按右邊的「讀取目前 PSD」";
   };
 
   // ----- 「確認prompt設定」：照上面的設定產生 Prompt 公版 -----
