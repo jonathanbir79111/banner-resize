@@ -1716,18 +1716,23 @@
         </dialog>
 
         <!-- 真實素材的 $Product 比例跟目前 layout 的 $Product 框差太多：問要不要到「圖層製作」重新做 -->
+        <!-- 上傳真實素材時，比例跟 layout 的框差很多的圖層：勾選後帶到「AI面板 → 圖層重製」 -->
         <dialog id="kv-ratio-dialog">
-          <div class="dialog-body" style="min-width: 360px; max-width: 460px">
+          <div class="dialog-body" style="min-width: 420px; max-width: 560px">
             <p
               id="kv-ratio-text"
               class="dialog-text"
               style="white-space: pre-wrap"
             ></p>
+            <div id="kv-ratio-list" style="margin: 6px 0 10px"></div>
+            <p class="dialog-text" style="margin-top: 0">其他圖層照常套入。</p>
             <div class="settings-row">
               <sp-button id="btn-kv-ratio-cancel" variant="secondary"
                 >取消</sp-button
               >
-              <sp-button id="btn-kv-ratio-ok" variant="cta">確認</sp-button>
+              <sp-button id="btn-kv-ratio-ok" variant="cta"
+                >跳轉AI圖層重製</sp-button
+              >
             </div>
           </div>
         </dialog>
@@ -3697,6 +3702,34 @@
           </button>
         </div>
 
+        <!-- 從 Resize 的模組選要重製的圖層：尺寸模組 → layout → 勾要重製的圖層 → 下拉選一個帶進來
+             （Resize 比例不符跳窗按「跳轉AI圖層重製」、或 Resize 的「AI圖層重製」按鈕，會自動選好） -->
+        <div id="tool-remake-pick" style="margin: 6px 0 10px">
+          <div style="display: flex; gap: 12px">
+            <div style="flex: 1; min-width: 0">
+              <span class="picker-title">尺寸模組</span>
+              <sp-picker id="tool-remake-module" size="m" label="尺寸模組" style="width: 100%">
+                <sp-menu slot="options"></sp-menu>
+              </sp-picker>
+            </div>
+            <div style="flex: 1; min-width: 0">
+              <span class="picker-title">layout</span>
+              <sp-picker id="tool-remake-variant" size="m" label="layout" style="width: 100%">
+                <sp-menu slot="options"></sp-menu>
+              </sp-picker>
+            </div>
+          </div>
+          <span class="prompt-label">要重製的圖層（勾選後在下面的選單切換）：</span>
+          <div id="tool-remake-layers" class="ai-layer-checks">
+            <span class="prompt-unit">（先選尺寸模組和 layout）</span>
+          </div>
+          <span class="picker-title">重製圖層</span>
+          <sp-picker id="tool-remake-target" size="m" label="重製圖層" style="width: 100%">
+            <sp-menu slot="options"></sp-menu>
+          </sp-picker>
+          <span id="tool-remake-status" class="prompt-unit"></span>
+        </div>
+
         <div id="tool-editor">
           <div class="picker-title-row">
             <span class="picker-title">圖層</span>
@@ -4116,6 +4149,7 @@
                   <sp-menu slot="options">
                     <sp-menu-item value="photo" selected>原圖</sp-menu-item>
                     <sp-menu-item value="wire">示意圖</sp-menu-item>
+                    <sp-menu-item value="demo">Demo圖</sp-menu-item>
                   </sp-menu>
                 </sp-picker>
                 <img
@@ -4134,6 +4168,24 @@
                   title="重新擷取圖層重製目前圖檔的原圖和示意圖"
                 >
                   讀取目前圖檔
+                </button>
+                <button
+                  type="button"
+                  id="btn-tool-ai-demo-upload"
+                  class="small-btn"
+                  style="margin-top: 4px"
+                  title="選填：上傳想要的排版參考圖（png／jpg／psd…），送出時一起附上，請 AI 照它的構圖排"
+                >
+                  Demo圖
+                </button>
+                <button
+                  type="button"
+                  id="btn-tool-ai-demo-clear"
+                  class="small-btn"
+                  style="margin-top: 4px; display: none"
+                  title="不附 Demo圖"
+                >
+                  移除 Demo圖
                 </button>
               </div>
             </div>
@@ -4182,6 +4234,17 @@
             >
               ═══ 拖拉調整高度 ═══
             </div>
+            <span class="prompt-label"
+              >可變形的圖層（勾了可以改寬高比、拉滿用，例如天空、海、沙灘；匯入時直接拉伸，不等比縮放）：</span
+            >
+            <div id="tool-ai-stretch-checks" class="ai-layer-checks"></div>
+            <label
+              class="prompt-unit"
+              title="背景、插圖這類素材：靠邊的圖層可以超出畫布、畫布要整個蓋滿；Prompt 不會再要求「都在畫布內」「四周留白平均」"
+            >
+              <input type="checkbox" id="tool-ai-overlap" />
+              背景／插圖：可以超出畫布、畫布要蓋滿（重製 $BG 時自動勾）
+            </label>
             <div class="settings-row" style="margin-top: 6px">
               <sp-button id="btn-tool-ai-build" variant="secondary"
                 >確認Prompt設定</sp-button
@@ -4460,6 +4523,7 @@
                 <sp-menu slot="options">
                   <sp-menu-item value="photo" selected>原圖</sp-menu-item>
                   <sp-menu-item value="wire">示意圖</sp-menu-item>
+                  <sp-menu-item value="demo">Demo圖</sp-menu-item>
                 </sp-menu>
               </sp-picker>
               <img
@@ -4469,7 +4533,7 @@
                 title="點一下放大"
               />
               <span id="ai-preview-info" class="prompt-unit"
-                >Demo 圖尺寸：還沒讀取</span
+                >目前 PSD 尺寸：還沒讀取</span
               >
               <button
                 type="button"
@@ -4479,6 +4543,24 @@
               >
                 讀取目前 PSD
               </button>
+              <button
+                type="button"
+                id="btn-ai-demo-upload"
+                class="small-btn"
+                style="margin-top: 4px"
+                title="選填：上傳想要的排版參考圖（png／jpg／psd…），送出時一起附上，請 AI 照它的構圖排"
+              >
+                Demo圖
+              </button>
+              <button
+                type="button"
+                id="btn-ai-demo-clear"
+                class="small-btn"
+                style="margin-top: 4px; display: none"
+                title="不附 Demo圖"
+              >
+                移除 Demo圖
+              </button>
             </div>
           </div>
           <span class="prompt-label"
@@ -4486,6 +4568,14 @@
             圖層；沒勾的不會出現在新版面）：</span
           >
           <div id="ai-layer-checks" class="ai-layer-checks">
+            <span class="prompt-unit">（按「讀取目前 PSD」帶入）</span>
+          </div>
+          <span
+            class="prompt-label"
+            title="例：$Subhead 是 8 個圓圈字組成的群組，方形是兩直排、橫幅想改成一列。勾了，AI 可以給它不同形狀的框；裡面的子圖層之後在 Resize 選這個圖層按「AI圖層重製」重排"
+            >可改比例的圖層（群組裡的子圖層之後用「AI圖層重製」重排；例：$Subhead 兩直排 → 一列）：</span
+          >
+          <div id="ai-free-ratio-checks" class="ai-layer-checks">
             <span class="prompt-unit">（按「讀取目前 PSD」帶入）</span>
           </div>
           <span class="prompt-label"
@@ -4500,6 +4590,32 @@
           <div
             class="ai-resizer"
             data-resize-target="ai-layer-desc"
+            title="上下拖拉調整高度；按兩下切換大／小"
+          >
+            ═══ 拖拉調整高度 ═══
+          </div>
+          <div class="picker-title-row" style="margin-top: 8px">
+            <span class="prompt-label"
+              >設計原則（每行一條，原樣放進 Prompt；這個案子要怎麼排寫在這裡，不會記到下次。上傳 Demo圖 會換成「參考 Demo圖＋每個圖層一行」。只用在「AI 自行規劃」寫法）</span
+            >
+            <button
+              type="button"
+              id="btn-ai-design-rules-reset"
+              class="small-btn"
+              title="換回預設的通用設計原則"
+            >
+              還原預設
+            </button>
+          </div>
+          <textarea
+            id="ai-design-rules"
+            class="prompt-textarea"
+            rows="7"
+            style="height: 150px; min-height: 150px"
+          ></textarea>
+          <div
+            class="ai-resizer"
+            data-resize-target="ai-design-rules"
             title="上下拖拉調整高度；按兩下切換大／小"
           >
             ═══ 拖拉調整高度 ═══

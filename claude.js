@@ -944,6 +944,10 @@
 
   // 勾選的圖層（null＝還沒讀取過 PSD，不過濾）
   let checkedLayers = null;
+  // 「可改比例的圖層」：框的寬高比可以依新版面改（例：$Subhead 從兩直排變一列），
+  // 裡面的子圖層之後用 Resize 的「AI圖層重製」重排
+  let freeLayers = [];
+  const isFree = (name) => freeLayers.some((item) => sameLayerName(item, name));
 
   // 一律讀 Photoshop 目前開著（最前面）的文件；只留 $ 開頭的圖層
   // （Resize 模組只認 $ 圖層；「背景」這類一般圖層送給 AI 只會多一個用不到的元素）。
@@ -982,7 +986,8 @@
   // 原圖：複製目前文件 → 合併 → 長邊縮到 PREVIEW_MAX_SIDE → 暫存 PNG → base64 → 關掉複本（原檔不動）
   // 示意圖：開一份同尺寸的新文件，照版面 JSON 每個 $ 圖層畫一塊色塊、中間寫名稱 → 暫存 PNG → 關掉
   const PREVIEW_MAX_SIDE = 1024;
-  const shots = { photo: null, wire: null }; // 各 { base64, mimeType, width, height, srcW, srcH, scale, name }
+  // photo、wire：目前 PSD 的原圖、示意圖；demo：使用者上傳的「Demo圖」（想要的排版參考，選填，有就一起送）
+  const shots = { photo: null, wire: null, demo: null }; // 各 { base64, mimeType, width, height, srcW, srcH, scale, name }
   let previewKind = "photo";
 
   function previewSize(doc) {
@@ -1091,12 +1096,19 @@
     if (shot) {
       img.src = `data:${shot.mimeType};base64,${shot.base64}`;
       img.style.display = "";
-      if (shots.photo) {
-        info.textContent = `Demo 圖尺寸：${shots.photo.srcW}x${shots.photo.srcH}`;
+      if (previewKind === "demo") {
+        info.textContent = `Demo圖：${shot.srcW}x${shot.srcH}`;
+        info.title = shot.name;
+      } else if (shots.photo) {
+        info.textContent = `目前 PSD 尺寸：${shots.photo.srcW}x${shots.photo.srcH}`;
       }
       return;
     }
     img.style.display = "none";
+    if (previewKind === "demo") {
+      info.textContent = "還沒上傳 Demo圖（選填）";
+      return;
+    }
     if (previewKind === "wire") {
       info.textContent = wireBusy ? "示意圖產生中…" : `示意圖還沒產生${wireError ? `：${wireError}` : ""}`;
       if (!wireBusy && shots.photo) {
@@ -1133,7 +1145,80 @@
   if (previewPicker) {
     previewPicker.addEventListener("change", (event) => {
       const index = typeof readPickerIndex === "function" ? readPickerIndex(event) : event.target.selectedIndex;
-      previewKind = index === 1 ? "wire" : "photo";
+      previewKind = index === 2 ? "demo" : index === 1 ? "wire" : "photo";
+      showShot();
+    });
+  }
+
+  // ----- Demo圖：想要的排版參考（png／jpg／psd…，選填）。用 Photoshop 打開、合併縮圖成 PNG，送出時一起附上 -----
+  async function uploadDemo() {
+    let file;
+    try {
+      file = await localFileSystem.getFileForOpening({ types: ["png", "jpg", "jpeg", "webp", "psd", "psb", "tif", "tiff"] });
+    } catch (error) {
+      statusEl.textContent = `無法選擇檔案：${error.message || error}`;
+      return;
+    }
+    if (!file) {
+      return;
+    }
+    statusEl.textContent = `讀取 Demo圖：${file.name}…`;
+    const opened = typeof findOpenDocumentByPath === "function" ? findOpenDocumentByPath(file.nativePath) : null;
+    let doc = opened;
+    try {
+      if (!doc) {
+        await runModal(async () => {
+          doc = await app.open(file);
+        }, "開啟 Demo圖");
+      }
+      if (!doc) {
+        throw new Error("Photoshop 打不開這個檔案");
+      }
+      const shot = await capturePhoto(doc); // 複製一份合併、縮圖，原檔不動
+      shots.demo = { ...shot, name: file.name };
+      previewKind = "demo";
+      if (previewPicker && typeof setPickerIndex === "function") {
+        setPickerIndex(previewPicker, 2);
+      }
+      showShot();
+      // 選單換值的畫面更新有時比較慢：稍等再顯示一次，確定預覽是 Demo圖
+      setTimeout(() => {
+        previewKind = "demo";
+        showShot();
+      }, 80);
+      // 新尺寸帶入 Demo圖 的尺寸（第一組；之後可以自己改）
+      if (sizes.length && shot.srcW > 0 && shot.srcH > 0) {
+        sizes[0].w = shot.srcW;
+        sizes[0].h = shot.srcH;
+        sizes[0].name = composeName(sizes[0]);
+        renderSizeRows();
+      }
+      const swapped = applyRulesTemplate(false);
+      statusEl.textContent =
+        `已上傳 Demo圖：${file.name}（${shot.srcW}x${shot.srcH}），新尺寸已帶入 ${shot.srcW}x${shot.srcH}，送出時會一起附上` +
+        (swapped ? "；設計原則換成 Demo圖 範本" : "；設計原則已經改過，沒有換範本（要換請按「還原預設」）");
+    } catch (error) {
+      statusEl.textContent = `Demo圖讀取失敗：${error && error.message ? error.message : error}`;
+    } finally {
+      // 外掛自己打開的就關掉（原本就開著的留著）
+      if (doc && !opened) {
+        await runModal(() => closeDocumentQuietly(doc), "關閉 Demo圖").catch(() => {});
+      }
+    }
+    const clear = $("btn-ai-demo-clear");
+    if (clear) {
+      clear.style.display = shots.demo ? "" : "none";
+    }
+  }
+  if ($("btn-ai-demo-upload")) {
+    $("btn-ai-demo-upload").addEventListener("click", uploadDemo);
+  }
+  if ($("btn-ai-demo-clear")) {
+    $("btn-ai-demo-clear").addEventListener("click", () => {
+      shots.demo = null;
+      $("btn-ai-demo-clear").style.display = "none";
+      applyRulesTemplate(false); // 還是 Demo圖 範本（沒改過）就換回通用原則
+      statusEl.textContent = "已移除 Demo圖";
       showShot();
     });
   }
@@ -1146,7 +1231,7 @@
       return;
     }
     $("ai-preview-large").src = `data:${shot.mimeType};base64,${shot.base64}`;
-    const title = `${previewKind === "wire" ? "示意圖" : "原圖"}：${shot.name}（${shot.srcW}x${shot.srcH}）`;
+    const title = `${previewKind === "wire" ? "示意圖" : previewKind === "demo" ? "Demo圖" : "原圖"}：${shot.name}（${shot.srcW}x${shot.srcH}）`;
     openDialogCount += 1;
     try {
       await (dialog.uxpShowModal
@@ -1326,12 +1411,90 @@
           item === name ? box2.checked : checkedLayers.includes(item)
         );
         syncDescriptions();
+        renderFreeChecks();
       });
       label.appendChild(box2);
       label.appendChild(document.createTextNode(` ${name}`));
       box.appendChild(label);
     });
     syncDescriptions();
+    renderFreeChecks();
+    if (shots.demo) {
+      applyRulesTemplate(false); // Demo圖 範本的圖層列點跟著目前的圖層
+    }
+  }
+
+  // 勾「可改比例」：在「設計原則」最後加一行「N. $圖層：」讓使用者接著寫要怎麼排（編號接在最後一條後面）；
+  // 取消勾：那一行還沒寫內容就拿掉（寫了內容的保留，不刪使用者寫的字）
+  const freeAdded = new Set(); // 勾「可改比例」自動加的那幾行（取消勾時只拿掉這些，範本本來就有的不動）
+  function syncFreeRule(name, on) {
+    const input = $("ai-design-rules");
+    if (!input) {
+      return;
+    }
+    const untouched = input.value === rulesTemplate; // 使用者還沒改過：改完仍算範本，之後可以自動換
+    const lines = String(input.value || "").split(/\r?\n/);
+    const escaped = name.replace(/[$]/g, "\\$");
+    const lineRe = new RegExp(`^\\s*\\d+\\s*[.．、]\\s*${escaped}(?![A-Za-z0-9_])`, "i");
+    const stubRe = new RegExp(`^\\s*\\d+\\s*[.．、]\\s*${escaped}\\s*[：:]?\\s*$`, "i");
+    if (on) {
+      if (lines.some((line) => lineRe.test(line))) {
+        return; // 已經有這個圖層的那一行
+      }
+      const numbers = lines.map((line) => /^\s*(\d+)\s*[.．、]/.exec(line)).filter(Boolean).map((m) => Number(m[1]));
+      const next = numbers.length ? Math.max(...numbers) + 1 : 1;
+      while (lines.length && !lines[lines.length - 1].trim()) {
+        lines.pop();
+      }
+      lines.push(`${next}. ${name}：`);
+      freeAdded.add(name);
+    } else {
+      if (!freeAdded.has(name)) {
+        return;
+      }
+      freeAdded.delete(name);
+      const index = lines.findIndex((line) => stubRe.test(line));
+      if (index < 0) {
+        return;
+      }
+      lines.splice(index, 1);
+    }
+    input.value = lines.join("\n");
+    if (untouched) {
+      rulesTemplate = input.value;
+    }
+  }
+
+  // 「可改比例的圖層」勾選框：只列有勾的圖層（$BG 本來就滿版，不列）
+  function renderFreeChecks() {
+    const box = $("ai-free-ratio-checks");
+    if (!box) {
+      return;
+    }
+    const names = (checkedLayers || allLayers).filter((name) => !sameLayerName(name, "$BG"));
+    freeLayers = freeLayers.filter((name) => names.includes(name));
+    box.innerHTML = "";
+    if (!names.length) {
+      const hint = document.createElement("span");
+      hint.className = "prompt-unit";
+      hint.textContent = "（按「讀取目前 PSD」帶入）";
+      box.appendChild(hint);
+      return;
+    }
+    names.forEach((name) => {
+      const label = document.createElement("label");
+      label.className = "prompt-unit";
+      const check = document.createElement("input");
+      check.type = "checkbox";
+      check.checked = freeLayers.includes(name);
+      check.addEventListener("change", () => {
+        freeLayers = names.filter((item) => (item === name ? check.checked : freeLayers.includes(item)));
+        syncFreeRule(name, check.checked);
+      });
+      label.appendChild(check);
+      label.appendChild(document.createTextNode(` ${name}`));
+      box.appendChild(label);
+    });
   }
   let allLayers = [];
 
@@ -1343,7 +1506,7 @@
     }
     // 尺寸先顯示（就算後面的預覽圖失敗也看得到）
     const size = previewSize(doc);
-    $("ai-preview-info").textContent = `Demo 圖尺寸：${size.srcW}x${size.srcH}`;
+    $("ai-preview-info").textContent = `目前 PSD 尺寸：${size.srcW}x${size.srcH}`;
     $("ai-preview-info").title = String(doc.name || "");
     // 每一步各自處理錯誤：一步失敗不會讓其他步驟都沒做
     const problems = [];
@@ -1414,7 +1577,7 @@
       return;
     }
     if (!currentDoc()) {
-      $("ai-preview-info").textContent = "Demo 圖尺寸：沒有開著的 PSD";
+      $("ai-preview-info").textContent = "目前 PSD 尺寸：沒有開著的 PSD";
       statusEl.textContent = "Photoshop 沒有開著的 PSD：打開後按「讀取目前 PSD」";
       return;
     }
@@ -1520,9 +1683,17 @@
     lines.push(`- 圖層：${names.join("、")}（名稱大小寫完全一樣，每組都要全部輸出，不能多也不能少）`);
     lines.push(
       `- 原圖寬高比（寬 ÷ 高，每組都要維持，誤差 2% 以內，只能等比縮放）：${others
+        .filter((name) => !isFree(name))
         .map((name) => `${name} ${ratio(layout.elements[name])}`)
         .join("、")}`
     );
+    const freeD = others.filter(isFree);
+    if (freeD.length) {
+      lines.push(
+        `- 可改比例的圖層：${freeD.join("、")}。它們是群組，裡面的子圖層之後會另外重排，框的寬高比可以依版面需要改` +
+          "（例如變成扁長的一列或直長的一欄，照「圖層說明」的描述）；子圖層跟 $Headline 用差不多的縮放倍率，框剛好裝得下就好，不要照原本外框的面積換算。"
+      );
+    }
     const described = names.filter((name) => desc[name] && desc[name] !== "無");
     if (described.length) {
       lines.push("- 圖層說明：");
@@ -1548,7 +1719,7 @@
       }
       const scale = fixedScaleFor(size.w, size.h, srcW, srcH);
       const fixed = others
-        .filter((name) => FIXED_LAYERS.some((item) => sameLayerName(item, name)))
+        .filter((name) => !isFree(name) && FIXED_LAYERS.some((item) => sameLayerName(item, name)))
         .map((name) => {
           const spec = layout.elements[name];
           return `${name} ${Math.round(spec.w * scale)}x${Math.round(spec.h * scale)}`;
@@ -1639,6 +1810,51 @@
     return `直式 1:${Math.round((h / w) * 100) / 100}`;
   }
 
+  // 「設計原則」輸入框（公版）：沒有 Demo圖 時放通用的業界原則；上傳 Demo圖 後換成「請參考 Demo圖＋每個圖層一行」讓使用者填。
+  // 每個案子自己改，不記到下次（下次打開又是公版）
+  const DEFAULT_DESIGN_RULES = [
+    "1. 視覺主次：$Product 是主角，面積最大、最吸睛（大約佔畫布 35%～60%）；$Headline 第二；其他是輔助，不要搶戲。",
+    "2. 先看比例決定構圖：橫幅常用左右分區（一側圖、一側字），方形和直式常用上下堆疊；你判斷有更適合的業界排法也可以用。",
+    "3. $Logo 放在四個角落之一，小而清楚；$Subhead 緊跟在 $Headline 下面；$CTA 靠近文案或主圖，讓人看完文案就看到按鈕。",
+    "4. 小圖層（$Badge、$Price 等）放在不干擾主視覺的空位，可以拿來平衡畫面。",
+    "5. 整體平衡：整組內容在畫布裡不偏向一邊，不要整組擠在一邊、另一邊空一大塊；閱讀順序自然（先主視覺或標題，最後按鈕）。",
+    "6. 參考原圖：保留原設計的風格和圖層之間的關係；文字圖層縮小後要還看得清楚。",
+  ].join("\n");
+  const rulesInput = $("ai-design-rules");
+  let rulesTemplate = DEFAULT_DESIGN_RULES; // 目前放進去的範本：內容沒改過才會自動換範本，改過的不蓋掉
+  if (rulesInput) {
+    rulesInput.value = DEFAULT_DESIGN_RULES;
+  }
+  // 有 Demo圖 的範本：一行說明＋目前勾選的每個圖層一行（冒號後面讓使用者寫）
+  function demoRulesTemplate() {
+    const names = checkedLayers || allLayers || [];
+    return ["請參考上傳的 Demo圖 排版", ...names.map((name, i) => `${i + 1}. ${name}：`)].join("\n");
+  }
+  // 換成目前該用的範本（force：不管有沒有改過都換，給「還原預設」用）；回傳有沒有換
+  function applyRulesTemplate(force) {
+    if (!rulesInput) {
+      return false;
+    }
+    const current = String(rulesInput.value || "");
+    if (!force && current.trim() && current !== rulesTemplate) {
+      return false;
+    }
+    rulesTemplate = shots.demo ? demoRulesTemplate() : DEFAULT_DESIGN_RULES;
+    rulesInput.value = rulesTemplate;
+    // 已經勾「可改比例」的圖層，範本裡沒有它那一行就補上
+    freeAdded.clear();
+    freeLayers.forEach((name) => syncFreeRule(name, true));
+    rulesTemplate = rulesInput.value;
+    return true;
+  }
+  const rulesReset = $("btn-ai-design-rules-reset");
+  if (rulesReset && rulesInput) {
+    rulesReset.addEventListener("click", () => applyRulesTemplate(true));
+  }
+  function designRulesText() {
+    return rulesInput ? String(rulesInput.value || "").trim() : DEFAULT_DESIGN_RULES;
+  }
+
   function buildGuidedPrompt() {
     const layout = readLayoutJson(true);
     if (!layout || !Object.keys(layout.elements).length) {
@@ -1668,6 +1884,9 @@
     lines.push("- 附圖「原圖」：目前的完整設計，看每個圖層的實際內容、風格、視覺重量、哪些東西是一組。");
     lines.push("- 附圖「示意圖」：每個圖層的位置和名稱（色塊顏色沒有意義）。");
     lines.push("- 最下面的「原本的版面 JSON」：每個圖層在原畫布的 x、y、w、h。");
+    if (shots.demo) {
+      lines.push(`- 附圖「Demo圖」（${shots.demo.srcW}x${shots.demo.srcH}）：想要的排版參考，請照它的構圖排（圖層相對位置、大小比例、對齊、閱讀順序），跟設計原則衝突時以 Demo圖 為準。`);
+    }
     const described = names.filter((name) => desc[name] && desc[name] !== "無");
     if (described.length) {
       lines.push("- 圖層說明：");
@@ -1685,26 +1904,27 @@
       lines.push("同一個尺寸的每一組要是不同的構圖思路（例如圖文左右對調、上下堆疊、按鈕位置不同），不是只把圖層小幅移動。");
     }
     lines.push("");
-    lines.push("## 設計原則（業界常見做法，請依尺寸和原圖自己判斷怎麼套用）");
-    const hasSuperWide = list.some((size) => size.w / size.h >= 4);
-    lines.push(
-      "1. 視覺主次：$Product 是主角，面積最大、最吸睛（大約佔畫布 35%～60%" +
-        (hasSuperWide ? "；超扁橫幅做不到 35% 時，$Product 高度用滿可用高度就好" : "") +
-        "）；$Headline 第二；其他是輔助，不要搶戲。"
-    );
-    lines.push("2. 先看比例決定構圖：橫幅常用左右分區（一側圖、一側字），方形和直式常用上下堆疊；你判斷有更適合的業界排法也可以用。");
-    if (hasSuperWide) {
-      lines.push("   超扁橫幅（寬 ÷ 高 ≥ 4）通常所有圖層排成一列、由左到右閱讀（例如 Logo → 標題 → 主圖 → 按鈕），$Product 高度用滿可用高度。");
+    // 設計原則：使用者在「設計原則」輸入框寫的（每個案子不同，可以自己改；預設是通用的業界原則）
+    lines.push("## 設計原則（照這裡寫的排；沒寫到的請依業界常見做法、尺寸和原圖自己判斷）");
+    const rules = designRulesText();
+    if (rules) {
+      rules.split(/\r?\n/).forEach((line) => lines.push(line));
+    } else {
+      lines.push("（沒有特別指定）");
     }
-    lines.push("3. $Logo 放在四個角落之一，小而清楚；$Subhead 緊跟在 $Headline 下面；$CTA 靠近文案或主圖，讓人看完文案就看到按鈕。");
-    lines.push("4. 小圖層（$Badge、$Price 等）放在不干擾主視覺的空位，可以拿來平衡畫面。");
-    lines.push("5. 整體平衡：整組內容在畫布裡不偏向一邊（靠左或靠右對齊時，整體的重量仍要平衡），不要整組擠在一邊、另一邊空一大塊；閱讀順序自然（先主視覺或標題，最後按鈕）。");
-    lines.push("6. 參考原圖：保留原設計的風格和圖層之間的關係；文字圖層縮小後要還看得清楚。");
+    // 下面是依這次的尺寸和勾選自動加上的規則（不是每個案子都有）
+    const auto = [];
+    const hasSuperWide = list.some((size) => size.w / size.h >= 4);
+    if (hasSuperWide) {
+      auto.push("### 超扁橫幅（寬 ÷ 高 ≥ 4）");
+      auto.push("- 通常所有圖層排成一列、由左到右閱讀（例如 Logo → 標題 → 主圖 → 按鈕），$Product 高度用滿可用高度；做不到佔畫布 35% 是正常的。");
+    }
     // 橫轉直：$Product 是橫的、等比放進直式畫布會不到畫布高 1/3 → 這些尺寸的 $Product 改成直長的框
     // （之後會另外為這個框做一張直式 $Product，所以框的寬高比可以變，不用管原本扁長版放進去的樣子）
     const kvRatio = kv ? ratio(kv) : 0;
     const usableOf = (size) => size.w - 2 * safeMarginFor(size.w, size.h);
-    const tallSizes = kvRatio > 0
+    // $Product 勾了「可改比例」就照可改比例的規則，不另外套橫轉直
+    const tallSizes = kvRatio > 0 && !isFree(kvName)
       ? list.filter((size) => size.w / size.h <= 1.2 && usableOf(size) / kvRatio < size.h / 3)
       : [];
     const isTallKv = (size) => tallSizes.includes(size);
@@ -1717,35 +1937,52 @@
           return `${size.w}x${size.h}：寬約 ${Math.round(usableOf(size) * 0.85)}～${usableOf(size)}、高 ${minH}～${Math.round(size.h / 2)}`;
         })
         .join("；");
-      lines.push(
-        `7. 橫轉直的 $Product（原本的 $Product 是橫的，寬高比 ${kvRatio}，等比放進 ${tallSizes.map((size) => `${size.w}x${size.h}`).join("、")} 會太扁太小）：`
+      auto.push(
+        `### 橫轉直的 $Product（原本的 $Product 是橫的，寬高比 ${kvRatio}，等比放進 ${tallSizes.map((size) => `${size.w}x${size.h}`).join("、")} 會太扁太小）`
       );
-      lines.push("   ・這些尺寸會另外製作一張「直式版 $Product」，所以 $Product 的框要改成直長的大區塊，不用維持原本的寬高比，也不用管原本扁長的 $Product 放進去會不會變形。");
-      lines.push(`   ・$Product 高度至少要佔畫布高的 1/3（h ≥ 畫布高 ÷ 3），寬度用滿或接近可用寬度：${targets}。`);
-      lines.push("   ・$Product 是整個直式畫面的視覺重心，不要讓它跟其他圖層一樣只是一條扁扁的橫條。");
-      lines.push("8. 直式構圖要有設計感，不要每個圖層都置中、由上往下等距排成一直列（那是最普通的排法）。可以運用這些手法，每組至少用到兩種、而且組跟組之間的手法要不同：");
-      lines.push("   ・對齊軸：全部靠左對齊在同一條左邊線（文字、按鈕、Logo 對齊），或靠右對齊，或置中；同一組裡對齊方式要統一。");
-      lines.push("   ・$Product 的位置：放在最上方（$Logo 放在它上面的角落，不能重疊）、正中間、或偏下方當作收尾。");
-      lines.push("   ・成組與節奏：相關的元素靠近成一組（例如 $Headline 緊貼 $Product、$CTA 緊接在文案後），組與組之間留比較大的空白；不要所有間距都一樣。");
-      lines.push("   ・角落對角平衡：$Logo 和 $URL 放在對角（例如左上＋右下、右上＋左下），而不是都置中。");
-      lines.push("   ・$CTA 可以靠左／靠右，跟文案的對齊軸一致，不一定置中。");
-      lines.push("   各組請照下面的指定去排（指定的是方向，細節你自己設計）：");
+      auto.push("- 這些尺寸會另外製作一張「直式版 $Product」，所以 $Product 的框要改成直長的大區塊，不用維持原本的寬高比，也不用管原本扁長的 $Product 放進去會不會變形。");
+      auto.push(`- $Product 高度至少要佔畫布高的 1/3（h ≥ 畫布高 ÷ 3），寬度用滿或接近可用寬度：${targets}。`);
+      auto.push("- $Product 是整個直式畫面的視覺重心，不要讓它跟其他圖層一樣只是一條扁扁的橫條。");
+      auto.push("### 直式構圖");
+      auto.push("- 不要每個圖層都置中、由上往下等距排成一直列（那是最普通的排法）。可以運用這些手法，每組至少用到兩種、而且組跟組之間的手法要不同：");
+      auto.push("  ・對齊軸：全部靠左對齊在同一條左邊線（文字、按鈕、Logo 對齊），或靠右對齊，或置中；同一組裡對齊方式要統一。");
+      auto.push("  ・$Product 的位置：放在最上方（$Logo 放在它上面的角落，不能重疊）、正中間、或偏下方當作收尾。");
+      auto.push("  ・成組與節奏：相關的元素靠近成一組（例如 $Headline 緊貼 $Product、$CTA 緊接在文案後），組與組之間留比較大的空白；不要所有間距都一樣。");
+      auto.push("  ・角落對角平衡：$Logo 和 $URL 放在對角（例如左上＋右下、右上＋左下），而不是都置中。");
+      auto.push("  ・$CTA 可以靠左／靠右，跟文案的對齊軸一致，不一定置中。");
+      auto.push("- 各組請照下面的指定去排（指定的是方向，細節你自己設計）：");
       for (let i = 0; i < layoutCount; i += 1) {
         const recipe = TALL_RECIPES[i];
-        lines.push(`   ・第 ${i + 1} 組：${recipe || "自己設計一種跟前面幾組都不一樣的排法（對齊軸、$Product 位置、角落至少兩項不同）"}`);
+        auto.push(`  ・第 ${i + 1} 組：${recipe || "自己設計一種跟前面幾組都不一樣的排法（對齊軸、$Product 位置、角落至少兩項不同）"}`);
       }
+    }
+    // 可改比例的圖層（群組，子圖層之後用「AI圖層重製」重排）：只說規則，怎麼排照設計原則和圖層說明
+    const free = others.filter(isFree);
+    if (free.length) {
+      auto.push(`### 可改比例的圖層（${free.join("、")}）`);
+      auto.push("- 這些是群組，裡面的子圖層之後會依你給的框另外重排，所以框的寬高比可以依新版面需要改，不用維持原本的形狀，也不用管原本的圖放進去會不會變形。");
+      auto.push("- 框的形狀和位置照「設計原則」和「圖層說明」決定；都沒寫的話，選最適合這個版面的形狀。");
+      auto.push("- 框只要剛好裝得下重排後的子圖層（子圖層的縮放倍率跟其他文字圖層差不多）；原本的外框可能包含中間的空白，不要照原本的面積換算，也不要為了填空間把框放很大。");
+    }
+    if (auto.length) {
+      lines.push("");
+      lines.push("## 依這次的尺寸自動加上的規則");
+      auto.forEach((line) => lines.push(line));
     }
     lines.push("");
     lines.push("## 一定要遵守（外掛會直接照數字套用，違反就會出錯）");
     lines.push(`1. 圖層：${names.join("、")}。每組都要全部輸出，名稱大小寫完全一樣，不能多也不能少。`);
     lines.push(
       `2. 寬高比不能變（w ÷ h 跟原本一樣，誤差 2% 以內，只能等比縮放）：${others
-        .filter((name) => !(allTallKv && sameLayerName(name, "$Product")))
+        .filter((name) => !(allTallKv && sameLayerName(name, "$Product")) && !isFree(name))
         .map((name) => `${name} ${ratio(layout.elements[name])}`)
         .join("、")}`
     );
+    if (free.length) {
+      lines.push(`   ${free.join("、")} 例外：可以改寬高比（照上面「可改比例的圖層」）。`);
+    }
     if (wideToTall && !allTallKv) {
-      lines.push(`   $Product 例外：${tallSizes.map((size) => `${size.w}x${size.h}`).join("、")} 的 $Product 照第 7 條改成直長的框（高 ≥ 畫布高 ÷ 3），不用維持 ${kvRatio}。`);
+      lines.push(`   $Product 例外：${tallSizes.map((size) => `${size.w}x${size.h}`).join("、")} 的 $Product 照上面「橫轉直的 $Product」改成直長的框（高 ≥ 畫布高 ÷ 3），不用維持 ${kvRatio}。`);
     }
     if (hasBg) {
       lines.push("   $BG 例外：固定 { \"x\": 0, \"y\": 0, \"w\": 畫布寬, \"h\": 畫布高 }。");
@@ -1758,7 +1995,7 @@
     lines.push("4. 圖層不能互相重疊（$BG 除外），彼此至少留 m 的間距（$Subhead 和 $Headline 之間可以只留 m 的一半）。");
     lines.push("5. 座標和大小都是整數像素，相對於該尺寸的畫布。");
     if (wideToTall) {
-      lines.push("6. $Product 的框一定要是直長的大區塊（照第 7 條；原本 JSON 裡扁長的 $Product 尺寸不能沿用）：");
+      lines.push("6. $Product 的框一定要是直長的大區塊（照上面「橫轉直的 $Product」；原本 JSON 裡扁長的 $Product 尺寸不能沿用）：");
       tallSizes.forEach((size) => {
         lines.push(
           `   ・${size.w}x${size.h}：$Product 的 w 在 ${Math.round(usableOf(size) * 0.85)}～${usableOf(size)}、h 在 ${Math.ceil(size.h / 3)}～${Math.round(size.h / 2)}（h 比 w 大或差不多）`
@@ -1787,7 +2024,7 @@
       }
       const scale = fixedScaleFor(size.w, size.h, srcW, srcH);
       const fixed = others
-        .filter((name) => FIXED_LAYERS.some((item) => sameLayerName(item, name)))
+        .filter((name) => !isFree(name) && FIXED_LAYERS.some((item) => sameLayerName(item, name)))
         .map((name) => {
           const spec = layout.elements[name];
           return `${name} 約 ${Math.round(spec.w * scale)}x${Math.round(spec.h * scale)}`;
@@ -1795,6 +2032,11 @@
       if (fixed.length) {
         parts.push(fixed.join("、"));
       }
+      // 可改比例的圖層：形狀和大小依重排方式決定（原本的外框可能含大片空白，不給面積）
+      free.forEach((name) => {
+        const spec = layout.elements[name];
+        parts.push(`${name} 形狀和大小依重排方式決定（原本 ${spec.w}x${spec.h}）`);
+      });
       if (parts.length) {
         lines.push(`- ${size.w}x${size.h}：${parts.join("；")}`);
       }
@@ -1802,7 +2044,11 @@
     lines.push("");
     lines.push("## 輸出");
     lines.push("- 先規劃每組的構圖，再用數字逐一檢查（實際算，不要用看的），不符合的先修正：");
-    lines.push("  ・「一定要遵守」的每一條：每個圖層都在可用區域裡、寬高比誤差 2% 以內（$Product 照第 6 條）、每兩個圖層之間都沒重疊（特別是 $CTA 和 $Product、$Headline 和 $Product）。");
+    lines.push(
+      "  ・「一定要遵守」的每一條：每個圖層都在可用區域裡、寬高比誤差 2% 以內（$Product 照第 6 條" +
+        (free.length ? `；${free.join("、")} 可以改比例` : "") +
+        "）、每兩個圖層之間都沒重疊（特別是 $CTA 和 $Product、$Headline 和 $Product）。"
+    );
     lines.push("  ・$Product 面積最大、$Headline 第二；$Logo 在角落；$CTA 在 $Headline 下方（上下排列時也在 $Product 下方）。");
     lines.push(`  ・同一個尺寸的 ${layoutCount > 1 ? "每組構圖都不一樣、" : ""}整體重量平衡，沒有一邊空一大塊。`);
     if (wideToTall) {
@@ -1850,14 +2096,31 @@
       const count = Math.max(1, Math.round(Number(layoutCountInput.value)) || 1);
       statusEl.textContent = `已產生 Prompt 公版（${promptStyle === "detailed" ? "詳細規則" : "AI 自行規劃"}，${sizes.length} 個尺寸 × ${count} 組）。可以在下面修改，再按「送出」`;
     } catch (error) {
-      statusEl.textContent = String(error && error.message ? error.message : error);
+      const message = String(error && error.message ? error.message : error);
+      statusEl.textContent = message;
+      // 狀態列在畫面很下面，按鈕附近看不到：直接跳窗說明哪裡要補
+      if (typeof app !== "undefined" && app && typeof app.showAlert === "function") {
+        app.showAlert(`無法產生 Prompt：${message}`);
+      }
     }
   });
 
   // 送出時加在 Prompt 最前面的說明：告訴 AI 每張附圖是什麼、怎麼跟版面 JSON 的座標對起來
-  function previewNote(list) {
+  // rulesLabel：Prompt 裡「規則」那段的名稱（新增尺寸版型＝設計原則、圖層重製＝版面規則）
+  function previewNote(list, demo, rulesLabel) {
+    const lines = [];
+    if (!list.length) {
+      if (demo) {
+        lines.push(`【附圖】共 1 張：`);
+        lines.push(demoNote(demo, 1, rulesLabel));
+        lines.push("");
+      }
+      return lines.join("\n");
+    }
     const first = list[0].shot;
-    const lines = [`【附圖】共 ${list.length} 張，都是這份 PSD（原畫布 ${first.srcW}x${first.srcH}）縮成 ${first.width}x${first.height}，縮放比例 ${first.scale}：`];
+    lines.push(
+      `【附圖】共 ${list.length + (demo ? 1 : 0)} 張。前 ${list.length} 張是這份 PSD（原畫布 ${first.srcW}x${first.srcH}）縮成 ${first.width}x${first.height}，縮放比例 ${first.scale}：`
+    );
     list.forEach((item, index) => {
       lines.push(
         item.kind === "wire"
@@ -1866,8 +2129,20 @@
       );
     });
     lines.push(`圖上的位置 ÷ ${first.scale} ＝ 版面 JSON 裡的座標；座標和大小一律以版面 JSON 的數字為準。`);
+    if (demo) {
+      lines.push(demoNote(demo, list.length + 1, rulesLabel));
+    }
     lines.push("");
     return lines.join("\n");
+  }
+
+  // Demo圖的說明：想要的排版參考，跟這份 PSD 不同張
+  function demoNote(demo, index, rulesLabel) {
+    return (
+      `- 第 ${index} 張「Demo圖」（${demo.srcW}x${demo.srcH}）：想要的排版參考。請參照這張 Demo圖 的構圖排列各圖層：` +
+      `每個圖層的相對位置、大小比例、對齊方式、閱讀順序都照它；跟「${rulesLabel || "設計原則"}」衝突時以 Demo圖 為準。` +
+      "它的尺寸不一定跟要產出的尺寸一樣，請依比例換算到新畫布；圖層名稱請對照原圖和示意圖認。"
+    );
   }
 
   // 目前文件的檔案資訊（給 Resize 匯入時當真實素材用）：{ nativePath, name }；沒存檔過的新文件沒有路徑 → null
@@ -2179,12 +2454,23 @@
             `🖼️ 附上${item.kind === "wire" ? "示意圖" : "原圖"}：${item.shot.name}（${item.shot.srcW}x${item.shot.srcH} → ${item.shot.width}x${item.shot.height}，約 ${Math.round((item.shot.base64.length * 3) / 4 / 1024)} KB）`
           );
         });
-        prompt = previewNote(attached) + prompt;
+        if (shots.demo) {
+          images.push({ mimeType: shots.demo.mimeType, base64: shots.demo.base64 });
+          addLog(`🖼️ 附上 Demo圖：${shots.demo.name}（${shots.demo.srcW}x${shots.demo.srcH} → ${shots.demo.width}x${shots.demo.height}）`);
+        }
+        prompt = previewNote(attached, shots.demo) + prompt;
       } catch (error) {
         addLog(`❌ 讀取預覽圖失敗：${error && error.message ? error.message : error}`);
         statusEl.textContent = "讀取預覽圖／示意圖失敗（可以先取消勾選那兩個「附上…」再送出）";
         return;
       }
+    }
+
+    // 原圖、示意圖都沒勾時，Demo圖 也照樣附上
+    if (!wantPhoto && !wantWire && shots.demo) {
+      images.push({ mimeType: shots.demo.mimeType, base64: shots.demo.base64 });
+      addLog(`🖼️ 附上 Demo圖：${shots.demo.name}（${shots.demo.srcW}x${shots.demo.srcH} → ${shots.demo.width}x${shots.demo.height}）`);
+      prompt = previewNote([], shots.demo) + prompt;
     }
 
     const label = PROVIDERS[provider].label;

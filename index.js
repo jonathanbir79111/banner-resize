@@ -3871,6 +3871,21 @@ function findLayerWhere(container, test) {
 }
 
 // 單一圖層在 PSD 版面上的位置大小（%），算法同 measureLayerFrames／originalVariantFor
+// $BG 只算畫布（或工作區域）內看得到的部分：背景常有超出畫布的天空、沙灘、裝飾，
+// 預覽擷取和產出也只取畫布內，量位置要一致，不然框會比畫布大、背景被放大只剩中間一塊
+function clipBackgroundBounds(name, b, frame) {
+  if (!sameLayerName(name, "$BG") || !b || !frame) {
+    return b;
+  }
+  const clipped = {
+    left: Math.max(b.left, frame.left),
+    top: Math.max(b.top, frame.top),
+    right: Math.min(b.right, frame.right),
+    bottom: Math.min(b.bottom, frame.bottom),
+  };
+  return clipped.right > clipped.left && clipped.bottom > clipped.top ? clipped : b;
+}
+
 function layerFrameIn(doc, layer, name) {
   const container = getMcdSourceContainer(doc, [], dollarLayerNames(doc));
   const frame =
@@ -3884,7 +3899,7 @@ function layerFrameIn(doc, layer, name) {
       : readLayerBounds(container);
   const width = Math.max(frame.right - frame.left, 1);
   const height = Math.max(frame.bottom - frame.top, 1);
-  const b = readLayerBounds(layer);
+  const b = clipBackgroundBounds(name, readLayerBounds(layer), frame);
   const spec = {
     leftPercent: roundTo(((b.left - frame.left) / width) * 100, 2),
     topPercent: roundTo(((b.top - frame.top) / height) * 100, 2),
@@ -4761,8 +4776,9 @@ const realMaterial = {
   blackout: new Map(),
   blackoutAll: false,
   blocks: new Map(),
-  // 比例不符、選了「到圖層製作重新做」的圖層（layerNameKey）：預覽先用母版的假色圖，不放真實素材那張比例不對的圖
-  placeholder: new Set(),
+  // 用「上傳圖層psd」換過的圖層（layerNameKey）：一律顯示真實素材，不做比例檢查
+  // （比例不符時用假圖的判斷是每次依目前 layout 重算，見 withAliasImages）
+  accepted: new Set(),
 };
 const realMaterialListeners = new Set();
 
@@ -4805,27 +4821,138 @@ let currentResizeTemplate = null;
 // Resize 分頁目前選的 layout（樣板）
 let currentResizeVariant = null;
 
-// ---------- 真實素材的 $Product 比例檢查 ----------
-// 目前選的 layout 裡 $Product 的框（例如直式 220x295）跟真實素材的 $Product（例如 455x193）比例差太多
-// → 問要不要到「圖層製作」重新做一張 $Product。差多少算太多：寬高比相差超過 1.3 倍
-const KV_RATIO_TOLERANCE = 1.3;
+// ---------- 真實素材的圖層比例檢查（所有圖層） ----------
+// 目前 layout 裡每個圖層的框，跟真實素材裡那個圖層的寬高比相差幾倍：
+//   < 1.5 倍：正常套入（等比放進框，差不多填滿）
+//   1.5～2 倍：預覽改用母版的假色圖（不跳窗，切 layout 時自動判斷）
+//   ≥ 2 倍：上傳真實素材時跳窗，列出這些圖層，可以勾選後帶到「AI面板 → 圖層重製」
+// 不檢查：$BG（一律滿版）、拉伸類（框本來就會變形）、隱藏的、沒有框高的、用「上傳圖層psd」換過的
+const RATIO_PLACEHOLDER = 1.5;
+const RATIO_DIALOG = 2;
 
-function kvRatioMismatch(doc) {
-  const template = currentResizeTemplate ? currentResizeTemplate() : null;
-  const variant = currentResizeVariant ? currentResizeVariant() : null;
-  if (!doc || !template || !template.values || !variant || !variant.elements) {
-    return null;
-  }
-  const key = Object.keys(variant.elements).find((name) => sameLayerName(name, "$Product"));
-  const spec = key ? variant.elements[key] : null;
-  if (!spec || spec.hidden || !(Number(spec.heightPercent) > 0)) {
+// 寬 ÷ 高 → 橫／偏橫／方／偏直／直（跳窗說明用；後面附上寬高比數字）
+function shapeOfRatio(r) {
+  const shape = r >= 2 ? "橫" : r >= 1.3 ? "偏橫" : r > 0.77 ? "方" : r > 0.5 ? "偏直" : "直";
+  return `${shape} ${Math.round(r * 100) / 100}`;
+}
+
+// 真實素材裡對應的圖層：同名，沒有就用去掉編號的（$Product2 → $Product）
+function findRealLayerFor(doc, name) {
+  return findLayerByName(doc, name) || findLayerByName(doc, String(name).replace(/\d+$/, ""));
+}
+
+// 這個圖層在 layout 裡的框（px）；沒有框高（高度隨圖層比例）回傳 null
+function frameSizeOf(template, variant, name) {
+  const spec = variant && variant.elements && variant.elements[name];
+  if (!spec || !(Number(spec.widthPercent) > 0) || !(Number(spec.heightPercent) > 0)) {
     return null;
   }
   const canvas = variantCanvasSize(template.values, variant);
-  const frameW = Math.round((Number(spec.widthPercent) / 100) * canvas.width);
-  const frameH = Math.round((Number(spec.heightPercent) / 100) * canvas.height);
-  const layer = findLayerByName(doc, key);
-  if (!layer || !(frameW > 0 && frameH > 0)) {
+  return {
+    w: Math.round((Number(spec.widthPercent) / 100) * canvas.width),
+    h: Math.round((Number(spec.heightPercent) / 100) * canvas.height),
+    canvasW: canvas.width,
+    canvasH: canvas.height,
+  };
+}
+
+// 比例相差 ≥ minDiff 倍的圖層（差最多的排前面）
+function ratioMismatches(doc, minDiff = RATIO_PLACEHOLDER, template, variant) {
+  template = template || (currentResizeTemplate ? currentResizeTemplate() : null);
+  variant = variant || (currentResizeVariant ? currentResizeVariant() : null);
+  if (!doc || !template || !template.values || !variant || !variant.elements) {
+    return [];
+  }
+  const out = [];
+  Object.keys(variant.elements).forEach((name) => {
+    const spec = variant.elements[name];
+    if (sameLayerName(name, "$BG") || !spec || spec.hidden || isStretched(name, spec)) {
+      return;
+    }
+    const frame = frameSizeOf(template, variant, name);
+    const layer = frame ? findRealLayerFor(doc, name) : null;
+    if (!layer || realMaterial.accepted.has(layerNameKey(layer.name)) || realMaterial.accepted.has(layerNameKey(name))) {
+      return;
+    }
+    let b;
+    try {
+      b = readLayerBounds(layer);
+    } catch (_error) {
+      return;
+    }
+    const layerW = Math.round(b.right - b.left);
+    const layerH = Math.round(b.bottom - b.top);
+    if (!(layerW > 0 && layerH > 0 && frame.w > 0 && frame.h > 0)) {
+      return;
+    }
+    const fr = frame.w / frame.h;
+    const lr = layerW / layerH;
+    const diff = Math.max(fr / lr, lr / fr);
+    if (diff >= minDiff) {
+      out.push({
+        name,
+        layerName: String(layer.name),
+        frameW: frame.w,
+        frameH: frame.h,
+        layerW,
+        layerH,
+        canvasW: frame.canvasW,
+        canvasH: frame.canvasH,
+        diff,
+        templateName: template.name || "",
+        variantName: variant.outputDocument || "",
+      });
+    }
+  });
+  return out.sort((a, b) => b.diff - a.diff);
+}
+
+// 跳窗：列出比例差很多的圖層（預設全勾）；按「跳轉AI圖層重製」回傳勾選的名稱，取消回傳 null
+async function askRemakeLayers(list) {
+  const dialog = document.getElementById("kv-ratio-dialog");
+  const box = document.getElementById("kv-ratio-list");
+  if (!dialog || !box) {
+    return null;
+  }
+  const first = list[0];
+  document.getElementById("kv-ratio-text").textContent =
+    `以下圖層的比例跟這個 layout（${first.variantName || first.templateName}）的框差很多，先用假圖顯示：`;
+  box.innerHTML = "";
+  const checks = [];
+  list.forEach((item) => {
+    // 不用 settings-field-row：那個 class 會把 input 變成白底、撐滿的輸入框
+    const label = document.createElement("label");
+    label.style.display = "flex";
+    label.style.alignItems = "center";
+    label.style.gap = "8px";
+    label.style.margin = "6px 0";
+    label.style.color = "#FFFFFF";
+    const check = document.createElement("input");
+    check.type = "checkbox";
+    check.checked = true;
+    check.style.margin = "0";
+    const lr = item.layerW / item.layerH;
+    const fr = item.frameW / item.frameH;
+    const text = document.createElement("span");
+    text.style.color = "#FFFFFF";
+    text.textContent =
+      `${item.name}　素材 ${item.layerW}x${item.layerH}（${shapeOfRatio(lr)}）→ 框 ${item.frameW}x${item.frameH}（${shapeOfRatio(fr)}）`;
+    label.appendChild(check);
+    label.appendChild(text);
+    box.appendChild(label);
+    checks.push([check, item.name]);
+  });
+  const ok = await showDialog(dialog, "圖層比例不符");
+  if (!ok) {
+    return null;
+  }
+  return checks.filter(([check]) => check.checked).map(([, name]) => name);
+}
+
+// 圖層重製要用的資料：模組＋layout＋圖層 → 來源 PSD 裡的圖層、目標框大小（給 openLayerToolForKv）
+function remakeInfoFor(doc, template, variant, name) {
+  const layer = findRealLayerFor(doc, name);
+  if (!layer) {
     return null;
   }
   let b;
@@ -4834,19 +4961,25 @@ function kvRatioMismatch(doc) {
   } catch (_error) {
     return null;
   }
-  const layerW = Math.round(b.right - b.left);
-  const layerH = Math.round(b.bottom - b.top);
-  if (!(layerW > 0 && layerH > 0)) {
-    return null;
-  }
-  const diff = Math.max((frameW / frameH) / (layerW / layerH), (layerW / layerH) / (frameW / frameH));
-  if (diff < KV_RATIO_TOLERANCE) {
-    return null;
+  const layerW = Math.max(1, Math.round(b.right - b.left));
+  const layerH = Math.max(1, Math.round(b.bottom - b.top));
+  const canvas = variantCanvasSize(template.values, variant);
+  const spec = (variant.elements && variant.elements[name]) || {};
+  // 框：$BG 或沒設定寬度＝整個畫布；沒設定高度＝照圖層比例
+  let frameW = canvas.width;
+  let frameH = canvas.height;
+  if (!sameLayerName(name, "$BG") && Number(spec.widthPercent) > 0) {
+    frameW = Math.round((Number(spec.widthPercent) / 100) * canvas.width);
+    frameH =
+      Number(spec.heightPercent) > 0
+        ? Math.round((Number(spec.heightPercent) / 100) * canvas.height)
+        : Math.round((frameW * layerH) / layerW);
   }
   return {
+    doc,
     layerName: String(layer.name),
-    frameW,
-    frameH,
+    frameW: Math.max(1, frameW),
+    frameH: Math.max(1, frameH),
     layerW,
     layerH,
     canvasW: canvas.width,
@@ -4856,32 +4989,46 @@ function kvRatioMismatch(doc) {
   };
 }
 
-// 跳窗問：確認＝到「圖層製作」重新做 $Product；取消＝照現有圖層套入
-async function askKvRemake(info) {
-  const dialog = document.getElementById("kv-ratio-dialog");
-  if (!dialog) {
-    return false;
+// 圖層重製的來源 PSD：有真實素材用真實素材，否則用模組的母版（沒開就開一份複本）
+async function remakeSourceDoc(template) {
+  const real = activeRealMaterial();
+  if (real) {
+    return real;
   }
-  // 看畫布的方向（$Product 框可能接近正方形，例如 350x750 的 322x320）
-  const direction =
-    info.canvasH > info.canvasW ? "直向" : info.canvasH < info.canvasW ? "橫向" : "方形";
-  document.getElementById("kv-ratio-text").textContent =
-    `目前尺寸為${direction} Banner（${info.variantName || info.templateName}：$Product 框 ${info.frameW}x${info.frameH}），` +
-    `真實素材的 $Product 是 ${info.layerW}x${info.layerH}，比例需要重新製作。\n\n` +
-    `請問要移至「AI面板 → 圖層重製」生成嗎？\n不論選哪個，$Product 都先不套入（預覽用假圖），其他圖層照常套入。`;
-  return showDialog(dialog, "$Product 比例不符");
+  if (!template || !template.source) {
+    return null;
+  }
+  let doc = findOpenDocumentForTemplate(template);
+  if (!doc) {
+    const file = await resolveTemplateSourceFile(template.source);
+    if (!file) {
+      return null;
+    }
+    doc = await openTemplateWorkingCopy(file, template);
+  }
+  return doc;
 }
 
-// 上傳真實素材的最後一步：先檢查 $Product 比例（跳窗要在擷取預覽之前），再更新預覽；選「確認」就帶去圖層製作
+// 給「AI面板 → 圖層重製」用：Resize 的模組清單、某個模組的 layout、算圖層的目標框
+window.resizeRemakeApi = {
+  templates: () =>
+    moduleStore.templates.filter((template) => template && template.values && template.values.variants.length),
+  sourceDoc: remakeSourceDoc,
+  infoFor: remakeInfoFor,
+  current: () => ({
+    template: currentResizeTemplate ? currentResizeTemplate() : null,
+    variant: currentResizeVariant ? currentResizeVariant() : null,
+  }),
+};
+
+// 上傳真實素材的最後一步：比例差 ≥ 2 倍的圖層跳窗（要在擷取預覽之前），再更新預覽；
+// 按「跳轉AI圖層重製」就帶著勾選的圖層到 AI面板 → 圖層重製
 async function finishRealMaterialUpload(doc) {
-  const mismatch = kvRatioMismatch(doc);
-  const remake = mismatch ? await askKvRemake(mismatch) : false;
-  if (mismatch) {
-    // 比例不對的 $Product 不套入（確認或取消都一樣）：預覽先用母版的假色圖，其他圖層照常套入真實素材
-    realMaterial.placeholder.add(layerNameKey(mismatch.layerName));
-  }
+  const list = ratioMismatches(doc, RATIO_DIALOG);
+  const picked = list.length ? await askRemakeLayers(list) : null;
+  const remake = Boolean(picked && picked.length);
   if (remake) {
-    // 先切到「工具」分頁：Resize 看不到時預覽會延後擷取，不會跟圖層製作的複製搶 Photoshop
+    // 先切到「AI面板」：Resize 看不到時預覽會延後擷取，不會跟圖層重製的複製搶 Photoshop
     const tab = document.querySelector('[data-main-tab="tools"]');
     if (tab) {
       tab.click();
@@ -4889,8 +5036,9 @@ async function finishRealMaterialUpload(doc) {
     await new Promise((resolve) => setTimeout(resolve, 50));
   }
   notifyRealMaterialChanged();
-  if (remake && typeof window.openLayerToolForKv === "function") {
-    await window.openLayerToolForKv({ doc, ...mismatch });
+  if (remake && typeof window.openLayerRemake === "function") {
+    const { template, variant } = window.resizeRemakeApi.current();
+    await window.openLayerRemake({ template, variant, layers: picked });
   }
 }
 
@@ -5298,7 +5446,7 @@ async function uploadRealMaterial(picked) {
     realMaterial.blackout = new Map(); // 新的複本是原色
     realMaterial.blackoutAll = false;
     realMaterial.blocks = new Map();
-    realMaterial.placeholder = new Set(); // 新的真實素材：重新檢查比例
+    realMaterial.accepted = new Set(); // 新的真實素材：重新檢查比例
     realMaterial.names = names;
     // 先問缺少的圖層、再重新擷取預覽：對話框開著時 Photoshop 不能擷取，
     // 兩個同時進行會讓擷取卡住（留下 preview-temp、預覽一片空白）
@@ -5397,7 +5545,7 @@ async function uploadRealLayer(name, template) {
     }
     realMaterial.names = dollarLayerNames(doc);
     if (placed.length) {
-      realMaterial.placeholder.delete(layerNameKey(name)); // 換上新圖（例如重新做好的 $Product）：預覽改回用真實素材
+      realMaterial.accepted.add(layerNameKey(name)); // 換上新圖（例如重新做好的 $Product）：預覽一律用真實素材
     }
     if (failed.length) {
       await app.showAlert(`放入失敗：\n${failed.join("\n")}`);
@@ -5414,7 +5562,7 @@ async function uploadRealLayer(name, template) {
 }
 
 function clearRealMaterial() {
-  realMaterial.placeholder = new Set();
+  realMaterial.accepted = new Set();
   realMaterial.doc = null;
   realMaterial.fileName = "";
   realMaterial.names = [];
@@ -6529,17 +6677,6 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
       ...layerNames(),
       ...(variant ? Object.keys(variant.elements) : []),
     ]);
-    // 要重新製作的圖層（比例不符按了「確認」）：拿掉真實素材的圖，下面改用母版的假色圖
-    if (realMaterial.placeholder.size) {
-      Object.keys(out.images).forEach((name) => {
-        const key = layerNameKey(name);
-        const baseKey = layerNameKey(name.replace(/\d+$/, ""));
-        if (realMaterial.placeholder.has(key) || realMaterial.placeholder.has(baseKey)) {
-          delete out.images[name];
-          out.order = out.order.filter((item) => item !== name);
-        }
-      });
-    }
     wanted.forEach((name) => {
       const base = sourceLayerName(name);
       if (out.images[name] || base === name || !out.images[base]) {
@@ -6549,6 +6686,25 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
       out.order.splice(out.order.indexOf(base) + 1, 0, name);
       out.aliases.add(name);
     });
+    // 比例跟「目前這個 layout」的框差 ≥ 1.5 倍的圖層：拿掉真實素材的圖，下面改用母版的假色圖。
+    // 每次切 layout 都重算（傳進來的 cache 是原始擷取結果，切回比例合適的 layout 真圖會再出現）
+    let mismatched = new Set();
+    try {
+      mismatched = new Set(ratioMismatches(activeRealMaterial(), RATIO_PLACEHOLDER).map((item) => layerNameKey(item.name)));
+    } catch (_error) {
+      mismatched = new Set();
+    }
+    if (mismatched.size) {
+      Object.keys(out.images).forEach((name) => {
+        if (mismatched.has(layerNameKey(name))) {
+          delete out.images[name];
+          out.order = out.order.filter((item) => item !== name);
+        }
+      });
+      setStatus(
+        `比例跟這個 layout 的框差很多，先用假圖：${[...mismatched].length} 個圖層（可在 AI面板 → 圖層重製 重做）`,
+      );
+    }
     // 真實素材沒提供的圖層（上傳缺少圖層時按「略過」的）：沿用母版的假色圖，
     // 依母版的上下順序插在它下面那層之後
     const fallback = state.fallbackCache;
@@ -7303,6 +7459,10 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
       );
     }
     updateTemplateHint();
+    // AI面板 → 圖層重製 的尺寸模組選單跟著 Resize 更新
+    if (!isApply && typeof window.refreshRemakeModules === "function") {
+      window.refreshRemakeModules();
+    }
   }
 
   function renderVariantPicker() {
@@ -8930,6 +9090,7 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
       if (real) {
         refreshExtraNames(); // 加上用假色圖代替的圖層
       }
+      state.realCacheRaw = real ? cache : null; // 原始擷取結果：切 layout 時從這份重算代替圖
       state.previewCache = real ? withAliasImages(cache) : cache;
       renderElementPicker(); // 圖層清單跟著預覽來源更新
       renderPreview();
@@ -11086,7 +11247,7 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
     if (usingRealMaterial()) {
       // 每個樣板用 $Product 代替的編號圖層不一樣，圖層清單和代替用的圖重算
       if (state.previewCache) {
-        state.previewCache = withAliasImages(state.previewCache);
+        state.previewCache = withAliasImages(state.realCacheRaw || state.previewCache);
       }
       refreshExtraNames();
     }
@@ -11226,50 +11387,17 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
         await app.showAlert("AI面板還沒載入，請 Unload → Load 外掛");
         return;
       }
-      const real = usingRealMaterial();
-      const doc = real ? activeRealMaterial() : await ensureMasterOpen(false);
-      if (!isDocumentOpen(doc)) {
+      if (typeof window.openLayerRemake !== "function") {
+        await app.showAlert("AI面板還沒載入，請 Unload → Load 外掛");
+        return;
+      }
+      // 母版沒開就先開（圖層重製會從這份 PSD 複製一份去做）
+      if (!usingRealMaterial() && !(await ensureMasterOpen(false))) {
         await app.showAlert("找不到這個模組的 PSD：請確認母版在存取資料夾裡，或先上傳真實素材");
         return;
       }
-      const layer = findLayerByName(doc, real ? sourceLayerName(name) : name);
-      if (!layer) {
-        await app.showAlert(`${doc.name} 裡找不到圖層 ${name}`);
-        return;
-      }
-      let b;
-      try {
-        b = readLayerBounds(layer);
-      } catch (error) {
-        await app.showAlert(`讀不到 ${name} 的大小：${error.message || error}`);
-        return;
-      }
-      const layerW = Math.max(1, Math.round(b.right - b.left));
-      const layerH = Math.max(1, Math.round(b.bottom - b.top));
-      const canvas = variantCanvasSize(template.values, variant);
-      const spec = variant.elements[name] || {};
-      // 框的大小：$BG 或沒設定寬度＝整個畫布；沒設定高度＝照圖層比例
-      let frameW = canvas.width;
-      let frameH = canvas.height;
-      if (!sameLayerName(name, "$BG") && Number(spec.widthPercent) > 0) {
-        frameW = Math.round((Number(spec.widthPercent) / 100) * canvas.width);
-        frameH =
-          Number(spec.heightPercent) > 0
-            ? Math.round((Number(spec.heightPercent) / 100) * canvas.height)
-            : Math.round((frameW * layerH) / layerW);
-      }
-      await window.openLayerToolForKv({
-        doc,
-        layerName: String(layer.name),
-        frameW: Math.max(1, frameW),
-        frameH: Math.max(1, frameH),
-        layerW,
-        layerH,
-        canvasW: canvas.width,
-        canvasH: canvas.height,
-        templateName: template.name || "",
-        variantName: variant.outputDocument || "",
-      });
+      // 跟比例不符跳窗按「跳轉AI圖層重製」一樣：帶著模組、layout、這個圖層到 AI面板 → 圖層重製
+      await window.openLayerRemake({ template, variant, layers: [name] });
     });
   }
   // Resize：把選的圖層換成上傳的檔案（放進真實素材）
@@ -12893,7 +13021,7 @@ function measureLayerFrames(
   const height = Math.max(frame.bottom - frame.top, 1);
   const frames = {};
   for (const name of Object.keys(layers)) {
-    const b = readLayerBounds(layers[name]);
+    const b = clipBackgroundBounds(name, readLayerBounds(layers[name]), frame);
     frames[name] = {
       left: ((b.left - frame.left) / width) * 100,
       top: ((b.top - frame.top) / height) * 100,

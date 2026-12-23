@@ -80,6 +80,8 @@
     }
     if (index === TOOL_LAYER) {
       setTimeout(render, 0);
+      // Resize 的模組可能有新增／刪除：重新列（保留目前選的）
+      setTimeout(() => window.refreshRemakeModules && window.refreshRemakeModules(!remakePick.tName), 0);
     }
     if (index === TOOL_AI) {
       notifyAiToolShown();
@@ -111,6 +113,9 @@
       setTimeout(() => {
         if (currentTool === TOOL_LAYER) {
           render();
+          if (window.refreshRemakeModules) {
+            window.refreshRemakeModules();
+          }
         } else if (currentTool === TOOL_AI) {
           notifyAiToolShown();
         }
@@ -361,6 +366,7 @@
       return;
     }
     view.busy = true;
+    let uploaded = false;
     try {
       await loadToolCopy(
         async () => {
@@ -375,10 +381,26 @@
         },
         file.name,
       );
+      // 自己上傳的 PSD 不屬於任何模組：清掉模組／layout，「要重製的圖層」改列這份 PSD 的 $ 圖層
+      remakePick.tName = null;
+      remakePick.vIndex = -1;
+      remakePick.checked = [];
+      remakePick.loaded = "";
+      remakeStatus("");
+      renderRemakeModules();
+      uploaded = true;
     } catch (error) {
       await app.showAlert(`上傳失敗：${describeModalError(error)}`);
     } finally {
       view.busy = false;
+    }
+    // 整份 PSD 只有一個 $ 圖層（例如 $BG.psd）：直接勾它、帶進「重製圖層」，圖層清單展開成它裡面的子圖層
+    if (uploaded && docOpen()) {
+      const names = docDollarNames(toolStore.doc);
+      if (names.length === 1) {
+        remakePick.checked = names;
+        renderRemakeLayers();
+      }
     }
   });
 
@@ -446,7 +468,8 @@
           continue;
         }
         try {
-          await layer.delete();
+          // 群組連裡面的子圖層一起刪（只刪群組時，有些版本會把子圖層留在外面，圖層清單就會混進別的圖層）
+          await deleteLayerDeep(doc, layer);
         } catch (_error) {
           // 刪不掉（例如鎖定）就留著
         }
@@ -538,6 +561,13 @@
             templateName: info.templateName,
             variantName: info.variantName,
           };
+          // 下載檔名＝尺寸模組_layout_重製圖層（例：1200x628_AI_1223-1656_1200x628_1_$BG）；檔名不能用的字元換成 -
+          const nameParts = [info.templateName, info.variantName, info.layerName]
+            .map((part) => String(part || "").trim())
+            .filter(Boolean);
+          if (nameParts.length) {
+            toolStore.baseName = nameParts.join("_").replace(/[\\/:*?"<>|]/g, "-");
+          }
           const group = findLayerByName(copy, info.layerName);
           if (group && canSearchChildren(group)) {
             toolStore.expandName = info.layerName;
@@ -569,6 +599,351 @@
     } finally {
       view.busy = false;
     }
+  };
+
+  // ----- 選要重製的圖層：尺寸模組 → layout → 勾選圖層 → 下拉選一個帶進來（用 openLayerToolForKv） -----
+  // 用名稱／索引記住選擇（module.json 重新讀取後模組物件會換新，用物件比對會被清掉）
+  const remakePick = {
+    templates: [], // Resize 有 layout 的模組
+    entries: [], // 模組下拉每一項：{ label, template }（提示、分組標題 template 是 null；標題 header: true）
+    signature: "", // 模組清單（名稱＋固定與否）；Resize 重畫選單時一樣就不重列
+    tName: null, // 選的模組名稱
+    vIndex: -1, // 選的 layout（索引）
+    checked: [], // 勾選的圖層名稱（照 layout 裡的順序）
+    loaded: "", // 目前帶進來的圖層（模組|layout|圖層），一樣就不重新帶
+    quietUntil: 0, // 外掛自己設定下拉選單後的一小段時間：選單發出的 change 不是使用者選的，忽略
+  };
+  // 外掛用程式換選單的值時，sp-picker 也會發 change（有時稍晚才發）：這段時間內的 change 都不處理
+  const quietPickers = () => {
+    remakePick.quietUntil = Date.now() + 400;
+  };
+  const pickerQuiet = () => Date.now() < remakePick.quietUntil;
+  const remakeApi = () => window.resizeRemakeApi || null;
+  const remakeStatus = (text) => {
+    const el = $("tool-remake-status");
+    if (el) {
+      el.textContent = text || "";
+    }
+  };
+  const variantLabelOf = (variant, i) => String((variant && variant.outputDocument) || `layout ${i + 1}`);
+  const remakeTemplate = () => remakePick.templates.find((t) => t.name === remakePick.tName) || null;
+  const remakeVariant = () => {
+    const template = remakeTemplate();
+    return template ? template.values.variants[remakePick.vIndex] || null : null;
+  };
+
+  // 模組下拉：第一項是提示；重新列模組時保留目前選的（依名稱）
+  function renderRemakeModules() {
+    const api = remakeApi();
+    const picker = $("tool-remake-module");
+    if (!api || !picker) {
+      return;
+    }
+    // 跟 Resize 的「選擇尺寸」一樣：不列內建「預設」；有固定模組時分「固定模組／新模組」兩組
+    remakePick.templates = api.templates().filter((t) => !t.builtin);
+    remakePick.signature = remakeSignature(remakePick.templates);
+    const item = (t) => ({ label: String(t.name || "（未命名模組）"), template: t });
+    const pinned = remakePick.templates.filter((t) => t.pinned === true);
+    const others = remakePick.templates.filter((t) => t.pinned !== true);
+    const entries = [{ label: "（請選擇尺寸模組）", template: null }];
+    if (pinned.length) {
+      entries.push({ label: `── 固定模組(${pinned.length}組) ──`, template: null, header: true }, ...pinned.map(item));
+      if (others.length) {
+        entries.push({ label: `── 新模組(${others.length}組) ──`, template: null, header: true }, ...others.map(item));
+      }
+    } else {
+      entries.push(...others.map(item));
+    }
+    remakePick.entries = entries;
+    if (entries.length === 1) {
+      entries[0].label = "（Resize 還沒有尺寸模組）";
+    }
+    quietPickers();
+    fillPicker(picker, entries.map((entry) => entry.label));
+    picker.querySelectorAll("sp-menu-item").forEach((menuItem, i) => {
+      if (entries[i] && entries[i].header) {
+        menuItem.setAttribute("disabled", "");
+        menuItem.classList.add("menu-group-head");
+      }
+    });
+    const index = entries.findIndex((entry) => entry.template && entry.template.name === remakePick.tName);
+    if (index < 0 && remakePick.tName) {
+      remakePick.tName = null;
+      remakePick.vIndex = -1;
+      remakePick.checked = [];
+    }
+    setPickerIndex(picker, Math.max(index, 0));
+    renderRemakeVariants();
+  }
+
+  function remakeSignature(list) {
+    return list.map((t) => `${t.pinned === true ? 1 : 0}${t.name}`).join("\n");
+  }
+
+  // Resize 的模組選單重畫時呼叫（index.js）：模組有新增／刪除／改名／固定才重列，保留目前選的
+  // 選單實際的選項數跟清單不一樣（例如藏起來時填的，UXP 沒畫出來）也重列
+  window.refreshRemakeModules = (force) => {
+    const api = remakeApi();
+    const picker = $("tool-remake-module");
+    if (!api || !picker || view.busy) {
+      return;
+    }
+    const shown = picker.querySelectorAll("sp-menu-item").length;
+    if (
+      force ||
+      shown !== remakePick.entries.length ||
+      remakeSignature(api.templates().filter((t) => !t.builtin)) !== remakePick.signature
+    ) {
+      renderRemakeModules();
+    }
+  };
+  // 點開尺寸模組選單前確認清單是最新的
+  ["pointerdown", "mousedown", "focus"].forEach((type) => {
+    $("tool-remake-module").addEventListener(type, () => window.refreshRemakeModules());
+  });
+
+  // layout 下拉：選了模組但還沒選 layout 時，預設第一個 layout
+  function renderRemakeVariants() {
+    const picker = $("tool-remake-variant");
+    if (!picker) {
+      return;
+    }
+    const template = remakeTemplate();
+    const variants = template ? template.values.variants : [];
+    quietPickers();
+    fillPicker(picker, ["（請選擇 layout）", ...variants.map(variantLabelOf)]);
+    if (!variants[remakePick.vIndex]) {
+      remakePick.vIndex = variants.length ? 0 : -1;
+    }
+    setPickerIndex(picker, remakePick.vIndex >= 0 ? remakePick.vIndex + 1 : 0);
+    renderRemakeLayers();
+  }
+
+  // 這個 layout 的圖層（隱藏的不列），前面有勾選框
+  function renderRemakeLayers() {
+    const box = $("tool-remake-layers");
+    if (!box) {
+      return;
+    }
+    box.innerHTML = "";
+    const variant = remakeVariant();
+    // 沒選模組／layout，但用「上傳圖檔」開了 PSD：列這份 PSD 裡的 $ 圖層，勾了直接在這份裡展開
+    const local = !variant && docOpen();
+    if (!variant && !local) {
+      const hint = document.createElement("span");
+      hint.className = "prompt-unit";
+      hint.textContent = "（先選尺寸模組和 layout，或按「上傳圖檔」）";
+      box.appendChild(hint);
+      remakePick.checked = [];
+      renderRemakeTargets();
+      return;
+    }
+    const names = local
+      ? docDollarNames(toolStore.doc)
+      : Object.keys(variant.elements || {}).filter((name) => {
+          const spec = variant.elements[name];
+          return spec && !spec.hidden;
+        });
+    remakePick.checked = remakePick.checked.filter((name) => names.includes(name));
+    names.forEach((name) => {
+      const label = document.createElement("label");
+      label.className = "prompt-unit";
+      const check = document.createElement("input");
+      check.type = "checkbox";
+      check.checked = remakePick.checked.includes(name);
+      check.addEventListener("change", () => {
+        remakePick.checked = names.filter((item) => (item === name ? check.checked : remakePick.checked.includes(item)));
+        renderRemakeTargets();
+      });
+      label.appendChild(check);
+      label.appendChild(document.createTextNode(` ${name}`));
+      box.appendChild(label);
+    });
+    renderRemakeTargets();
+  }
+
+  // 這份 PSD 裡的 $ 圖層名稱（$ 群組不往裡找；一般群組往裡找），由上往下、不重複
+  function docDollarNames(doc) {
+    const out = [];
+    (function walk(node) {
+      for (const layer of listLayers(node)) {
+        const name = String(layer.name || "").trim();
+        if (name.startsWith("$")) {
+          if (!out.some((item) => sameLayerName(item, name))) {
+            out.push(name);
+          }
+        } else if (canSearchChildren(layer)) {
+          walk(layer);
+        }
+      }
+    })(doc);
+    return out;
+  }
+
+  // 「重製圖層」下拉：只列勾選的；目前帶進來的不在清單裡就改帶第一個
+  function renderRemakeTargets() {
+    const picker = $("tool-remake-target");
+    if (!picker) {
+      return;
+    }
+    const list = remakePick.checked;
+    quietPickers();
+    fillPicker(picker, list.length ? list : ["（先勾選要重製的圖層）"]);
+    if (!list.length) {
+      return;
+    }
+    const current = remakePick.loaded.split("|")[2] || "";
+    const index = Math.max(0, list.indexOf(current));
+    setPickerIndex(picker, index);
+    loadRemakeLayer(list[index]);
+  }
+
+  // 把這個圖層帶進圖層重製（來源：真實素材，或模組的母版）：只留這個圖層和它的子圖層，
+  // 新圖尺寸＝這個 layout 裡它的框
+  async function loadRemakeLayer(name) {
+    const api = remakeApi();
+    const template = remakeTemplate();
+    const variant = remakeVariant();
+    if (!variant && name && docOpen()) {
+      await expandLocalLayer(name);
+      return;
+    }
+    if (!api || !template || !variant || !name) {
+      return;
+    }
+    const key = `${template.name}|${remakePick.vIndex}|${name}`;
+    if (key === remakePick.loaded && docOpen()) {
+      return; // 已經是這個圖層
+    }
+    remakeStatus(`帶入 ${name} 中…`);
+    let doc = null;
+    try {
+      doc = await api.sourceDoc(template);
+    } catch (error) {
+      remakeStatus(`找不到來源 PSD：${error.message || error}`);
+      return;
+    }
+    if (!doc) {
+      remakeStatus("找不到來源 PSD：請在 Resize 上傳真實素材，或確認模組的母版在存取資料夾裡");
+      return;
+    }
+    const info = api.infoFor(doc, template, variant, name);
+    if (!info) {
+      remakeStatus(`${doc.name} 裡找不到圖層 ${name}`);
+      return;
+    }
+    remakePick.loaded = key;
+    await window.openLayerToolForKv(info);
+    remakeStatus(`來源：${doc.name}；新圖尺寸＝${name} 在 ${info.variantName} 的框 ${info.frameW}x${info.frameH}`);
+  }
+
+  // 沒選模組時：在目前上傳的 PSD 裡展開這個 $ 圖層（群組列出子圖層；智慧型物件先轉成圖層），不重新開檔
+  async function expandLocalLayer(name) {
+    const key = `local|${name}`;
+    if (key === remakePick.loaded && sameLayerName(toolStore.expandName, name)) {
+      return;
+    }
+    if (view.busy) {
+      return;
+    }
+    const doc = toolStore.doc;
+    view.busy = true;
+    try {
+      const target = findLayerByName(doc, name);
+      if (!target) {
+        setStatus(`這份 PSD 裡找不到 ${name}`);
+        return;
+      }
+      if (isSmartObject(target)) {
+        await runModal(async () => {
+          app.activeDocument = doc;
+          await expandSmartObject(doc, name);
+        }, `展開 ${name}`);
+      }
+      const group = findLayerByName(doc, name);
+      const childIds = new Set();
+      if (group && canSearchChildren(group)) {
+        (function collect(node) {
+          for (const child of listLayers(node)) {
+            childIds.add(child.id);
+            if (canSearchChildren(child)) {
+              collect(child);
+            }
+          }
+        })(group);
+      }
+      remakePick.loaded = key;
+      toolStore.expandName = name;
+      refreshLayers();
+      const child = view.layers.find((layer) => childIds.has(layer.id));
+      view.selectedId = child ? child.id : group ? group.id : view.selectedId;
+      setStatus("擷取預覽中…");
+      await reload("all");
+      setStatus("");
+      await saveSnapshot();
+      if (typeof window.onLayerToolLoaded === "function") {
+        try {
+          window.onLayerToolLoaded();
+        } catch (_error) {
+          // 忽略
+        }
+      }
+    } catch (error) {
+      setStatus(`展開 ${name} 失敗：${describeModalError(error)}`);
+    } finally {
+      view.busy = false;
+    }
+  }
+
+  $("tool-remake-module").addEventListener("change", (event) => {
+    if (pickerQuiet()) {
+      return;
+    }
+    const entry = remakePick.entries[readPickerIndex(event)];
+    if (entry && entry.header) {
+      return; // 分組標題不能選
+    }
+    const template = entry ? entry.template : null;
+    if ((template ? template.name : null) === remakePick.tName) {
+      return; // 沒換模組
+    }
+    remakePick.tName = template ? template.name : null;
+    remakePick.vIndex = -1; // renderRemakeVariants 會預設第一個 layout
+    remakePick.checked = [];
+    renderRemakeVariants();
+  });
+  $("tool-remake-variant").addEventListener("change", (event) => {
+    const index = readPickerIndex(event) - 1;
+    if (pickerQuiet() || index === remakePick.vIndex) {
+      return; // 外掛自己設的，或沒換 layout
+    }
+    remakePick.vIndex = index;
+    remakePick.checked = []; // 換 layout：圖層不一樣，重新勾
+    renderRemakeLayers();
+  });
+  $("tool-remake-target").addEventListener("change", (event) => {
+    if (pickerQuiet()) {
+      return;
+    }
+    const name = remakePick.checked[readPickerIndex(event)];
+    if (name) {
+      loadRemakeLayer(name);
+    }
+  });
+
+  // Resize 跳窗「跳轉AI圖層重製」／「AI圖層重製」按鈕：模組、layout、勾選的圖層都選好，帶第一個進來
+  window.openLayerRemake = async ({ template, variant, layers }) => {
+    const tab = document.querySelector('[data-main-tab="tools"]');
+    if (tab) {
+      tab.click();
+    }
+    setPickerIndex(toolPicker, TOOL_LAYER);
+    showTool(TOOL_LAYER);
+    remakePick.loaded = "";
+    remakePick.tName = template ? template.name : null;
+    remakePick.vIndex = template && variant ? template.values.variants.indexOf(variant) : -1;
+    remakePick.checked = (layers || []).slice();
+    renderRemakeModules(); // 依名稱選好模組 → layout → 勾選 → 帶入第一個
   };
 
   // ----- 新增Prompt模板：帶 PSD 尺寸和圖層名稱到 Prompt模板的「圖層製作」 -----
@@ -2708,6 +3083,7 @@
           fileName: toolStore.fileName,
           layout: buildLayoutJson(),
           kvTarget: toolStore.kvTarget,
+          expandName: toolStore.expandName, // 目前展開的 $ 群組（例如 $BG）
         }
       : null;
 

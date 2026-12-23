@@ -270,7 +270,8 @@
 
   // ----- 預覽：原圖／示意圖（跟 AI工具 一樣；點縮圖放大）-----
 
-  const shots = { photo: null, wire: null };
+  const shots = { photo: null, wire: null, demo: null };
+  const KIND_LABEL = { photo: "原圖", wire: "示意圖", demo: "Demo圖" };
   let previewKind = "photo";
   let previewBusy = false;
   let previewError = "";
@@ -282,11 +283,15 @@
     if (shot) {
       img.src = `data:${shot.mimeType};base64,${shot.base64}`;
       img.style.display = "";
-      info.textContent = `圖檔尺寸：${shot.srcW}x${shot.srcH}`;
+      info.textContent = `${previewKind === "demo" ? "Demo圖尺寸" : "圖檔尺寸"}：${shot.srcW}x${shot.srcH}`;
       return;
     }
     img.style.display = "none";
-    const label = previewKind === "wire" ? "示意圖" : "原圖";
+    if (previewKind === "demo") {
+      info.textContent = "還沒上傳 Demo圖";
+      return;
+    }
+    const label = KIND_LABEL[previewKind];
     info.textContent = previewBusy ? `${label}產生中…` : `${label}還沒產生${previewError ? `：${previewError}` : ""}`;
   }
 
@@ -328,9 +333,9 @@
   const previewPicker = $("tool-ai-preview-kind");
   previewPicker.addEventListener("change", (event) => {
     const index = typeof readPickerIndex === "function" ? readPickerIndex(event) : event.target.selectedIndex;
-    previewKind = index === 1 ? "wire" : "photo";
+    previewKind = index === 2 ? "demo" : index === 1 ? "wire" : "photo";
     showShot();
-    if (!shots[previewKind] && !previewBusy) {
+    if (previewKind !== "demo" && !shots[previewKind] && !previewBusy) {
       capturePreviews([previewKind]).catch(() => {});
     }
   });
@@ -348,7 +353,7 @@
       return;
     }
     $("tool-ai-preview-large").src = `data:${shot.mimeType};base64,${shot.base64}`;
-    const title = `${previewKind === "wire" ? "示意圖" : "原圖"}：${shot.name}（${shot.srcW}x${shot.srcH}）`;
+    const title = `${KIND_LABEL[previewKind]}：${shot.name}（${shot.srcW}x${shot.srcH}）`;
     openDialogCount += 1;
     try {
       await (dialog.uxpShowModal
@@ -361,6 +366,70 @@
     }
   });
   $("btn-tool-ai-preview-close").addEventListener("click", () => $("tool-ai-preview-dialog").close());
+
+  // ----- Demo圖：想要的排版參考（png／jpg／psd…，選填）。用 Photoshop 打開、合併縮圖，送出時一起附上 -----
+  function showDemoButtons() {
+    $("btn-tool-ai-demo-clear").style.display = shots.demo ? "" : "none";
+  }
+
+  async function uploadDemo() {
+    const ai = shared();
+    if (!ai) {
+      log("❌ 新增尺寸版型還沒載入，無法讀取 Demo圖");
+      return;
+    }
+    let file;
+    try {
+      file = await localFileSystem.getFileForOpening({ types: ["png", "jpg", "jpeg", "webp", "psd", "psb", "tif", "tiff"] });
+    } catch (error) {
+      log(`❌ 無法選擇檔案：${error.message || error}`);
+      return;
+    }
+    if (!file) {
+      return;
+    }
+    log(`🖼️ 讀取 Demo圖：${file.name}…`);
+    const opened = typeof findOpenDocumentByPath === "function" ? findOpenDocumentByPath(file.nativePath) : null;
+    let doc = opened;
+    try {
+      if (!doc) {
+        await runModal(async () => {
+          doc = await app.open(file);
+        }, "開啟 Demo圖");
+      }
+      if (!doc) {
+        throw new Error("Photoshop 打不開這個檔案");
+      }
+      const shot = await ai.capturePhoto(doc); // 複製一份合併、縮圖，原檔不動
+      shots.demo = { ...shot, name: file.name };
+      previewKind = "demo";
+      if (typeof setPickerIndex === "function") {
+        setPickerIndex(previewPicker, 2);
+      }
+      showShot();
+      // 選單換值的畫面更新有時比較慢：稍等再顯示一次，確定預覽是 Demo圖
+      setTimeout(() => {
+        previewKind = "demo";
+        showShot();
+      }, 80);
+      log(`✅ 已上傳 Demo圖：${file.name}（${shot.srcW}x${shot.srcH}），送出時會一起附上`);
+    } catch (error) {
+      log(`❌ Demo圖讀取失敗：${error && error.message ? error.message : error}`);
+    } finally {
+      // 外掛自己打開的就關掉（原本就開著的留著）
+      if (doc && !opened) {
+        await runModal(() => closeDocumentQuietly(doc), "關閉 Demo圖").catch(() => {});
+      }
+      showDemoButtons();
+    }
+  }
+  $("btn-tool-ai-demo-upload").addEventListener("click", uploadDemo);
+  $("btn-tool-ai-demo-clear").addEventListener("click", () => {
+    shots.demo = null;
+    showDemoButtons();
+    showShot();
+    log("已移除 Demo圖");
+  });
 
   // ----- 帶入目前圖檔：原圖尺寸、新圖尺寸（從 Resize 帶過來的 $Product 框）、圖層 -----
 
@@ -388,6 +457,46 @@
     return (layout.order || Object.keys(layout.elements)).slice().reverse();
   }
 
+  // ----- 可變形的圖層、背景／插圖模式 -----
+  const stretchSet = new Set(); // 勾成可變形的圖層（小寫名稱）
+  let stretchNames = []; // 目前圖檔的圖層（上層在前）
+
+  function renderStretchChecks(names) {
+    stretchNames = names;
+    const box = $("tool-ai-stretch-checks");
+    box.innerHTML = "";
+    if (!names.length) {
+      const hint = document.createElement("span");
+      hint.className = "prompt-unit";
+      hint.textContent = "（還沒有圖層）";
+      box.appendChild(hint);
+      return;
+    }
+    names.forEach((name) => {
+      const label = document.createElement("label");
+      label.className = "prompt-unit";
+      const check = document.createElement("input");
+      check.type = "checkbox";
+      check.checked = stretchSet.has(name.toLowerCase());
+      check.addEventListener("change", () => {
+        if (check.checked) {
+          stretchSet.add(name.toLowerCase());
+        } else {
+          stretchSet.delete(name.toLowerCase());
+        }
+      });
+      label.appendChild(check);
+      label.appendChild(document.createTextNode(` ${name}`));
+      box.appendChild(label);
+    });
+  }
+
+  const isStretchLayer = (name) => stretchSet.has(String(name).toLowerCase());
+  const isBgTarget = (info) => {
+    const name = (info && ((info.kvTarget && info.kvTarget.layerName) || info.expandName)) || "";
+    return /^\$?bg$/i.test(String(name).trim());
+  };
+
   function fillFromTool(overwriteTarget) {
     const info = typeof window.getToolLayerAiInfo === "function" ? window.getToolLayerAiInfo() : null;
     const status = $("tool-ai-layers-status");
@@ -407,6 +516,17 @@
     const kept = descriptions();
     const names = layerNames(layout);
     layersBox.value = names.map((name) => `- ${name}：${kept.get(name.toLowerCase()) || ""}`).join("\n");
+    // 換了一批圖層：勾過的可變形圖層只留還在的
+    const present = new Set(names.map((name) => name.toLowerCase()));
+    [...stretchSet].forEach((key) => {
+      if (!present.has(key)) {
+        stretchSet.delete(key);
+      }
+    });
+    renderStretchChecks(names);
+    if (overwriteTarget) {
+      $("tool-ai-overlap").checked = isBgTarget(info); // 重製 $BG：背景／插圖模式
+    }
     status.textContent =
       `已帶入 ${info.fileName || "目前圖檔"}：${layout.width}×${layout.height} px、${names.length} 個圖層` +
       (target ? `；新圖尺寸＝Resize 的 ${target.layerName} 框（${target.variantName || target.templateName}）` : "");
@@ -477,8 +597,10 @@
     }
     const desc = descriptions();
     const descOf = (name) => desc.get(name.toLowerCase()) || "";
-    const frames = names.filter((name) => isFrameLayer(name, descOf(name)));
-    const others = names.filter((name) => !frames.includes(name));
+    const stretchy = names.filter((name) => isStretchLayer(name));
+    const frames = names.filter((name) => !isStretchLayer(name) && isFrameLayer(name, descOf(name)));
+    const others = names.filter((name) => !frames.includes(name) && !stretchy.includes(name));
+    const overlap = $("tool-ai-overlap").checked;
     const ratio = (name) => {
       const e = layout.elements[name];
       return e && e.h > 0 ? Math.round((e.w / e.h) * 1000) / 1000 : 0;
@@ -532,7 +654,11 @@
     lines.push("1. 保留原設計的閱讀順序和層次（例如 標題 → 內容 → 附註），以及圖層之間的群組關係：icon 和它旁邊的文字是一組，要一起移動、保持對齊。");
     if (refine) {
       lines.push("2. 只改「要修改的地方」提到的部分；連帶需要讓位的圖層可以跟著移動，其他的不要動。");
-      lines.push("3. 改完之後整體還是要平衡：四周留白平均、內容不要擠在一邊。");
+      lines.push(
+        overlap
+          ? "3. 這是背景／插圖：畫布要整個被蓋滿，不能露出空白；前後層次照原本 JSON 的 order（越後面越上層），靠前面的圖層可以蓋住後面圖層的一部分。"
+          : "3. 改完之後整體還是要平衡：四周留白平均、內容不要擠在一邊。"
+      );
     } else if (wideToTall) {
       lines.push("2. 橫式改直式：原本左右並排的內容改成上下堆疊；原本排成一列的東西可以拆成多列，讓內容填滿直式的高度。");
     } else {
@@ -547,7 +673,11 @@
         `4. 框類圖層（${frames.join("、")}）要包住它框住的內容，跟著新版面改成新的寬高比；它的位置和大小由裡面的內容決定，四周留一點內距。`
       );
     }
-    lines.push(`${frames.length ? 5 : 4}. 整體在新畫布裡置中、四周留白平均，內容大約填滿畫布的 85%～95%，不要縮在中間一小塊、也不要一邊空一大塊。`);
+    lines.push(
+      overlap
+        ? `${frames.length ? 5 : 4}. 這是背景／插圖：新畫布要整個被蓋滿，不能露出空白；前後層次照原本 JSON 的 order（越後面越上層），靠前面的圖層可以蓋住後面圖層的一部分。`
+        : `${frames.length ? 5 : 4}. 整體在新畫布裡置中、四周留白平均，內容大約填滿畫布的 85%～95%，不要縮在中間一小塊、也不要一邊空一大塊。`
+    );
     }
     const rules = text(rulesBox).trim();
     if (rules && !refine) {
@@ -569,10 +699,30 @@
     if (frames.length) {
       lines.push(`   框類例外：${frames.join("、")} 可以改寬高比，請在它的設定加上 "fit": "nineSlice"（外掛會用九宮格拉伸，四角不變形）。`);
     }
-    lines.push(`3. 所有圖層都在畫布內：x ≥ 0、y ≥ 0、x + w ≤ ${dw}、y + h ≤ ${dh}。`);
-    lines.push(
-      `4. 圖層不能互相重疊${frames.length ? `（框類圖層和它框住的內容除外）` : ""}，彼此至少留 4px 間距。`
-    );
+    if (stretchy.length) {
+      lines.push(
+        `   可變形例外：${stretchy.join("、")} 可以改寬高比（直接拉伸），要蓋滿的範圍就照那個範圍給 w、h，請在它的設定加上 "fit": "stretch"。`
+      );
+    }
+    if (overlap) {
+      lines.push(
+        `3. 圖層可以超出畫布（貼邊、出血用），但每個圖層至少要有一部分在畫布內（0 ≤ x + w、x ≤ ${dw}、0 ≤ y + h、y ≤ ${dh}）。`
+      );
+    } else {
+      lines.push(`3. 所有圖層都在畫布內：x ≥ 0、y ≥ 0、x + w ≤ ${dw}、y + h ≤ ${dh}。`);
+    }
+    // 不能重疊只針對 $ 圖層（Resize 版面上的元素）；$ 群組裡的子圖層（sky、sand、Word1…）本來就可以疊
+    const dollars = names.filter((name) => name.startsWith("$"));
+    const plain = names.filter((name) => !name.startsWith("$"));
+    if (dollars.length > 1) {
+      lines.push(
+        `4. $ 圖層（${dollars.join("、")}）彼此不能重疊${frames.length ? `（框類圖層和它框住的內容除外）` : ""}，至少留 4px 間距` +
+          (rules ? "；版面規則有特別寫貼齊或間距的，間距照版面規則（例如貼齊＝間距 0），但一樣不能重疊" : "") +
+          (plain.length ? `；其他圖層（${plain.join("、")}）可以重疊，前後層次照原本 JSON 的 order（越後面越上層）。` : "。")
+      );
+    } else {
+      lines.push("4. 圖層可以互相重疊，前後層次照原本 JSON 的 order（越後面越上層）；照「要修改的地方」安排哪些要疊、疊在哪裡。");
+    }
     lines.push(`5. 座標和大小都是整數像素，相對於${refine ? "畫布" : "新畫布"}。`);
     lines.push("");
     lines.push("## 輸出");
@@ -580,7 +730,14 @@
     lines.push("- 只回「一個」```json 程式碼區塊，區塊外不要有任何文字；每個圖層都要完整寫出，不要省略、不要用「…」。");
     lines.push("{");
     lines.push(`  "width": ${dw}, "height": ${dh},`);
-    lines.push('  "elements": { "圖層名稱": { "x": 0, "y": 0, "w": 0, "h": 0 } }');
+    if (stretchy.length) {
+      lines.push('  "elements": {');
+      lines.push(`    "${stretchy[0]}": { "x": 0, "y": 0, "w": 0, "h": 0, "fit": "stretch" },`);
+      lines.push('    "圖層名稱": { "x": 0, "y": 0, "w": 0, "h": 0 }');
+      lines.push("  }");
+    } else {
+      lines.push('  "elements": { "圖層名稱": { "x": 0, "y": 0, "w": 0, "h": 0 } }');
+    }
     lines.push("}");
     lines.push("");
     lines.push(LAYOUT_MARKER);
@@ -754,11 +911,20 @@
             `🖼️ 附上${item.kind === "wire" ? "示意圖" : "原圖"}（${item.shot.srcW}x${item.shot.srcH} → ${item.shot.width}x${item.shot.height}）`
           );
         });
-        prompt = ai.previewNote(attached) + prompt;
+        if (shots.demo) {
+          images.push({ mimeType: shots.demo.mimeType, base64: shots.demo.base64 });
+          log(`🖼️ 附上 Demo圖：${shots.demo.name}（${shots.demo.srcW}x${shots.demo.srcH} → ${shots.demo.width}x${shots.demo.height}）`);
+        }
+        prompt = ai.previewNote(attached, shots.demo, "版面規則") + prompt;
       } catch (error) {
         log(`❌ 擷取失敗：${error && error.message ? error.message : error}（可以取消勾選那兩個「附上…」再送出）`);
         return;
       }
+    } else if (shots.demo) {
+      // 原圖、示意圖都沒勾時，Demo圖 也照樣附上
+      images.push({ mimeType: shots.demo.mimeType, base64: shots.demo.base64 });
+      log(`🖼️ 附上 Demo圖：${shots.demo.name}（${shots.demo.srcW}x${shots.demo.srcH} → ${shots.demo.width}x${shots.demo.height}）`);
+      prompt = ai.previewNote([], shots.demo, "版面規則") + prompt;
     }
 
     const id = (jobSeq += 1);
@@ -872,6 +1038,19 @@
     if (!(Number(layout.width) > 0 && Number(layout.height) > 0)) {
       layout.width = dw;
       layout.height = dh;
+    }
+    // 勾成可變形的圖層：AI 忘了寫 "fit": "stretch" 也一律拉伸（不等比縮放）
+    const forced = [];
+    Object.keys(layout.elements || {}).forEach((key) => {
+      const spec = layout.elements[key];
+      const base = key.replace(/ #\d+$/, "");
+      if (spec && typeof spec === "object" && isStretchLayer(base) && spec.fit !== "stretch") {
+        spec.fit = "stretch";
+        forced.push(key);
+      }
+    });
+    if (forced.length) {
+      log(`↔️ 可變形的圖層照框拉伸：${forced.join("、")}`);
     }
     log(`📥 匯入版面到圖層重製（${dw}x${dh}，${Object.keys(layout.elements || {}).length} 個圖層）…`);
     try {
