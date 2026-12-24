@@ -1912,6 +1912,15 @@
     } else {
       lines.push("（沒有特別指定）");
     }
+    // 使用者自己寫了設計原則（不是預設的通用原則），或有 Demo圖：自動規則只當補充，衝突時以設計原則為準，
+    // 也不再指定每組的直式排法（那會跟使用者指定的構圖打架）
+    const isEmptyLayerLine = (line) => /^\s*\d+\.\s*\$[^：:]+[：:]\s*$/.test(line);
+    const strippedRules = rules
+      .split(/\r?\n/)
+      .filter((line) => !isEmptyLayerLine(line))
+      .join("\n")
+      .trim();
+    const customRules = Boolean(shots.demo) || (strippedRules && strippedRules !== DEFAULT_DESIGN_RULES.trim());
     // 下面是依這次的尺寸和勾選自動加上的規則（不是每個案子都有）
     const auto = [];
     const hasSuperWide = list.some((size) => size.w / size.h >= 4);
@@ -1923,8 +1932,9 @@
     // （之後會另外為這個框做一張直式 $Product，所以框的寬高比可以變，不用管原本扁長版放進去的樣子）
     const kvRatio = kv ? ratio(kv) : 0;
     const usableOf = (size) => size.w - 2 * safeMarginFor(size.w, size.h);
-    // $Product 勾了「可改比例」就照可改比例的規則，不另外套橫轉直
-    const tallSizes = kvRatio > 0 && !isFree(kvName)
+    // $Product 勾了「可改比例」就照可改比例的規則，不另外套橫轉直；
+    // 自己寫了設計原則（或有 Demo圖）也不套：$Product 怎麼排照設計原則，要直式版就勾「可改比例」
+    const tallSizes = kvRatio > 0 && !isFree(kvName) && !customRules
       ? list.filter((size) => size.w / size.h <= 1.2 && usableOf(size) / kvRatio < size.h / 3)
       : [];
     const isTallKv = (size) => tallSizes.includes(size);
@@ -1943,6 +1953,10 @@
       auto.push("- 這些尺寸會另外製作一張「直式版 $Product」，所以 $Product 的框要改成直長的大區塊，不用維持原本的寬高比，也不用管原本扁長的 $Product 放進去會不會變形。");
       auto.push(`- $Product 高度至少要佔畫布高的 1/3（h ≥ 畫布高 ÷ 3），寬度用滿或接近可用寬度：${targets}。`);
       auto.push("- $Product 是整個直式畫面的視覺重心，不要讓它跟其他圖層一樣只是一條扁扁的橫條。");
+      if (customRules) {
+        auto.push("### 直式構圖");
+        auto.push("- 版面怎麼排照「設計原則」" + (shots.demo ? "和 Demo圖" : "") + "；沒寫到的部分再自己判斷。");
+      } else {
       auto.push("### 直式構圖");
       auto.push("- 不要每個圖層都置中、由上往下等距排成一直列（那是最普通的排法）。可以運用這些手法，每組至少用到兩種、而且組跟組之間的手法要不同：");
       auto.push("  ・對齊軸：全部靠左對齊在同一條左邊線（文字、按鈕、Logo 對齊），或靠右對齊，或置中；同一組裡對齊方式要統一。");
@@ -1955,6 +1969,7 @@
         const recipe = TALL_RECIPES[i];
         auto.push(`  ・第 ${i + 1} 組：${recipe || "自己設計一種跟前面幾組都不一樣的排法（對齊軸、$Product 位置、角落至少兩項不同）"}`);
       }
+      }
     }
     // 可改比例的圖層（群組，子圖層之後用「AI圖層重製」重排）：只說規則，怎麼排照設計原則和圖層說明
     const free = others.filter(isFree);
@@ -1966,7 +1981,7 @@
     }
     if (auto.length) {
       lines.push("");
-      lines.push("## 依這次的尺寸自動加上的規則");
+      lines.push(`## 依這次的尺寸自動加上的規則${customRules ? "（跟「設計原則」衝突時，以設計原則為準）" : ""}`);
       auto.forEach((line) => lines.push(line));
     }
     lines.push("");
@@ -1992,7 +2007,12 @@
       const m = safeMarginFor(size.w, size.h);
       lines.push(`   ・${size.w}x${size.h}：m = ${m}，x ${m}～${size.w - m}、y ${m}～${size.h - m}`);
     });
-    lines.push("4. 圖層不能互相重疊（$BG 除外），彼此至少留 m 的間距（$Subhead 和 $Headline 之間可以只留 m 的一半）。");
+    lines.push(
+      "4. 圖層不能互相重疊（$BG 除外），彼此至少留 m 的間距（$Subhead 和 $Headline 之間可以只留 m 的一半）" +
+        (customRules
+          ? "；例外：設計原則" + (shots.demo ? "或 Demo圖" : "") + "明確要疊在一起的（例如放在某個圖層的正中間、壓在某個圖層上），照設計原則，可以重疊。"
+          : "。")
+    );
     lines.push("5. 座標和大小都是整數像素，相對於該尺寸的畫布。");
     if (wideToTall) {
       lines.push("6. $Product 的框一定要是直長的大區塊（照上面「橫轉直的 $Product」；原本 JSON 裡扁長的 $Product 尺寸不能沿用）：");
@@ -2049,10 +2069,16 @@
         (free.length ? `；${free.join("、")} 可以改比例` : "") +
         "）、每兩個圖層之間都沒重疊（特別是 $CTA 和 $Product、$Headline 和 $Product）。"
     );
-    lines.push("  ・$Product 面積最大、$Headline 第二；$Logo 在角落；$CTA 在 $Headline 下方（上下排列時也在 $Product 下方）。");
+    lines.push(
+      customRules
+        ? "  ・跟「設計原則」" + (shots.demo ? "和 Demo圖" : "") + "一致：每個圖層的位置、大小、前後關係都照它寫的。"
+        : "  ・$Product 面積最大、$Headline 第二；$Logo 在角落；$CTA 在 $Headline 下方（上下排列時也在 $Product 下方）。"
+    );
     lines.push(`  ・同一個尺寸的 ${layoutCount > 1 ? "每組構圖都不一樣、" : ""}整體重量平衡，沒有一邊空一大塊。`);
     if (wideToTall) {
-      lines.push("  ・橫轉直的尺寸：$Product 高度 ≥ 畫布高 ÷ 3、寬度接近可用寬度；每組不是「全部置中、等距排一直列」，組跟組之間用的手法（對齊軸、$Product 位置、角落）不同。");
+      if (!customRules) {
+        lines.push("  ・橫轉直的尺寸：$Product 高度 ≥ 畫布高 ÷ 3、寬度接近可用寬度；每組不是「全部置中、等距排一直列」，組跟組之間用的手法（對齊軸、$Product 位置、角落）不同。");
+      }
     }
     lines.push("- 只回「一個」```json 程式碼區塊，區塊外不要有任何文字；每個尺寸的每一組都要完整寫出，不要省略、不要用「…」。");
     lines.push("- layouts 裡每組的 name 用一句話寫你的構圖（例如「左文右圖，按鈕在標題下方」）。");

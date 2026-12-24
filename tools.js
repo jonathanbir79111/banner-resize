@@ -80,8 +80,6 @@
     }
     if (index === TOOL_LAYER) {
       setTimeout(render, 0);
-      // Resize 的模組可能有新增／刪除：重新列（保留目前選的）
-      setTimeout(() => window.refreshRemakeModules && window.refreshRemakeModules(!remakePick.tName), 0);
     }
     if (index === TOOL_AI) {
       notifyAiToolShown();
@@ -113,9 +111,6 @@
       setTimeout(() => {
         if (currentTool === TOOL_LAYER) {
           render();
-          if (window.refreshRemakeModules) {
-            window.refreshRemakeModules();
-          }
         } else if (currentTool === TOOL_AI) {
           notifyAiToolShown();
         }
@@ -296,7 +291,7 @@
     if (!docOpen()) {
       resetAll();
       await app.showAlert(
-        "還沒有上傳圖檔（或工具的 PSD 已經關閉），請先上傳圖檔（.psd）",
+        "還沒有上傳圖檔（或工具的 PSD 已經關閉），請先按「上傳圖層psd」或「上傳KV psd」",
       );
       return;
     }
@@ -381,13 +376,9 @@
         },
         file.name,
       );
-      // 自己上傳的 PSD 不屬於任何模組：清掉模組／layout，「要重製的圖層」改列這份 PSD 的 $ 圖層
-      remakePick.tName = null;
-      remakePick.vIndex = -1;
-      remakePick.checked = [];
-      remakePick.loaded = "";
-      remakeStatus("");
-      renderRemakeModules();
+      // 上傳圖層psd：「要重製的圖層」列這份 PSD 的 $ 圖層，勾了直接在這份裡展開
+      resetRemakePick("local");
+      renderRemakeLayers();
       uploaded = true;
     } catch (error) {
       await app.showAlert(`上傳失敗：${describeModalError(error)}`);
@@ -601,16 +592,20 @@
     }
   };
 
-  // ----- 選要重製的圖層：尺寸模組 → layout → 勾選圖層 → 下拉選一個帶進來（用 openLayerToolForKv） -----
-  // 用名稱／索引記住選擇（module.json 重新讀取後模組物件會換新，用物件比對會被清掉）
+  // ----- 選要重製的圖層：勾選圖層 → 下拉選一個帶進來 -----
+  // 三種來源（remakePick.mode）：
+  //   local ：按「上傳圖層psd」：列這份 PSD 的 $ 圖層，勾了直接在這份裡展開成子圖層
+  //   kv    ：按「上傳KV psd」：列 KV 裡所有 $ 圖層（不預勾），勾了從 KV 拆出那個圖層（只留它，畫布裁成它的範圍）
+  //   module：Resize 的「AI圖層重製」按鈕／比例不符跳窗「跳轉AI圖層重製」：列那個 layout 的圖層，
+  //           從真實素材（或模組母版）拆出來，新圖尺寸＝那個 layout 的框（模組、layout 記在背景，不顯示選單）
   const remakePick = {
-    templates: [], // Resize 有 layout 的模組
-    entries: [], // 模組下拉每一項：{ label, template }（提示、分組標題 template 是 null；標題 header: true）
-    signature: "", // 模組清單（名稱＋固定與否）；Resize 重畫選單時一樣就不重列
-    tName: null, // 選的模組名稱
-    vIndex: -1, // 選的 layout（索引）
-    checked: [], // 勾選的圖層名稱（照 layout 裡的順序）
-    loaded: "", // 目前帶進來的圖層（模組|layout|圖層），一樣就不重新帶
+    mode: "", // "local" | "kv" | "module"；空的＝還沒上傳
+    template: null, // module：Resize 的模組
+    variant: null, // module：Resize 的 layout
+    kvFile: null, // kv：KV 的檔案（UXP File）
+    kvNames: [], // kv：KV 裡的 $ 圖層
+    checked: [], // 勾選的圖層名稱（照清單順序）
+    loaded: "", // 目前帶進來的圖層（來源|圖層），一樣就不重新帶
     quietUntil: 0, // 外掛自己設定下拉選單後的一小段時間：選單發出的 change 不是使用者選的，忽略
   };
   // 外掛用程式換選單的值時，sp-picker 也會發 change（有時稍晚才發）：這段時間內的 change 都不處理
@@ -625,126 +620,55 @@
       el.textContent = text || "";
     }
   };
-  const variantLabelOf = (variant, i) => String((variant && variant.outputDocument) || `layout ${i + 1}`);
-  const remakeTemplate = () => remakePick.templates.find((t) => t.name === remakePick.tName) || null;
-  const remakeVariant = () => {
-    const template = remakeTemplate();
-    return template ? template.values.variants[remakePick.vIndex] || null : null;
-  };
 
-  // 模組下拉：第一項是提示；重新列模組時保留目前選的（依名稱）
-  function renderRemakeModules() {
-    const api = remakeApi();
-    const picker = $("tool-remake-module");
-    if (!api || !picker) {
-      return;
-    }
-    // 跟 Resize 的「選擇尺寸」一樣：不列內建「預設」；有固定模組時分「固定模組／新模組」兩組
-    remakePick.templates = api.templates().filter((t) => !t.builtin);
-    remakePick.signature = remakeSignature(remakePick.templates);
-    const item = (t) => ({ label: String(t.name || "（未命名模組）"), template: t });
-    const pinned = remakePick.templates.filter((t) => t.pinned === true);
-    const others = remakePick.templates.filter((t) => t.pinned !== true);
-    const entries = [{ label: "（請選擇尺寸模組）", template: null }];
-    if (pinned.length) {
-      entries.push({ label: `── 固定模組(${pinned.length}組) ──`, template: null, header: true }, ...pinned.map(item));
-      if (others.length) {
-        entries.push({ label: `── 新模組(${others.length}組) ──`, template: null, header: true }, ...others.map(item));
-      }
-    } else {
-      entries.push(...others.map(item));
-    }
-    remakePick.entries = entries;
-    if (entries.length === 1) {
-      entries[0].label = "（Resize 還沒有尺寸模組）";
-    }
-    quietPickers();
-    fillPicker(picker, entries.map((entry) => entry.label));
-    picker.querySelectorAll("sp-menu-item").forEach((menuItem, i) => {
-      if (entries[i] && entries[i].header) {
-        menuItem.setAttribute("disabled", "");
-        menuItem.classList.add("menu-group-head");
-      }
-    });
-    const index = entries.findIndex((entry) => entry.template && entry.template.name === remakePick.tName);
-    if (index < 0 && remakePick.tName) {
-      remakePick.tName = null;
-      remakePick.vIndex = -1;
-      remakePick.checked = [];
-    }
-    setPickerIndex(picker, Math.max(index, 0));
-    renderRemakeVariants();
+  function resetRemakePick(mode) {
+    remakePick.mode = mode;
+    remakePick.template = null;
+    remakePick.variant = null;
+    remakePick.kvFile = null;
+    remakePick.kvNames = [];
+    remakePick.checked = [];
+    remakePick.loaded = "";
+    remakeStatus("");
   }
 
-  function remakeSignature(list) {
-    return list.map((t) => `${t.pinned === true ? 1 : 0}${t.name}`).join("\n");
+  // 目前來源可以重製的圖層
+  function remakeNames() {
+    if (remakePick.mode === "module" && remakePick.variant) {
+      const elements = remakePick.variant.elements || {};
+      return Object.keys(elements).filter((name) => elements[name] && !elements[name].hidden);
+    }
+    if (remakePick.mode === "kv") {
+      return remakePick.kvNames.slice();
+    }
+    if (remakePick.mode === "local" && docOpen()) {
+      return docDollarNames(toolStore.doc);
+    }
+    return [];
   }
 
-  // Resize 的模組選單重畫時呼叫（index.js）：模組有新增／刪除／改名／固定才重列，保留目前選的
-  // 選單實際的選項數跟清單不一樣（例如藏起來時填的，UXP 沒畫出來）也重列
-  window.refreshRemakeModules = (force) => {
-    const api = remakeApi();
-    const picker = $("tool-remake-module");
-    if (!api || !picker || view.busy) {
-      return;
-    }
-    const shown = picker.querySelectorAll("sp-menu-item").length;
-    if (
-      force ||
-      shown !== remakePick.entries.length ||
-      remakeSignature(api.templates().filter((t) => !t.builtin)) !== remakePick.signature
-    ) {
-      renderRemakeModules();
-    }
-  };
-  // 點開尺寸模組選單前確認清單是最新的
-  ["pointerdown", "mousedown", "focus"].forEach((type) => {
-    $("tool-remake-module").addEventListener(type, () => window.refreshRemakeModules());
-  });
-
-  // layout 下拉：選了模組但還沒選 layout 時，預設第一個 layout
-  function renderRemakeVariants() {
-    const picker = $("tool-remake-variant");
-    if (!picker) {
-      return;
-    }
-    const template = remakeTemplate();
-    const variants = template ? template.values.variants : [];
-    quietPickers();
-    fillPicker(picker, ["（請選擇 layout）", ...variants.map(variantLabelOf)]);
-    if (!variants[remakePick.vIndex]) {
-      remakePick.vIndex = variants.length ? 0 : -1;
-    }
-    setPickerIndex(picker, remakePick.vIndex >= 0 ? remakePick.vIndex + 1 : 0);
-    renderRemakeLayers();
-  }
-
-  // 這個 layout 的圖層（隱藏的不列），前面有勾選框
+  // 圖層勾選框
   function renderRemakeLayers() {
     const box = $("tool-remake-layers");
     if (!box) {
       return;
     }
     box.innerHTML = "";
-    const variant = remakeVariant();
-    // 沒選模組／layout，但用「上傳圖檔」開了 PSD：列這份 PSD 裡的 $ 圖層，勾了直接在這份裡展開
-    const local = !variant && docOpen();
-    if (!variant && !local) {
+    const names = remakeNames();
+    if (!names.length) {
       const hint = document.createElement("span");
       hint.className = "prompt-unit";
-      hint.textContent = "（先選尺寸模組和 layout，或按「上傳圖檔」）";
+      hint.textContent = remakePick.mode
+        ? "（這份 PSD 沒有 $ 圖層）"
+        : "（按「上傳圖層psd」或「上傳KV psd」）";
       box.appendChild(hint);
       remakePick.checked = [];
+      syncRemakeAll(names);
       renderRemakeTargets();
       return;
     }
-    const names = local
-      ? docDollarNames(toolStore.doc)
-      : Object.keys(variant.elements || {}).filter((name) => {
-          const spec = variant.elements[name];
-          return spec && !spec.hidden;
-        });
     remakePick.checked = remakePick.checked.filter((name) => names.includes(name));
+    syncRemakeAll(names);
     names.forEach((name) => {
       const label = document.createElement("label");
       label.className = "prompt-unit";
@@ -753,6 +677,7 @@
       check.checked = remakePick.checked.includes(name);
       check.addEventListener("change", () => {
         remakePick.checked = names.filter((item) => (item === name ? check.checked : remakePick.checked.includes(item)));
+        syncRemakeAll(names);
         renderRemakeTargets();
       });
       label.appendChild(check);
@@ -761,6 +686,20 @@
     });
     renderRemakeTargets();
   }
+
+  // 「全選」：每個都勾了才打勾；沒有圖層時不能按
+  function syncRemakeAll(names) {
+    const all = $("tool-remake-all");
+    if (!all) {
+      return;
+    }
+    all.checked = names.length > 0 && names.every((name) => remakePick.checked.includes(name));
+    all.disabled = !names.length;
+  }
+  $("tool-remake-all").addEventListener("change", () => {
+    remakePick.checked = $("tool-remake-all").checked ? remakeNames() : [];
+    renderRemakeLayers();
+  });
 
   // 這份 PSD 裡的 $ 圖層名稱（$ 群組不往裡找；一般群組往裡找），由上往下、不重複
   function docDollarNames(doc) {
@@ -792,26 +731,36 @@
     if (!list.length) {
       return;
     }
-    const current = remakePick.loaded.split("|")[2] || "";
+    const current = remakePick.loaded.split("|").pop() || "";
     const index = Math.max(0, list.indexOf(current));
     setPickerIndex(picker, index);
     loadRemakeLayer(list[index]);
   }
 
-  // 把這個圖層帶進圖層重製（來源：真實素材，或模組的母版）：只留這個圖層和它的子圖層，
-  // 新圖尺寸＝這個 layout 裡它的框
   async function loadRemakeLayer(name) {
+    if (!name) {
+      return;
+    }
+    if (remakePick.mode === "local") {
+      if (docOpen()) {
+        await expandLocalLayer(name);
+      }
+    } else if (remakePick.mode === "kv") {
+      await loadKvLayer(name);
+    } else if (remakePick.mode === "module") {
+      await loadModuleLayer(name);
+    }
+  }
+
+  // module：從真實素材（或模組母版）拆出這個圖層，新圖尺寸＝這個 layout 裡它的框
+  async function loadModuleLayer(name) {
     const api = remakeApi();
-    const template = remakeTemplate();
-    const variant = remakeVariant();
-    if (!variant && name && docOpen()) {
-      await expandLocalLayer(name);
+    const template = remakePick.template;
+    const variant = remakePick.variant;
+    if (!api || !template || !variant) {
       return;
     }
-    if (!api || !template || !variant || !name) {
-      return;
-    }
-    const key = `${template.name}|${remakePick.vIndex}|${name}`;
+    const key = `module|${template.name}|${template.values.variants.indexOf(variant)}|${name}`;
     if (key === remakePick.loaded && docOpen()) {
       return; // 已經是這個圖層
     }
@@ -837,7 +786,77 @@
     remakeStatus(`來源：${doc.name}；新圖尺寸＝${name} 在 ${info.variantName} 的框 ${info.frameW}x${info.frameH}`);
   }
 
-  // 沒選模組時：在目前上傳的 PSD 裡展開這個 $ 圖層（群組列出子圖層；智慧型物件先轉成圖層），不重新開檔
+  // kv：KV 開一份複本，只留這個圖層（群組列出子圖層；智慧型物件先轉成圖層），畫布裁成它的範圍
+  async function loadKvLayer(name) {
+    const file = remakePick.kvFile;
+    if (!file) {
+      return;
+    }
+    const key = `kv|${file.nativePath || file.name}|${name}`;
+    if (key === remakePick.loaded && docOpen()) {
+      return;
+    }
+    if (view.busy) {
+      return;
+    }
+    view.busy = true;
+    remakeStatus(`帶入 ${name} 中…`);
+    const base = stripExtension(file.name);
+    const childIds = new Set();
+    let groupId = null;
+    try {
+      await loadToolCopy(
+        async () => {
+          const opened = findOpenDocumentByPath(file.nativePath);
+          const src = opened || (await app.open(file));
+          app.activeDocument = src;
+          const copy = await src.duplicate(`${base}_${name.replace(/^\$/, "")}製作`);
+          if (!opened) {
+            await closeDocumentQuietly(src);
+          }
+          if (copy) {
+            app.activeDocument = copy;
+            await isolateLayer(copy, name);
+            await expandSmartObject(copy, name);
+          }
+          return copy;
+        },
+        file.name,
+        (copy) => {
+          toolStore.baseName = `${base}_${name}`.replace(/[\\/:*?"<>|]/g, "-");
+          const group = findLayerByName(copy, name);
+          if (group && canSearchChildren(group)) {
+            toolStore.expandName = name;
+            groupId = group.id;
+            (function collect(node) {
+              for (const child of listLayers(node)) {
+                childIds.add(child.id);
+                if (canSearchChildren(child)) {
+                  collect(child);
+                }
+              }
+            })(group);
+          } else if (group) {
+            groupId = group.id;
+          }
+        },
+        () => {
+          const child = view.layers.find((layer) => childIds.has(layer.id));
+          return child ? child.id : groupId;
+        },
+      );
+      remakePick.loaded = key;
+      remakeStatus("");
+      setStatus(`${name}（來自 ${file.name}）${childIds.size ? `：已列出群組裡的 ${childIds.size} 個圖層` : ""}`);
+    } catch (error) {
+      remakeStatus("");
+      await app.showAlert(`帶入 ${name} 失敗：${describeModalError(error)}`);
+    } finally {
+      view.busy = false;
+    }
+  }
+
+  // local：在目前上傳的 PSD 裡展開這個 $ 圖層（群組列出子圖層；智慧型物件先轉成圖層），不重新開檔
   async function expandLocalLayer(name) {
     const key = `local|${name}`;
     if (key === remakePick.loaded && sameLayerName(toolStore.expandName, name)) {
@@ -895,32 +914,6 @@
     }
   }
 
-  $("tool-remake-module").addEventListener("change", (event) => {
-    if (pickerQuiet()) {
-      return;
-    }
-    const entry = remakePick.entries[readPickerIndex(event)];
-    if (entry && entry.header) {
-      return; // 分組標題不能選
-    }
-    const template = entry ? entry.template : null;
-    if ((template ? template.name : null) === remakePick.tName) {
-      return; // 沒換模組
-    }
-    remakePick.tName = template ? template.name : null;
-    remakePick.vIndex = -1; // renderRemakeVariants 會預設第一個 layout
-    remakePick.checked = [];
-    renderRemakeVariants();
-  });
-  $("tool-remake-variant").addEventListener("change", (event) => {
-    const index = readPickerIndex(event) - 1;
-    if (pickerQuiet() || index === remakePick.vIndex) {
-      return; // 外掛自己設的，或沒換 layout
-    }
-    remakePick.vIndex = index;
-    remakePick.checked = []; // 換 layout：圖層不一樣，重新勾
-    renderRemakeLayers();
-  });
   $("tool-remake-target").addEventListener("change", (event) => {
     if (pickerQuiet()) {
       return;
@@ -931,7 +924,53 @@
     }
   });
 
-  // Resize 跳窗「跳轉AI圖層重製」／「AI圖層重製」按鈕：模組、layout、勾選的圖層都選好，帶第一個進來
+  // 上傳KV psd：讀出 KV 裡所有 $ 圖層，列成勾選框（不預勾）；勾了才拆出那個圖層
+  $("btn-tool-upload-kv").addEventListener("click", async () => {
+    if (view.busy) {
+      return;
+    }
+    let file = null;
+    try {
+      file = await localFileSystem.getFileForOpening({ types: ["psd", "psb"] });
+    } catch (error) {
+      await app.showAlert(`無法選擇檔案：${error.message || error}`);
+      return;
+    }
+    if (!file) {
+      return;
+    }
+    view.busy = true;
+    let names = [];
+    try {
+      await runModal(async () => {
+        const opened = findOpenDocumentByPath(file.nativePath);
+        const src = opened || (await app.open(file));
+        try {
+          names = docDollarNames(src);
+        } finally {
+          if (!opened) {
+            await closeDocumentQuietly(src);
+          }
+        }
+      }, "讀取 KV psd");
+    } catch (error) {
+      await app.showAlert(`讀取 KV psd 失敗：${describeModalError(error)}`);
+      return;
+    } finally {
+      view.busy = false;
+    }
+    resetRemakePick("kv");
+    remakePick.kvFile = file;
+    remakePick.kvNames = names;
+    renderRemakeLayers();
+    remakeStatus(
+      names.length
+        ? `KV：${file.name}，${names.length} 個 $ 圖層；勾選要重製的圖層`
+        : `KV：${file.name} 裡沒有 $ 圖層`,
+    );
+  });
+
+  // Resize 跳窗「跳轉AI圖層重製」／「AI圖層重製」按鈕：勾好傳來的圖層，帶第一個進來（模組、layout 記在背景）
   window.openLayerRemake = async ({ template, variant, layers }) => {
     const tab = document.querySelector('[data-main-tab="tools"]');
     if (tab) {
@@ -939,11 +978,11 @@
     }
     setPickerIndex(toolPicker, TOOL_LAYER);
     showTool(TOOL_LAYER);
-    remakePick.loaded = "";
-    remakePick.tName = template ? template.name : null;
-    remakePick.vIndex = template && variant ? template.values.variants.indexOf(variant) : -1;
+    resetRemakePick(template && variant ? "module" : "");
+    remakePick.template = template || null;
+    remakePick.variant = variant || null;
     remakePick.checked = (layers || []).slice();
-    renderRemakeModules(); // 依名稱選好模組 → layout → 勾選 → 帶入第一個
+    renderRemakeLayers(); // 勾選 → 帶入第一個
   };
 
   // ----- 新增Prompt模板：帶 PSD 尺寸和圖層名稱到 Prompt模板的「圖層製作」 -----
@@ -1105,7 +1144,7 @@
       stage.style.width = "";
       const empty = document.createElement("div");
       empty.className = "tool-stage-empty";
-      empty.textContent = "請先按「上傳圖檔」選一份 .psd";
+      empty.textContent = "請先按「上傳圖層psd」或「上傳KV psd」";
       stage.appendChild(empty);
       return;
     }
@@ -2404,7 +2443,7 @@
     if (!docOpen()) {
       resetAll();
       await app.showAlert(
-        "還沒有上傳圖檔（或工具的 PSD 已經關閉），請先上傳圖檔（.psd）",
+        "還沒有上傳圖檔（或工具的 PSD 已經關閉），請先按「上傳圖層psd」或「上傳KV psd」",
       );
       return;
     }
@@ -2612,7 +2651,7 @@
     if (!docOpen()) {
       resetAll();
       await app.showAlert(
-        "還沒有上傳圖檔（或工具的 PSD 已經關閉），請先上傳圖檔（.psd）",
+        "還沒有上傳圖檔（或工具的 PSD 已經關閉），請先按「上傳圖層psd」或「上傳KV psd」",
       );
       return;
     }
@@ -2904,7 +2943,7 @@
     }
     if (!docOpen()) {
       resetAll();
-      await app.showAlert("請先上傳圖檔（.psd），再匯入版面.json");
+      await app.showAlert("請先按「上傳圖層psd」或「上傳KV psd」，再匯入版面.json");
       return;
     }
     let file = null;
@@ -3095,7 +3134,7 @@
     }
     if (!docOpen()) {
       resetAll();
-      await app.showAlert("請先上傳圖檔（.psd）");
+      await app.showAlert("請先按「上傳圖層psd」或「上傳KV psd」");
       return;
     }
     let file = null;

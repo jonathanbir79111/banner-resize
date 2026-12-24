@@ -3669,9 +3669,17 @@
             type="button"
             id="btn-tool-upload"
             class="small-btn"
-            title="只能選 .psd；會開成一份複本，原檔不會被改到"
+            title="上傳一個圖層的 PSD（例如 $BG.psd）：列出它的 $ 圖層，勾了直接展開成子圖層；會開成一份複本，原檔不會被改到"
           >
-            上傳圖檔
+            上傳圖層psd
+          </button>
+          <button
+            type="button"
+            id="btn-tool-upload-kv"
+            class="small-btn"
+            title="上傳 KV（含 $Product、$CTA、$Logo… 的完整 PSD）：列出所有 $ 圖層，勾了就從 KV 拆出那個圖層來重製；原檔不會被改到"
+          >
+            上傳KV psd
           </button>
           <button
             type="button"
@@ -3702,26 +3710,18 @@
           </button>
         </div>
 
-        <!-- 從 Resize 的模組選要重製的圖層：尺寸模組 → layout → 勾要重製的圖層 → 下拉選一個帶進來
-             （Resize 比例不符跳窗按「跳轉AI圖層重製」、或 Resize 的「AI圖層重製」按鈕，會自動選好） -->
+        <!-- 要重製的圖層：上傳圖層psd／上傳KV psd 後列出 $ 圖層 → 勾選 → 下拉選一個帶進來
+             （Resize 的「AI圖層重製」按鈕、比例不符跳窗「跳轉AI圖層重製」會自動勾好） -->
         <div id="tool-remake-pick" style="margin: 6px 0 10px">
-          <div style="display: flex; gap: 12px">
-            <div style="flex: 1; min-width: 0">
-              <span class="picker-title">尺寸模組</span>
-              <sp-picker id="tool-remake-module" size="m" label="尺寸模組" style="width: 100%">
-                <sp-menu slot="options"></sp-menu>
-              </sp-picker>
-            </div>
-            <div style="flex: 1; min-width: 0">
-              <span class="picker-title">layout</span>
-              <sp-picker id="tool-remake-variant" size="m" label="layout" style="width: 100%">
-                <sp-menu slot="options"></sp-menu>
-              </sp-picker>
-            </div>
+          <div style="display: flex; align-items: center; gap: 10px">
+            <span class="prompt-label">要重製的圖層（勾選後在下面的選單切換）：</span>
+            <label class="prompt-unit" title="勾＝全部圖層都勾起來；取消＝全部取消">
+              <input type="checkbox" id="tool-remake-all" />
+              全選
+            </label>
           </div>
-          <span class="prompt-label">要重製的圖層（勾選後在下面的選單切換）：</span>
           <div id="tool-remake-layers" class="ai-layer-checks">
-            <span class="prompt-unit">（先選尺寸模組和 layout）</span>
+            <span class="prompt-unit">（按「上傳圖層psd」或「上傳KV psd」）</span>
           </div>
           <span class="picker-title">重製圖層</span>
           <sp-picker id="tool-remake-target" size="m" label="重製圖層" style="width: 100%">

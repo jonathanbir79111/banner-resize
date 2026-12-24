@@ -7459,10 +7459,6 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
       );
     }
     updateTemplateHint();
-    // AI面板 → 圖層重製 的尺寸模組選單跟著 Resize 更新
-    if (!isApply && typeof window.refreshRemakeModules === "function") {
-      window.refreshRemakeModules();
-    }
   }
 
   function renderVariantPicker() {
