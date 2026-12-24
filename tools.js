@@ -552,7 +552,7 @@
             templateName: info.templateName,
             variantName: info.variantName,
           };
-          // 下載檔名＝尺寸模組_layout_重製圖層（例：1200x628_AI_1223-1656_1200x628_1_$BG）；檔名不能用的字元換成 -
+          // 下載檔名＝尺寸模板_layout_重製圖層（例：1200x628_AI_1223-1656_1200x628_1_$BG）；檔名不能用的字元換成 -
           const nameParts = [info.templateName, info.variantName, info.layerName]
             .map((part) => String(part || "").trim())
             .filter(Boolean);
@@ -597,10 +597,10 @@
   //   local ：按「上傳圖層psd」：列這份 PSD 的 $ 圖層，勾了直接在這份裡展開成子圖層
   //   kv    ：按「上傳KV psd」：列 KV 裡所有 $ 圖層（不預勾），勾了從 KV 拆出那個圖層（只留它，畫布裁成它的範圍）
   //   module：Resize 的「AI圖層重製」按鈕／比例不符跳窗「跳轉AI圖層重製」：列那個 layout 的圖層，
-  //           從真實素材（或模組母版）拆出來，新圖尺寸＝那個 layout 的框（模組、layout 記在背景，不顯示選單）
+  //           從真實素材（或模板母版）拆出來，新圖尺寸＝那個 layout 的框（模板、layout 記在背景，不顯示選單）
   const remakePick = {
     mode: "", // "local" | "kv" | "module"；空的＝還沒上傳
-    template: null, // module：Resize 的模組
+    template: null, // module：Resize 的模板
     variant: null, // module：Resize 的 layout
     kvFile: null, // kv：KV 的檔案（UXP File）
     kvNames: [], // kv：KV 裡的 $ 圖層
@@ -752,7 +752,7 @@
     }
   }
 
-  // module：從真實素材（或模組母版）拆出這個圖層，新圖尺寸＝這個 layout 裡它的框
+  // module：從真實素材（或模板母版）拆出這個圖層，新圖尺寸＝這個 layout 裡它的框
   async function loadModuleLayer(name) {
     const api = remakeApi();
     const template = remakePick.template;
@@ -773,7 +773,7 @@
       return;
     }
     if (!doc) {
-      remakeStatus("找不到來源 PSD：請在 Resize 上傳真實素材，或確認模組的母版在存取資料夾裡");
+      remakeStatus("找不到來源 PSD：請在 Resize 上傳真實素材，或確認模板的母版在存取資料夾裡");
       return;
     }
     const info = api.infoFor(doc, template, variant, name);
@@ -970,7 +970,7 @@
     );
   });
 
-  // Resize 跳窗「跳轉AI圖層重製」／「AI圖層重製」按鈕：勾好傳來的圖層，帶第一個進來（模組、layout 記在背景）
+  // Resize 跳窗「跳轉AI圖層重製」／「AI圖層重製」按鈕：勾好傳來的圖層，帶第一個進來（模板、layout 記在背景）
   window.openLayerRemake = async ({ template, variant, layers }) => {
     const tab = document.querySelector('[data-main-tab="tools"]');
     if (tab) {
@@ -2492,7 +2492,7 @@
     });
   });
 
-  // ----- 下載版面.json：每個圖層的位置大小（% ＝ 佔畫布寬／高的百分比，同 Resize 模組的格式） -----
+  // ----- 下載版面.json：每個圖層的位置大小（% ＝ 佔畫布寬／高的百分比，同 Resize 模板的格式） -----
 
   function layerType(layer) {
     if (isTextLayer(layer)) {

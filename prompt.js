@@ -185,7 +185,7 @@
     return Number.isInteger(n) && n > 0 ? n : null;
   }
 
-  // ----- 版型／layout 數量：情境一每組尺寸要幾組 layout（至少 1）；情境三 0＝採用最相近模組的所有排法 -----
+  // ----- 版型／layout 數量：情境一每組尺寸要幾組 layout（至少 1）；情境三 0＝採用最相近模板的所有排法 -----
 
   const countInput = $("prompt-variant-count");
 
@@ -217,7 +217,7 @@
   $("prompt-count-up").addEventListener("click", () => stepCount(1));
   $("prompt-count-down").addEventListener("click", () => stepCount(-1));
 
-  // ----- 情境一、三：尺寸數量 → 每組模組名稱＋寬高 -----
+  // ----- 情境一、三：尺寸數量 → 每組模板名稱＋寬高 -----
 
   const sizeCountInput = $("prompt-size-count");
   const noDemoList = $("prompt-nodemo-size-list");
@@ -252,7 +252,7 @@
   }
 
   // values：要填進去的尺寸 [{w, h, name?}]；沒給就保留已填的
-  // 每列：模組名稱（預設「寬x高」，改了寬高會跟著變，自己改過名稱就不動）＋寬＋高
+  // 每列：模板名稱（預設「寬x高」，改了寬高會跟著變，自己改過名稱就不動）＋寬＋高
   function renderNoDemoRows(values) {
     const kept =
       values ||
@@ -290,7 +290,7 @@
       };
       w.addEventListener("input", syncName);
       h.addEventListener("input", syncName);
-      row.appendChild(textSpan("模組名稱"));
+      row.appendChild(textSpan("模板名稱"));
       row.appendChild(name);
       row.appendChild(textSpan("寬"));
       row.appendChild(w);
@@ -364,8 +364,8 @@
   function applyPlanFields() {
     const key = currentPlan().key;
     const layout = key === "layout"; // 圖層製作：自己一組欄位，其他欄位都不用
-    const multi = key === "extend" || key === "nodemo"; // 情境一、三：好幾組尺寸，每組自己的模組名稱
-    // 模組名稱：情境一、三填在每組尺寸前面，上面這個欄位只有情境二用
+    const multi = key === "extend" || key === "nodemo"; // 情境一、三：好幾組尺寸，每組自己的模板名稱
+    // 模板名稱：情境一、三填在每組尺寸前面，上面這個欄位只有情境二用
     $("prompt-name-label").parentNode.style.display =
       key === "same" ? "" : "none";
     $("prompt-demo-size-field").style.display =
@@ -381,7 +381,7 @@
     $("prompt-extend-fields").style.display = multi ? "" : "none";
     $("prompt-count-title").textContent =
       key === "nodemo"
-        ? "要產出的版型數量（0 = 採用最相近模組的所有排法）"
+        ? "要產出的版型數量（0 = 採用最相近模板的所有排法）"
         : "每組尺寸要產出幾組 layout（同一個尺寸、不同排法）";
     $("prompt-count-prefix").style.display = key === "extend" ? "" : "none";
     $("prompt-count-suffix").style.display = key === "extend" ? "" : "none";
@@ -401,7 +401,7 @@
       : key === "nodemo"
         ? "送出時附上 template_reference.json"
         : key === "extend"
-          ? "送出時附上 Demo 圖（png／jpg）＋ template_reference.json（只含固定模組）"
+          ? "送出時附上 Demo 圖（png／jpg）＋ template_reference.json（只含固定模板）"
           : "送出時附上 Demo 圖（png／jpg）";
     $("download-reference-box").style.display = multi ? "" : "none";
     $("prompt-reference-status").textContent = "";
@@ -418,7 +418,7 @@
       const result = await downloadTemplateReference({ pinnedOnly });
       if (result) {
         status.textContent = pinnedOnly
-          ? `✓ 已下載 ${result.file.name}（只含固定模組）`
+          ? `✓ 已下載 ${result.file.name}（只含固定模板）`
           : `✓ 已下載 ${result.file.name}${result.generated ? "（存取資料夾沒有這個檔，依 module.json 產生）" : ""}`;
       }
     } catch (error) {
@@ -432,7 +432,7 @@
 
   // ----- 產生 prompt -----
 
-  // 好幾個模組放同一個 JSON：最外層陣列，示範第一個模組（values 的寬高＝該模組尺寸）
+  // 好幾個模板放同一個 JSON：最外層陣列，示範第一個模板（values 的寬高＝該模板尺寸）
   function arraySkeleton(first, n) {
     return [
       "[",
@@ -454,7 +454,7 @@
       "      ]",
       "    }",
       "  }",
-      ...(n > 1 ? ["  , { 下一個模組，格式同上 }"] : []),
+      ...(n > 1 ? ["  , { 下一個模板，格式同上 }"] : []),
       "]",
     ];
   }
@@ -473,11 +473,11 @@
     return Math.round(scale * 100) / 100;
   }
 
-  // 要新建的模組清單；versions(m)：該模組的版型名稱說明；extra(m)：每個模組另外要寫的（邊距、倍率）
+  // 要新建的模板清單；versions(m)：該模板的版型名稱說明；extra(m)：每個模板另外要寫的（邊距、倍率）
   function moduleListLines(modules, versions, extra) {
     return modules.map(
       (m, i) =>
-        `  ${i + 1}. 模組名稱（name）："${m.name}"；尺寸 寬 ${m.w} px、高 ${m.h} px；版型 ${versions(m)}${extra ? `；${extra(m)}` : ""}`,
+        `  ${i + 1}. 模板名稱（name）："${m.name}"；尺寸 寬 ${m.w} px、高 ${m.h} px；版型 ${versions(m)}${extra ? `；${extra(m)}` : ""}`,
     );
   }
 
@@ -697,7 +697,7 @@
     return renderPromptTemplate(
       await promptTemplateText("same"),
       {
-        模組名稱: name,
+        模板名稱: name,
         Demo寬: w,
         Demo高: h,
         圖層對照: layerMapLines().join("\n"),
@@ -707,7 +707,7 @@
     );
   }
 
-  // demo：Demo 圖尺寸 {w, h}；modules：要新建的模組 [{ name, w, h }]；count：每個模組要幾組 layout（同尺寸、不同排法）
+  // demo：Demo 圖尺寸 {w, h}；modules：要新建的模板 [{ name, w, h }]；count：每個模板要幾組 layout（同尺寸、不同排法）
   async function buildExtend(demo, modules, count, fileName) {
     const n = modules.length;
     const versions = (m) =>
@@ -725,7 +725,7 @@
         layout數: count,
         Demo寬: demo.w,
         Demo高: demo.h,
-        模組清單: list.join("\n"),
+        模板清單: list.join("\n"),
         圖層對照: layerMapLines().join("\n"),
         CTA置中組數: Math.ceil(count * 0.7),
         版型分配: layoutPlanLines(modules, Math.max(count, 1)).join("\n"),
@@ -736,7 +736,7 @@
     );
   }
 
-  // modules：[{ name, w, h }]；count：每個尺寸要產出幾個版型，0＝採用最相近模組的所有版型
+  // modules：[{ name, w, h }]；count：每個尺寸要產出幾個版型，0＝採用最相近模板的所有版型
   // 排版邏輯跟情境一一樣（分配表、$Product 最小面積、主次、對稱），只是沒有 Demo 圖：圖層大小、寬高比以範本為準
   async function buildNoDemo(modules, count, fileName) {
     const n = modules.length;
@@ -747,7 +747,7 @@
           ? `"${m.w}x${m.h}_1"～"${m.w}x${m.h}_${count}"`
           : count === 1
             ? `"${m.w}x${m.h}_1"`
-            : `"${m.w}x${m.h}_1"、"${m.w}x${m.h}_2"…（照採用的模組有幾個版型）`,
+            : `"${m.w}x${m.h}_1"、"${m.w}x${m.h}_2"…（照採用的模板有幾個版型）`,
       (m) => {
         const margin = safeMargin(m.w, m.h);
         return `邊距 m = ${margin} px；可用區域 = ${m.w - 2 * margin} x ${m.h - 2 * margin} px（所有圖層都要在裡面）；$Product 面積至少 ${Math.round(m.w * m.h * 0.35)} px²（畫布 35%）`;
@@ -759,9 +759,9 @@
       {
         尺寸數: n,
         版型數量: count,
-        每個模組版型說明:
-          count > 0 ? `${count} 組 layout` : "最相近模組的所有 layout",
-        模組清單: list.join("\n"),
+        每個模板版型說明:
+          count > 0 ? `${count} 組 layout` : "最相近模板的所有 layout",
+        模板清單: list.join("\n"),
         圖層清單: layers.join("、"),
         CTA置中組數: Math.ceil(Math.max(count, 1) * 0.7),
         版型分配: count > 0 ? layoutPlanLines(modules, count).join("\n") : "",
@@ -779,7 +779,7 @@
     );
   }
 
-  // 情境一、三：每組尺寸自己的模組名稱（沒填就用「寬x高」）；有錯放進 errors
+  // 情境一、三：每組尺寸自己的模板名稱（沒填就用「寬x高」）；有錯放進 errors
   function collectModules(errors) {
     const modules = [];
     const seenNames = new Set();
@@ -797,7 +797,7 @@
       row.name.value = moduleName;
       if (seenNames.has(moduleName)) {
         row.name.classList.add("is-invalid");
-        errors.push(`模組名稱「${moduleName}」重複了`);
+        errors.push(`模板名稱「${moduleName}」重複了`);
         return;
       }
       seenNames.add(moduleName);
@@ -985,7 +985,7 @@
   }
 
   const modulesFileName = (modules) =>
-    modules.length === 1 ? modules[0].name : `新尺寸模組_${modules.length}組`;
+    modules.length === 1 ? modules[0].name : `新尺寸模板_${modules.length}組`;
 
   async function generate() {
     setError("");
@@ -1018,7 +1018,7 @@
     }
 
     if (key === "extend") {
-      // 情境一：Demo 圖尺寸 ＋ 好幾組新尺寸（各自的模組名稱），每組 N 個 layout
+      // 情境一：Demo 圖尺寸 ＋ 好幾組新尺寸（各自的模板名稱），每組 N 個 layout
       const demo = readDemoSize(errors);
       const modules = collectModules(errors);
       const count = readCount();
@@ -1042,7 +1042,7 @@
     const name = String(nameInput.value || "").trim();
     if (!name) {
       nameInput.classList.add("is-invalid");
-      errors.push("請填模組名稱");
+      errors.push("請填模板名稱");
     }
     const demo = readDemoSize(errors);
     checkLayerMap(errors);

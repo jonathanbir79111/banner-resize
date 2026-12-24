@@ -1,6 +1,6 @@
-// 上傳 Excel（.xlsx）比對尺寸：讀出「尺寸」欄的所有尺寸，跟現有尺寸模組比對
-//   - 已有模組（名稱開頭「寬x高」一樣）→ 符合情況四
-//   - 還沒有模組 → 需要 Prompt 新增模組
+// 上傳 Excel（.xlsx）比對尺寸：讀出「尺寸」欄的所有尺寸，跟現有尺寸模板比對
+//   - 已有模板（名稱開頭「寬x高」一樣）→ 符合情況四
+//   - 還沒有模板 → 需要 Prompt 新增模板
 // 需要 index.js 的 moduleStore、ensureModuleStore、localFileSystem、formats、openDialogCount、releaseDialog
 (function () {
   "use strict";
@@ -378,7 +378,7 @@
     return m ? `${parseInt(m[1], 10)}x${parseInt(m[2], 10)}` : null;
   }
 
-  // 寬、高各差幾 px 以內也算符合（例如 Excel 寫 1200x629、模組是 1200 x 628）
+  // 寬、高各差幾 px 以內也算符合（例如 Excel 寫 1200x629、模板是 1200 x 628）
   const SIZE_TOLERANCE_PX = 2;
 
   function compareWithModules(sizes) {
@@ -401,7 +401,7 @@
         matched.push({ ...size, modules: exact, diff: 0 });
         return;
       }
-      // 沒有完全一樣的：找寬高差最小、而且都在容許範圍內的模組
+      // 沒有完全一樣的：找寬高差最小、而且都在容許範圍內的模板
       let best = null;
       byKey.forEach((modules, key) => {
         const [w, h] = sizeOf(key);
@@ -508,7 +508,7 @@
         : "切到「Prompt模板」情境三，帶入這幾組尺寸";
       addBtn.addEventListener("click", () => {
         const sizes = missing.map((size) => ({ w: size.w, h: size.h }));
-        // Resize「下載圖檔」清單：已有的模組先勾起；新尺寸記下來，之後匯入 JSON 時自動勾起
+        // Resize「下載圖檔」清單：已有的模板先勾起；新尺寸記下來，之後匯入 JSON 時自動勾起
         if (typeof window.preCheckExportModules === "function") {
           const names = [];
           matched.forEach((size) => size.modules.forEach((name) => names.includes(name) || names.push(name)));
@@ -524,7 +524,7 @@
         }
       });
     }
-    section(`需要Prompt新增模組（共 ${missing.length} 組）:`, missing, false, addBtn);
+    section(`需要Prompt新增模板（共 ${missing.length} 組）:`, missing, false, addBtn);
   }
 
   async function openDialog() {
@@ -534,7 +534,7 @@
     try {
       await ensureModuleStore();
     } catch (_error) {
-      // 沒有模組也照樣列（全部都是要新增的）
+      // 沒有模板也照樣列（全部都是要新增的）
     }
     renderDialog();
     openDialogCount += 1;

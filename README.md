@@ -1,6 +1,6 @@
 # Banner Resizer（開啟 Banner 重設面板）
 
-Photoshop UXP 外掛，用來把一張母版 Banner 依「模組 JSON」的版型，延伸成多個尺寸與排版，並可套入真實素材輸出。
+Photoshop UXP 外掛，用來把一張母版 Banner 依「模板 JSON」的版型，延伸成多個尺寸與排版，並可套入真實素材輸出。
 
 - 面板分頁：**Resize**、**套圖**
 - 外掛 ID：`com.justin.bannerresizer`
@@ -20,7 +20,7 @@ Photoshop UXP 外掛，用來把一張母版 Banner 依「模組 JSON」的版�
 
 | 檔案                                        | 說明                         |
 | ------------------------------------------- | ---------------------------- |
-| `~/Desktop/套圖img/module.json`             | 所有模組（版型）資料         |
+| `~/Desktop/套圖img/module.json`             | 所有模板（版型）資料         |
 | `~/Desktop/套圖img/template_reference.json` | 給 AI 參考用的版型清單（px） |
 | `~/Desktop/套圖img/*.docx`                  | Prompt 公版文件              |
 
@@ -31,7 +31,7 @@ Photoshop UXP 外掛，用來把一張母版 Banner 依「模組 JSON」的版�
 ### 1. 事前準備（只需做一次）
 
 1. 安裝 **Adobe UXP Developer Tool**（從 Creative Cloud 安裝）。
-2. 開啟 Photoshop → **偏好設定 → 增效模組（Plugins）** → 勾選 **啟用開發人員模式（Enable Developer Mode）**，然後重新啟動 Photoshop。
+2. 開啟 Photoshop → **偏好設定 → 增效模板（Plugins）** → 勾選 **啟用開發人員模式（Enable Developer Mode）**，然後重新啟動 Photoshop。
 
 ### 2. 載入外掛
 
@@ -39,7 +39,7 @@ Photoshop UXP 外掛，用來把一張母版 Banner 依「模組 JSON」的版�
 2. 開啟 **UXP Developer Tool**，確認上方有偵測到 Photoshop（Connected apps）。
 3. 點 **Add Plugin**，選擇本資料夾的 `manifest.json`。
 4. 在清單中該外掛的右側點 **⋯ → Load**（或直接按 Load）。
-5. 回到 Photoshop，從選單 **增效模組（Plugins）→ Banner Resizer → 開啟 Banner 重設面板** 打開面板。
+5. 回到 Photoshop，從選單 **增效模板（Plugins）→ Banner Resizer → 開啟 Banner 重設面板** 打開面板。
 
 ### 3. 修改程式後
 
@@ -53,8 +53,8 @@ Photoshop UXP 外掛，用來把一張母版 Banner 依「模組 JSON」的版�
 
 ## 三、基本使用流程
 
-1. 用 AI Prompt（見 `套圖img` 內的 Prompt 公版 docx）產生模組 JSON。
-2. 面板按 **新增模組(json)** 匯入。
+1. 用 AI Prompt（見 `套圖img` 內的 Prompt 公版 docx）產生模板 JSON。
+2. 面板按 **新增模板(json)** 匯入。
 3. 綁定母版 PSD：**上傳 PSD**，或 **依 JSON 產生 PSD**（自動產生色塊示意）。
 4. 按 **上傳** 套入真實素材，在預覽上調整位置。
 5. 調整滿意後按 **儲存預設值**；之後可用 **還原預設值** 回到此狀態。
@@ -70,7 +70,7 @@ Photoshop UXP 外掛，用來把一張母版 Banner 依「模組 JSON」的版�
 ### 命名原則
 
 1. **以 `$` 開頭**，英文名稱使用**首字大寫**（例：`$Logo`，不要寫 `$LOGO`）。
-2. 外掛比對名稱**不分大小寫**，但同一模組內請勿同時出現只差大小寫的名稱（例：`$Logo` 與 `$LOGO`）。
+2. 外掛比對名稱**不分大小寫**，但同一模板內請勿同時出現只差大小寫的名稱（例：`$Logo` 與 `$LOGO`）。
 3. **同類多個圖層用「名稱＋數字」**：`$Product`、`$Product2`、`$Product3`。
    - 套真實素材時，若找不到 `$Product2`，會退回使用 `$Product` 的素材。
 4. 名稱不要有空格或中文；PSD 圖層名稱必須與 JSON 中的名稱一致。
@@ -131,7 +131,7 @@ $Badge 。廣告和電商裡指貼在商品或主視覺旁邊、吸引目光的�
 
 ### 舊名稱對照
 
-舊模組仍可能使用以下名稱，新模組請改用新名稱。
+舊模板仍可能使用以下名稱，新模板請改用新名稱。
 
 | 舊名稱      | 新名稱      |
 | ----------- | ----------- |
@@ -142,7 +142,7 @@ $Badge 。廣告和電商裡指貼在商品或主視覺旁邊、吸引目光的�
 | `$LOGO`     | `$Logo`     |
 
 > 外掛比對圖層時會把舊名稱視為對應的新名稱（不分大小寫、保留編號，例如 `$SM2` = `$Thumb2`），
-> 所以舊的模組、母版 PSD、套圖資料夾（`SM/`）仍可使用。新建模組請一律使用新名稱。
+> 所以舊的模板、母版 PSD、套圖資料夾（`SM/`）仍可使用。新建模板請一律使用新名稱。
 > 對照表在 `index.js` 的 `LEGACY_LAYER_ALIASES`，之後要新增舊名對照就加在那裡。
 
 ---
@@ -164,11 +164,11 @@ $Badge 。廣告和電商裡指貼在商品或主視覺旁邊、吸引目光的�
 
 ---
 
-## 六、模組 JSON 格式
+## 六、模板 JSON 格式
 
 ```json
 {
-  "name": "模組名稱",
+  "name": "模板名稱",
   "values": {
     "width": 450,
     "height": 375,

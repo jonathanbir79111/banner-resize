@@ -720,7 +720,7 @@
     return picked && typeof picked === "string" && models.some((m) => m.id === picked) ? picked : "";
   }
 
-  // ----- AI 回傳的 JSON → Resize 模組 -----
+  // ----- AI 回傳的 JSON → Resize 模板 -----
 
   // 從回傳文字取出 JSON：優先 ```json 程式碼區塊，否則抓第一個 { 到最後一個 }
   function extractJson(text) {
@@ -784,8 +784,8 @@
     return String(n).padStart(2, "0");
   }
 
-  // 版面.json 格式 { width, height, elements: { 名稱: { x, y, w, h, …Percent } } } → Resize 模組格式
-  // 已經是模組格式（{ name, values }、陣列、{ templates }）就原樣回傳
+  // 版面.json 格式 { width, height, elements: { 名稱: { x, y, w, h, …Percent } } } → Resize 模板格式
+  // 已經是模板格式（{ name, values }、陣列、{ templates }）就原樣回傳
   // 一個版面的 elements（x、y、w、h 像素，或百分比）→ Resize 的百分比 elements
   function layoutElementsToPercent(source, width, height) {
     const pct = (value, total) => Math.round((Number(value) / total) * 10000) / 100;
@@ -813,12 +813,12 @@
     return elements;
   }
 
-  // AI 回傳 → Resize 模組格式。接受：
+  // AI 回傳 → Resize 模板格式。接受：
   //   1. 單一版面：{ width, height, elements }（版面.json 格式）→ 1 組
   //   2. 多組版面：{ width, height, layouts: [ { name?, elements }, … ] } → 好幾組（_1、_2…）
   //   3. 版面陣列：[ { width, height, elements }, … ]（同尺寸）→ 好幾組
-  //   4. 已經是模組格式（{ name, values }、模組陣列、{ templates }）→ 原樣
-  // 模組名稱已經在 Resize 清單裡：後面加「_月日-時分」，避免匯入時被當成重複而略過
+  //   4. 已經是模板格式（{ name, values }、模板陣列、{ templates }）→ 原樣
+  // 模板名稱已經在 Resize 清單裡：後面加「_月日-時分」，避免匯入時被當成重複而略過
   function uniqueModuleName(name) {
     const taken = (n) =>
       typeof moduleStore !== "undefined" &&
@@ -856,7 +856,7 @@
     let layouts = null;
     if (Array.isArray(data)) {
       if (data.some((item) => item && item.values)) {
-        return data; // 模組陣列
+        return data; // 模板陣列
       }
       layouts = data.filter((item) => item && item.elements);
       if (layouts.length) {
@@ -899,7 +899,7 @@
       return;
     }
     if (!module) {
-      statusEl.textContent = "無法匯入：JSON 不是版面.json（width、height、elements）也不是模組格式";
+      statusEl.textContent = "無法匯入：JSON 不是版面.json（width、height、elements）也不是模板格式";
       return;
     }
     // 用點分頁按鈕的方式切過去，Resize 面板延後的預覽更新也會跟著跑
@@ -910,7 +910,7 @@
       window.showMainTab("resize");
     }
     await new Promise((resolve) => setTimeout(resolve, 50));
-    // Resize 還在「選擇功能／開始執行」的啟動畫面：自動按「開始執行」，等模組清單載入好再匯入
+    // Resize 還在「選擇功能／開始執行」的啟動畫面：自動按「開始執行」，等模板清單載入好再匯入
     if (typeof window.openResizeWorkspace === "function") {
       try {
         await window.openResizeWorkspace();
@@ -925,9 +925,9 @@
       const masterFile = sourceDoc;
       const count = await window.importResizeModuleJson(module, "AI 回傳的 JSON", { masterFile });
       statusEl.textContent = count
-        ? `已匯入 Resize 面板：模組「${(Array.isArray(module) ? module : [module]).map((m) => m.name || "").join("」「")}」` +
+        ? `已匯入 Resize 面板：模板「${(Array.isArray(module) ? module : [module]).map((m) => m.name || "").join("」「")}」` +
           (masterFile ? `，真實素材用 ${masterFile.name}` : "（送出時的 PSD 沒有存過檔、找不到檔案：請在跳出的視窗選樣板 PSD，或之後按「上傳真實素材」）")
-        : "沒有匯入任何模組";
+        : "沒有匯入任何模板";
     } catch (error) {
       statusEl.textContent = "匯入失敗：" + (error.message || error);
     }
@@ -950,7 +950,7 @@
   const isFree = (name) => freeLayers.some((item) => sameLayerName(item, name));
 
   // 一律讀 Photoshop 目前開著（最前面）的文件；只留 $ 開頭的圖層
-  // （Resize 模組只認 $ 圖層；「背景」這類一般圖層送給 AI 只會多一個用不到的元素）。
+  // （Resize 模板只認 $ 圖層；「背景」這類一般圖層送給 AI 只會多一個用不到的元素）。
   // onlyChecked：只留「請勾選預設圖層」有勾的
   function readLayoutJson(onlyChecked = true) {
     let layout = null;
@@ -1246,7 +1246,7 @@
     $("btn-ai-models-close").addEventListener("click", () => $("ai-models-dialog").close(""));
   }
 
-  // ----- 尺寸（模組名稱＋寬 x 高，可以好幾組） -----
+  // ----- 尺寸（模板名稱＋寬 x 高，可以好幾組） -----
 
   // 新尺寸：每次打開外掛都從「1 組、全部空白」開始，由使用者自己填（不帶入上次的值、不寫死任何尺寸）
   let sizes = [{ name: "", w: 0, h: 0, suffix: "AI" }];
@@ -1254,7 +1254,7 @@
   // 只在這次開著外掛時記在 sizes 裡，不存到下次
   function saveSizes() {}
 
-  // 模組名稱規則：「寬x高_命名」，例如 600x400_AI、960x1200_春節
+  // 模板名稱規則：「寬x高_命名」，例如 600x400_AI、960x1200_春節
   //   - 改寬或高：名稱前面的「寬x高」跟著變，「_」後面的命名不動
   //   - 改名稱：開頭是「數字x數字」就把寬、高帶進新尺寸欄位；「_」後面是命名（沒寫就用 AI）
   const DEFAULT_SUFFIX = "AI";
@@ -1290,7 +1290,7 @@
       const row = document.createElement("div");
       row.className = "ai-size-row";
       row.innerHTML =
-        `<div class="ai-row"><span class="prompt-unit ai-row-label">模組名稱${sizes.length > 1 ? ` ${index + 1}` : ""}</span>` +
+        `<div class="ai-row"><span class="prompt-unit ai-row-label">模板名稱${sizes.length > 1 ? ` ${index + 1}` : ""}</span>` +
         `<input class="prompt-input" data-k="name" style="flex: 1" placeholder="寬x高_命名（例：600x400_AI）" /></div>` +
         `<div class="ai-row"><span class="prompt-unit ai-row-label">新尺寸</span>` +
         `<span class="prompt-unit">寬</span><input class="prompt-input prompt-input-size" data-k="w" type="number" min="1" />` +

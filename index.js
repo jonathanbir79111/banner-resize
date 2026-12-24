@@ -588,9 +588,9 @@ function canSearchChildren(layer) {
   return Boolean(kids && kids.length);
 }
 
-// 上傳的 PSD 圖層名稱改成模組裡既有的寫法（只差大小寫時，例如 PSD 的 $LOGO → 模組的 $Logo），
+// 上傳的 PSD 圖層名稱改成模板裡既有的寫法（只差大小寫時，例如 PSD 的 $LOGO → 模板的 $Logo），
 // 免得同一個圖層變成兩個名稱：一個新增、一個被當成缺少而隱藏。
-// 模組裡同時有兩種寫法時，用「不是自動補上的隱藏固定名稱」的那一個
+// 模板裡同時有兩種寫法時，用「不是自動補上的隱藏固定名稱」的那一個
 function canonicalizeLayerKeys(elements, template) {
   const preferred = [];
   const fallback = [];
@@ -640,7 +640,7 @@ function sameLayerName(a, b) {
 }
 
 // ---------- 長版圖層：「$名稱_L」是「$名稱」的長版（例如 $Product_L 是直式用的 $Product） ----------
-// 素材同時有兩張時，模組一律寫「$名稱」，預覽和產出依「畫布」的寬高比決定用哪一張：
+// 素材同時有兩張時，模板一律寫「$名稱」，預覽和產出依「畫布」的寬高比決定用哪一張：
 //   橫幅（寬 ÷ 高 ≥ 1.7）、方形（0.75 ～ 1.7）→ 原本的寬圖 $Product
 //   直式（寬 ÷ 高 < 0.75）                    → 長圖 $Product_L
 // 不看框的形狀：$Product 置中的橫幅版型框常常偏高，比框會誤挑長圖（2560x960_3 那種）
@@ -1293,7 +1293,7 @@ function normalizeAngle(deg) {
 const ALIGN_X = { left: 0, center: 0.5, right: 1 };
 const ALIGN_Y = { top: 0, middle: 0.5, bottom: 1 };
 
-// 內建樣板：module.json 第一次建立時會以此當第 0 筆模組（builtin: true）。
+// 內建樣板：module.json 第一次建立時會以此當第 0 筆模板（builtin: true）。
 const BUILTIN_RESIZE_VALUES = {
   width: 1200,
   height: 629,
@@ -1435,7 +1435,7 @@ function isSameVariantName(a, b) {
   return toPsdFileName(a).toLowerCase() === toPsdFileName(b).toLowerCase();
 }
 
-// ---------- module.json：各 PSD 模組的排版狀態 ----------
+// ---------- module.json：各 PSD 模板的排版狀態 ----------
 //
 // {
 //   "templates": [
@@ -1866,7 +1866,7 @@ function normalizeTemplate(raw) {
         if (overrides) {
           out.textOverrides = overrides;
         }
-        // 「調整版面尺寸」設定的這個樣板自己的尺寸（沒有就用模組的寬高）
+        // 「調整版面尺寸」設定的這個樣板自己的尺寸（沒有就用模板的寬高）
         const width = parsePositiveInt(variant && variant.width);
         const height = parsePositiveInt(variant && variant.height);
         if (width && height) {
@@ -1932,8 +1932,8 @@ function stripJsonComments(text) {
 }
 
 /**
- * 「新增模組(json)」：從匯入的 JSON 取出要新增的 Resize 模組。
- * 接受：單一模組 { name, values }、模組陣列、整份 module.json（{ resize: { templates } }）。
+ * 「新增模板(json)」：從匯入的 JSON 取出要新增的 Resize 模板。
+ * 接受：單一模板 { name, values }、模板陣列、整份 module.json（{ resize: { templates } }）。
  * 不帶 source（沒有樣板 PSD，預覽與產出用「上傳真實素材」），也不匯入內建「預設」。
  * JSON 沒寫到的舊固定圖層（$HEAD、$PROD、$CTA…）一律隱藏，避免出現不在設計裡的圖層。
  */
@@ -2106,7 +2106,7 @@ function isIndependentVariant(variant) {
   return Boolean(variant && variant.independent);
 }
 
-// 樣板自己的版面尺寸，沒設定就用模組的寬高
+// 樣板自己的版面尺寸，沒設定就用模板的寬高
 function variantCanvasSize(values, variant) {
   if (variant && variant.width > 0 && variant.height > 0) {
     return { width: variant.width, height: variant.height };
@@ -2161,7 +2161,7 @@ const moduleStore = {
   ready: false,
   folder: null,
   templates: [],
-  // 套圖分頁的模組，與 Resize 的 templates 分開
+  // 套圖分頁的模板，與 Resize 的 templates 分開
   applyTemplates: [],
   // 套圖可用的圖層名稱（圖層「編輯」視窗可新增／改名／刪除）
   applyLayers: null,
@@ -2248,8 +2248,8 @@ async function readModuleFile(folder) {
 /**
  * module.json 的格式：
  *   {
- *     "resize":    { "templates": [Resize 模組…], "reference": {比例基準} },
- *     "image-set": [套圖模組…],
+ *     "resize":    { "templates": [Resize 模板…], "reference": {比例基準} },
+ *     "image-set": [套圖模板…],
  *     "image-set-layers": { "layers": [套圖圖層清單], "required": [必選圖層] }
  *   }
  * 舊版（templates / applyTemplates / applyLayers / applyRequiredLayers / reference 放在最外層）
@@ -2415,7 +2415,7 @@ async function saveModuleStore() {
 
 // ----- template_reference.json：給 AI 看的現有樣板版面（Prompt 情境三用） -----
 // 跟 module.json 的 Resize 樣板同步產生：px（相對於各版型畫布）、新命名規範、$BG 不列、
-// 匯入時自動補上的隱藏圖層不列；內建樣板和 samsung 開頭的模組（AI 產出的）略過
+// 匯入時自動補上的隱藏圖層不列；內建樣板和 samsung 開頭的模板（AI 產出的）略過
 const REFERENCE_FILE_NAME = "template_reference.json";
 const REFERENCE_NAME_CASE = {
   thumb: "Thumb",
@@ -2445,7 +2445,7 @@ function isAutoFilledElement(spec) {
   );
 }
 
-// pinnedOnly：只放「固定模組」（情境一當排版範本用，不要把 AI 產的新模組也當範本）
+// pinnedOnly：只放「固定模板」（情境一當排版範本用，不要把 AI 產的新模板也當範本）
 function buildTemplateReference({ pinnedOnly = false } = {}) {
   const templates = [];
   for (const template of moduleStore.templates || []) {
@@ -2510,7 +2510,7 @@ function buildTemplateReference({ pinnedOnly = false } = {}) {
 
 // 下載 template_reference.json：複製存取資料夾裡的 template_reference.json（跟 module.json 放一起），
 // 另存到使用者選的位置；資料夾裡沒有這個檔時改用 module.json 的樣板產生。取消回傳 null
-// pinnedOnly（情境一）：不讀資料夾裡的舊檔，每次依目前 module.json 的固定模組重新產生
+// pinnedOnly（情境一）：不讀資料夾裡的舊檔，每次依目前 module.json 的固定模板重新產生
 async function downloadTemplateReference({ pinnedOnly = false } = {}) {
   await ensureModuleStore();
   let text = null;
@@ -2519,11 +2519,11 @@ async function downloadTemplateReference({ pinnedOnly = false } = {}) {
     const reference = buildTemplateReference({ pinnedOnly: true });
     if (!reference.templates.length) {
       throw new Error(
-        "還沒有固定模組：請先在「編輯」把排得好的模組勾成固定模組，再下載。",
+        "還沒有固定模板：請先在「編輯」把排得好的模板勾成固定模板，再下載。",
       );
     }
     reference.說明 =
-      "人工排好的固定模組版面，當排版結構的範本（px，相對於各版型畫布；$BG 一律滿版不列出；hidden 表示該版型隱藏這個圖層）。";
+      "人工排好的固定模板版面，當排版結構的範本（px，相對於各版型畫布；$BG 一律滿版不列出；hidden 表示該版型隱藏這個圖層）。";
     text = JSON.stringify(reference, null, 2);
     generated = true;
   } else if (moduleStore.folder) {
@@ -2579,7 +2579,7 @@ async function loadModuleStore(folder) {
 }
 
 async function useInMemoryModuleStore() {
-  // 沒有可用的 module.json：先用記憶體內的內建模組，儲存時會再詢問資料夾
+  // 沒有可用的 module.json：先用記憶體內的內建模板，儲存時會再詢問資料夾
   moduleStore.folder = null;
   moduleStore.templates = [await createBuiltinTemplate()];
   moduleStore.applyTemplates = [];
@@ -2648,7 +2648,7 @@ function writePendingExcelSizes(list) {
   }
 }
 
-// 模組的尺寸：名稱開頭「寬x高」優先，沒有就用模組的寬高
+// 模板的尺寸：名稱開頭「寬x高」優先，沒有就用模板的寬高
 function templateSizeOf(template) {
   const m = /^\s*(\d{2,5})\s*[xX×*＊✕]\s*(\d{2,5})/.exec(
     String((template && template.name) || ""),
@@ -2662,7 +2662,7 @@ function templateSizeOf(template) {
     : null;
 }
 
-// 從 list（剛匯入的模組）挑出尺寸符合待新增尺寸的，符合的尺寸從待新增清單拿掉；回傳挑到的模組
+// 從 list（剛匯入的模板）挑出尺寸符合待新增尺寸的，符合的尺寸從待新增清單拿掉；回傳挑到的模板
 function takePendingExcelSizes(list) {
   let pending = readPendingExcelSizes();
   if (!pending.length) {
@@ -3058,7 +3058,7 @@ function readDocumentPath(doc) {
   }
 }
 
-// ---------- 樣板複本：選模組時開的是樣板 PSD 的複本，原稿不會被改到 ----------
+// ---------- 樣板複本：選模板時開的是樣板 PSD 的複本，原稿不會被改到 ----------
 // 外掛會在母版加圖層（上傳樣板補圖層、新增文字、改文字），以前直接改原稿還存檔；
 // 現在一律在複本上做，複本不存檔（關掉就沒了），原稿維持原樣
 const templateCopyIds = new Map(); // 「檔名|路徑」→ 複本文件 id
@@ -3068,7 +3068,7 @@ function templateCopyKey(source) {
   return `${(source && source.fileName) || ""}|${(source && source.path) || ""}`;
 }
 
-// 這個模組已開著的樣板複本；沒有回傳 null（呼叫端再用 openTemplateWorkingCopy 開）
+// 這個模板已開著的樣板複本；沒有回傳 null（呼叫端再用 openTemplateWorkingCopy 開）
 function findOpenDocumentForTemplate(template) {
   const source = template && template.source;
   if (!source) {
@@ -3107,8 +3107,8 @@ async function openTemplateWorkingCopy(file, template) {
 }
 
 // ---------- 樣板複本自動關閉 ----------
-// Resize 選模組時開複本 → 擷取預覽 → 記住結果（快照）→ 關掉複本（不存檔）。
-// 之後選回這個模組直接用快照預覽；產出、新增文字、複製圖層等需要 PSD 的動作會自動再開。
+// Resize 選模板時開複本 → 擷取預覽 → 記住結果（快照）→ 關掉複本（不存檔）。
+// 之後選回這個模板直接用快照預覽；產出、新增文字、複製圖層等需要 PSD 的動作會自動再開。
 // 有改過內容的複本（新增文字、改文字、複製圖層、上傳樣板）固定開著，免得改的東西跟著關掉不見
 const masterSnapshots = new Map(); // templateCopyKey → { key, cache, names, measured, name }
 const pinnedCopyIds = new Set(); // 有改過內容、不自動關的複本 id
@@ -3314,7 +3314,7 @@ function originalVariantFor(doc) {
   };
 }
 
-// 新模組（或草稿）的數值：第一個是「原稿」（跟 PSD 一模一樣），後面是內建樣板（寬度依基準換算）
+// 新模板（或草稿）的數值：第一個是「原稿」（跟 PSD 一模一樣），後面是內建樣板（寬度依基準換算）
 function initialValuesForDocument(doc) {
   const values = deepClone(BUILTIN_RESIZE_VALUES);
   values.variants.forEach((variant) =>
@@ -3350,7 +3350,7 @@ function dollarMasterProblem(doc) {
   }
 }
 
-// ---------- 依 JSON 產生 PSD：匯入的模組沒有樣板 PSD 時，照 JSON 的位置大小畫出色塊＋名稱 ----------
+// ---------- 依 JSON 產生 PSD：匯入的模板沒有樣板 PSD 時，照 JSON 的位置大小畫出色塊＋名稱 ----------
 
 const BUILD_BG_HEX = "D9D9D9";
 
@@ -3653,7 +3653,7 @@ async function labelRectLayer(doc, rectLayer, rect, name) {
   return merged;
 }
 
-// 在 file 建立 PSD（尺寸＝模組寬高）：$BG 灰底滿版，其他每個 $ 圖層是一塊色塊、中間寫名稱；回傳開著的文件
+// 在 file 建立 PSD（尺寸＝模板寬高）：$BG 灰底滿版，其他每個 $ 圖層是一塊色塊、中間寫名稱；回傳開著的文件
 async function buildMasterPsdFromJson(template, file) {
   const W = Math.max(Math.round(template.values.width), 1);
   const H = Math.max(Math.round(template.values.height), 1);
@@ -3971,7 +3971,7 @@ async function openPsdAsMaster(file) {
 }
 
 /**
- * 依模組的各版型，從母版複製六個智慧物件，各另存一份 PSD。
+ * 依模板的各版型，從母版複製六個智慧物件，各另存一份 PSD。
  * 母版須含 $BG $Product $Headline $Logo $Thumb $CTA；不修改母版、不使用工作區域。
  * 尚未命名的版型（outputDocument 為空）會略過。
  */
@@ -4177,7 +4177,7 @@ async function saveDocumentAsImages(doc, folder, docName, formats) {
 
 /**
  * 產出 Resize 圖。
- *   master  圖層來源（模組的母版，或上傳的真實素材）
+ *   master  圖層來源（模板的母版，或上傳的真實素材）
  *   only    只產出這一個樣板；沒給就產出 values 裡全部的樣板
  *   options.folder    存到這個資料夾（沒給就請使用者選）
  *   options.formats   { psd, png, jpg } 要存的格式（psd 沒指定時照舊會存）
@@ -4193,7 +4193,7 @@ async function generateResizeDocuments(master, values, only, options = {}) {
     (variant) => variant.outputDocument,
   );
   if (!variants.length) {
-    throw new Error("此模組還沒有已命名的版型，請先輸入版型名稱並按「新增」。");
+    throw new Error("此模板還沒有已命名的版型，請先輸入版型名稱並按「新增」。");
   }
 
   const sourceLayers = resizeSourceLayers(master);
@@ -4760,10 +4760,10 @@ function releaseDialog() {
 
 // ---------- 真實素材：上傳一份圖層名稱一樣的真圖 PSD，Resize 的預覽和產出都改用它 ----------
 //
-// 樣板只存百分比位置，跟用哪張圖無關；模組的母版（假圖）只負責編輯版面。
+// 樣板只存百分比位置，跟用哪張圖無關；模板的母版（假圖）只負責編輯版面。
 // 真實素材沒有的編號圖層（例如 $Product2）會改用去掉編號的同名圖層（$Product）。
 
-// 「產出Resize圖」上方勾選的模組（記在這台電腦）
+// 「產出Resize圖」上方勾選的模板（記在這台電腦）
 const EXPORT_MODULES_KEY = "bannerResizer.exportModules";
 
 // blackout：已調黑的圖層（layer id → 原本的圖層樣式；原本沒有＝null），還原時放回去
@@ -4816,7 +4816,7 @@ function renderRealMaterialLabel() {
 
 // 樣板要顯示、但真實素材沒有（也沒有去掉編號的圖層可代替）的圖層
 // → { 名稱: { count: 用到它的樣板數, width, height: 用到的最大尺寸（px，量不到高度時為 0） } }
-// Resize 分頁目前選的模組（由 Resize 工作面板設定）
+// Resize 分頁目前選的模板（由 Resize 工作面板設定）
 let currentResizeTemplate = null;
 // Resize 分頁目前選的 layout（樣板）
 let currentResizeVariant = null;
@@ -4949,7 +4949,7 @@ async function askRemakeLayers(list) {
   return checks.filter(([check]) => check.checked).map(([, name]) => name);
 }
 
-// 圖層重製要用的資料：模組＋layout＋圖層 → 來源 PSD 裡的圖層、目標框大小（給 openLayerToolForKv）
+// 圖層重製要用的資料：模板＋layout＋圖層 → 來源 PSD 裡的圖層、目標框大小（給 openLayerToolForKv）
 function remakeInfoFor(doc, template, variant, name) {
   const layer = findRealLayerFor(doc, name);
   if (!layer) {
@@ -4989,7 +4989,7 @@ function remakeInfoFor(doc, template, variant, name) {
   };
 }
 
-// 圖層重製的來源 PSD：有真實素材用真實素材，否則用模組的母版（沒開就開一份複本）
+// 圖層重製的來源 PSD：有真實素材用真實素材，否則用模板的母版（沒開就開一份複本）
 async function remakeSourceDoc(template) {
   const real = activeRealMaterial();
   if (real) {
@@ -5009,7 +5009,7 @@ async function remakeSourceDoc(template) {
   return doc;
 }
 
-// 給「AI面板 → 圖層重製」用：Resize 的模組清單、某個模組的 layout、算圖層的目標框
+// 給「AI面板 → 圖層重製」用：Resize 的模板清單、某個模板的 layout、算圖層的目標框
 window.resizeRemakeApi = {
   templates: () =>
     moduleStore.templates.filter((template) => template && template.values && template.values.variants.length),
@@ -5042,7 +5042,7 @@ async function finishRealMaterialUpload(doc) {
   }
 }
 
-// only：只看這個模組（目前選的）；沒給就看全部模組。隱藏（hidden: true）的圖層不算
+// only：只看這個模板（目前選的）；沒給就看全部模板。隱藏（hidden: true）的圖層不算
 function missingRealLayers(names, only) {
   const have = new Set(names.map(layerNameKey));
   const missing = {};
@@ -5416,7 +5416,7 @@ async function openRealMaterialCopy(file) {
   return copy;
 }
 
-// picked：已經選好的檔案（例如匯入模組時選「上傳 PSD」）；沒給就跳選檔視窗
+// picked：已經選好的檔案（例如匯入模板時選「上傳 PSD」）；沒給就跳選檔視窗
 async function uploadRealMaterial(picked) {
   let file = picked && picked.nativePath ? picked : null;
   if (!file) {
@@ -5495,7 +5495,7 @@ async function uploadRealMaterial(picked) {
 }
 
 // 「上傳圖層psd」：選一個檔案放進真實素材，當成這個圖層（已經有就換掉）。
-// 大小等比縮到這個模組各樣板用到的最大尺寸
+// 大小等比縮到這個模板各樣板用到的最大尺寸
 async function uploadRealLayer(name, template) {
   const doc = activeRealMaterial();
   if (!doc) {
@@ -5889,7 +5889,7 @@ function roundPercent(value) {
   return Math.round(Math.min(100, Math.max(0, value)) * 10) / 10;
 }
 
-// ----- 管理視窗（樣板／模組共用）：勾選後才能編輯（改名）或刪除 -----
+// ----- 管理視窗（樣板／模板共用）：勾選後才能編輯（改名）或刪除 -----
 //
 // config:
 //   prefix       HTML data-role 前綴，例如 "variant-manager"
@@ -5981,7 +5981,7 @@ function createListManager(config, ctx) {
     return button;
   }
 
-  // 有「固定模組」勾選時：勾的排上面（固定模組）、沒勾的排下面（新模組），各自保持原本順序
+  // 有「固定模板」勾選時：勾的排上面（固定模板）、沒勾的排下面（新模板），各自保持原本順序
   function sortPinned() {
     if (config.pinned) {
       rows = rows
@@ -5990,7 +5990,7 @@ function createListManager(config, ctx) {
     }
   }
 
-  // 分組標題：「固定模組(N組)　全選 ☐」，全選＝勾起／取消這一組每一列最左邊的勾選框
+  // 分組標題：「固定模板(N組)　全選 ☐」，全選＝勾起／取消這一組每一列最左邊的勾選框
   function groupHead(text, groupRows) {
     const head = document.createElement("div");
     head.className = "manager-group-head";
@@ -6030,7 +6030,7 @@ function createListManager(config, ctx) {
   function renderList() {
     ui.list.innerHTML = "";
     if (config.pinned) {
-      // 標題列最右邊（刪除鈕右方那一欄上面）寫「固定模組」
+      // 標題列最右邊（刪除鈕右方那一欄上面）寫「固定模板」
       const pinTitle = ui.listView.querySelector("[data-pin-title]");
       if (pinTitle) {
         pinTitle.style.display = "";
@@ -6120,7 +6120,7 @@ function createListManager(config, ctx) {
         }),
       );
       if (config.pinned) {
-        // 勾＝固定模組（排到上面），取消＝新模組（排到下面）
+        // 勾＝固定模板（排到上面），取消＝新模板（排到下面）
         const pin = document.createElement("input");
         pin.type = "checkbox";
         pin.className = "manager-pin";
@@ -6134,7 +6134,7 @@ function createListManager(config, ctx) {
         line.appendChild(pin);
       }
       if (config.reorder) {
-        // ▲ 往前排、▼ 往後排（有固定模組分組時只在同一組裡移動）
+        // ▲ 往前排、▼ 往後排（有固定模板分組時只在同一組裡移動）
         const index = rows.indexOf(row);
         const move = (to) => () => {
           rows.splice(index, 1);
@@ -6273,7 +6273,7 @@ function createListManager(config, ctx) {
 
 /**
  * Resize 與套圖共用同一個工作區（同一套預覽、拖拉、靠左／靠上／寬度／高度、層級）。
- * mode 決定兩者不同的地方：模組清單、母版需要哪些圖層、新模組的預設版面、產出方式。
+ * mode 決定兩者不同的地方：模板清單、母版需要哪些圖層、新模板的預設版面、產出方式。
  */
 function createResizeWorkspace(root, mode = RESIZE_MODE) {
   const el = (role) => root.querySelector(`[data-role="${role}"]`);
@@ -6360,7 +6360,7 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
       const used = templateLayerSet();
       const keys = variant ? Object.keys(variant.elements) : [];
       names = withExtraNames(
-        // 模組有設定的才列；模組用另一種大小寫（$Logo）時，只列模組的名稱
+        // 模板有設定的才列；模板用另一種大小寫（$Logo）時，只列模板的名稱
         realMaterial.names.filter(
           (name) =>
             used.has(name) &&
@@ -6416,7 +6416,7 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
 
   // ----- 目前選取 -----
 
-  // templateIndex = -1 代表「尚未新增」的草稿模組（還沒按「新增」的 PSD）
+  // templateIndex = -1 代表「尚未新增」的草稿模板（還沒按「新增」的 PSD）
   function currentTemplate() {
     if (state.templateIndex < 0) {
       return state.draft;
@@ -6429,11 +6429,11 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
         // 母版圖層不齊，等換母版再量
       }
     }
-    // 舊的套圖模組沒有版面、也還沒有母版可量：先當作沒有選取，開啟 PSD 後再補上
+    // 舊的套圖模板沒有版面、也還沒有母版可量：先當作沒有選取，開啟 PSD 後再補上
     return template && template.values ? template : null;
   }
 
-  // 預覽與產出的圖層來源：Resize 有上傳真實素材就用它，否則用模組的母版（假圖）
+  // 預覽與產出的圖層來源：Resize 有上傳真實素材就用它，否則用模板的母版（假圖）
   function sourceDoc() {
     return (!isApply && activeRealMaterial()) || state.master;
   }
@@ -6446,7 +6446,7 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
       : null;
   }
 
-  // 目前模組的快照（複本已關掉時預覽用）；套圖、草稿沒有
+  // 目前模板的快照（複本已關掉時預覽用）；套圖、草稿沒有
   function currentSnapshot() {
     if (isApply) {
       return null;
@@ -6562,7 +6562,7 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
     );
   }
 
-  // 關掉沒在用的樣板複本（不存檔）；目前模組的複本先記住預覽再關
+  // 關掉沒在用的樣板複本（不存檔）；目前模板的複本先記住預覽再關
   async function parkMasterNow() {
     parkTimer = null;
     if (
@@ -6591,7 +6591,7 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
       }
       const key = copyKeyForId(id);
       if (state.master && state.master.id === id && key !== currentKey) {
-        continue; // 沒有樣板 PSD 的模組（例如內建「預設」）借用這份預覽，不能關
+        continue; // 沒有樣板 PSD 的模板（例如內建「預設」）借用這份預覽，不能關
       }
       if (key && key === currentKey) {
         if (!state.master || state.master.id !== id) {
@@ -6647,7 +6647,7 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
     return base || name;
   }
 
-  // 這個模組會用到的圖層名稱：所有樣板有設定的圖層（含隱藏），加上內建的固定名稱
+  // 這個模板會用到的圖層名稱：所有樣板有設定的圖層（含隱藏），加上內建的固定名稱
   function templateLayerSet() {
     const template = currentTemplate();
     const names = new Set(mode.layerNames());
@@ -6728,8 +6728,8 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
         out.aliases.add(name);
       });
     }
-    // 真實素材裡有、但這個模組沒有設定的圖層（例如多出來的 $Title）：不畫。
-    // 模組用另一種大小寫（$Logo）時，真實素材原名（$LOGO）也不畫，只畫模組的名稱
+    // 真實素材裡有、但這個模板沒有設定的圖層（例如多出來的 $Title）：不畫。
+    // 模板用另一種大小寫（$Logo）時，真實素材原名（$LOGO）也不畫，只畫模板的名稱
     const used = templateLayerSet();
     const variantKeys = variant ? Object.keys(variant.elements) : [];
     out.order = out.order.filter((name) => {
@@ -7023,7 +7023,7 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
     return state.templateIndex < 0 && Boolean(state.draft);
   }
 
-  // 一開始（還沒按「上傳.psd」、也沒選模組）什麼都不帶入
+  // 一開始（還沒按「上傳.psd」、也沒選模板）什麼都不帶入
   function isNothingSelected() {
     return state.templateIndex < 0 && !state.draft;
   }
@@ -7130,7 +7130,7 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
     if (!template) {
       return BUILTIN_RESIZE_VALUES;
     }
-    // 預設是模組的寬高（套圖＝PSD 原稿）；「調整版面尺寸」可以讓每個樣板／每組套圖各自設定
+    // 預設是模板的寬高（套圖＝PSD 原稿）；「調整版面尺寸」可以讓每個樣板／每組套圖各自設定
     return variantCanvasSize(template.values, currentVariant());
   }
 
@@ -7152,7 +7152,7 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
     if (!editable.includes(state.elementName)) {
       state.elementName = editable[0];
     }
-    // Resize 的空模組（還沒上傳樣板、沒有母版）維持空的，等「上傳」加樣板
+    // Resize 的空模板（還沒上傳樣板、沒有母版）維持空的，等「上傳」加樣板
     const emptyResizeModule =
       !isApply && template && !template.source && !template.builtin;
     if (template && !template.values.variants.length && !emptyResizeModule) {
@@ -7387,23 +7387,23 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
 
   // ----- 下拉選單 -----
 
-  // 有草稿時下拉第 0 項是「（未新增）」草稿；什麼都沒選時第 0 項是提示；其後才是各模組。
-  // 畫下拉時記住每一項對應的模組（templateIndex，草稿／提示為 -1），
+  // 有草稿時下拉第 0 項是「（未新增）」草稿；什麼都沒選時第 0 項是提示；其後才是各模板。
+  // 畫下拉時記住每一項對應的模板（templateIndex，草稿／提示為 -1），
   // 選擇時直接查表，不必在選完之後重畫下拉，位置也不會差一格
   function renderTemplatePicker() {
-    // Resize 不列內建「預設」模組（只是舊版新模組的複製來源）
+    // Resize 不列內建「預設」模板（只是舊版新模板的複製來源）
     const hideBuiltin = (template) => !isApply && template.builtin;
     if (currentTemplate() && hideBuiltin(currentTemplate())) {
       state.templateIndex = -1;
     }
     const entries = templates()
       .map((template, index) => ({
-        label: template.name || "（未命名模組）",
+        label: template.name || "（未命名模板）",
         index,
         template,
       }))
       .filter((entry) => !hideBuiltin(entry.template));
-    // Resize：有固定模組時分兩組（標題列不能選）
+    // Resize：有固定模板時分兩組（標題列不能選）
     if (!isApply && entries.some((entry) => entry.template.pinned === true)) {
       const pinned = entries.filter((entry) => entry.template.pinned === true);
       const others = entries.filter((entry) => entry.template.pinned !== true);
@@ -7411,7 +7411,7 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
         0,
         entries.length,
         {
-          label: `── 固定模組(${pinned.length}組) ──`,
+          label: `── 固定模板(${pinned.length}組) ──`,
           index: -1,
           header: true,
         },
@@ -7419,7 +7419,7 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
         ...(others.length
           ? [
               {
-                label: `── 新模組(${others.length}組) ──`,
+                label: `── 新模板(${others.length}組) ──`,
                 index: -1,
                 header: true,
               },
@@ -7433,7 +7433,7 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
       entries.unshift({ label: state.draft.label, index: -1 });
     } else if (isNothingSelected()) {
       entries.unshift({
-        label: isApply ? EMPTY_TEMPLATE_LABEL : "（請輸入名稱新增模組）",
+        label: isApply ? EMPTY_TEMPLATE_LABEL : "（請輸入名稱新增模板）",
         index: -1,
       });
     }
@@ -8044,7 +8044,7 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
     resizeStage();
     renderGrid(); // 格線圖依預覽區實際大小重畫
     el("size-label-check").checked = readSizeLabelsVisible();
-    // 文字疊圖、旋轉圖和尺寸標籤是用預覽區的 px 算的：預覽區大小變了（例如換模組、版面尺寸不同）要整個重排，
+    // 文字疊圖、旋轉圖和尺寸標籤是用預覽區的 px 算的：預覽區大小變了（例如換模板、版面尺寸不同）要整個重排，
     // 不然會沿用舊預覽區的長寬比，看起來像被壓扁
     Object.keys(state.images).forEach((name) => {
       applyElementStyle(name, specForPreview(name));
@@ -8200,7 +8200,7 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
   }
 
   /**
-   * 同步圖層大小：以目前樣板各圖層的寬度%／高度% 為準，套到同模組的其他樣板。
+   * 同步圖層大小：以目前樣板各圖層的寬度%／高度% 為準，套到同模板的其他樣板。
    * 只改大小，各樣板原本的靠左%、靠上% 不變。
    * $BG 若目前是自動鋪滿，其他樣板也改回自動鋪滿。
    */
@@ -8378,7 +8378,7 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
         continue;
       }
       // 只是畫面上貼齊：記住原本的數值，存檔時寫回原值（見 serializeModuleFile），
-      // 否則按任何會存檔的按鈕（例如匯入模組）都會把其他樣板被貼齊的框一起寫進 module.json。
+      // 否則按任何會存檔的按鈕（例如匯入模板）都會把其他樣板被貼齊的框一起寫進 module.json。
       // 貼齊後被改過（拖拉、輸入數值）的，以改過的數值當原值
       const before = untouched ? record.before : {};
       if (!untouched) {
@@ -8833,7 +8833,7 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
     await showToast("已更新文字並存檔");
   }
 
-  // 同一份 PSD 的模組裡，勾了「獨立」但這個圖層還沒有自己 key（texts／style）的樣板：
+  // 同一份 PSD 的模板裡，勾了「獨立」但這個圖層還沒有自己 key（texts／style）的樣板：
   // 存一份目前（改之前）的值，之後共用樣板改 PSD 就不會影響它。回傳記了幾個樣板
   function freezeIndependent(name, key, value) {
     const path = readDocumentPath(state.master);
@@ -8984,15 +8984,15 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
       state.stretchFailures = {};
       state.stretchGeneration += 1;
     }
-    // 還沒選模組（也沒有草稿）就上傳了真實素材：沒有版面可以套，先不顯示預覽，選了模組再擷取
+    // 還沒選模板（也沒有草稿）就上傳了真實素材：沒有版面可以套，先不顯示預覽，選了模板再擷取
     if (!isApply && usingRealMaterial() && isNothingSelected()) {
       state.previewCache = null;
       renderElementPicker();
       renderPreview();
-      setStatus("已上傳真實素材：請在「選擇尺寸」選一個模組，預覽才會顯示");
+      setStatus("已上傳真實素材：請在「選擇尺寸」選一個模板，預覽才會顯示");
       return;
     }
-    // 有真實素材就預覽真圖，否則預覽模組的母版
+    // 有真實素材就預覽真圖，否則預覽模板的母版
     let master = sourceDoc();
     const snapshot =
       !isDocumentOpen(master) && !usingRealMaterial()
@@ -10053,7 +10053,7 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
     }
   }
 
-  // ----- 模組（template）-----
+  // ----- 模板（template）-----
 
   function selectTemplate(index) {
     commitFields();
@@ -10071,10 +10071,10 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
   }
 
   /**
-   * 每個模組記得自己的 PSD：選模組時預覽改用該模組的來源 PSD。
+   * 每個模板記得自己的 PSD：選模板時預覽改用該模板的來源 PSD。
    * 已在 Photoshop 開啟就直接用（不切換 Photoshop 文件）；沒開就依記錄的路徑開啟，
    * 開不了（沒有權限或檔案已移動）時清空預覽並提示重新「上傳.psd」。
-   * 沒有來源的模組（內建「預設」）沿用目前的預覽 PSD。
+   * 沒有來源的模板（內建「預設」）沿用目前的預覽 PSD。
    */
   async function loadTemplateSource(template) {
     const request = (state.sourceRequest = (state.sourceRequest || 0) + 1);
@@ -10087,18 +10087,18 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
       return;
     }
     if (!isApply && template && !template.source && !template.builtin) {
-      // 沒有樣板 PSD 的模組（例如「新增模組(json)」匯入的）：有真實素材就直接預覽真圖
+      // 沒有樣板 PSD 的模板（例如「新增模板(json)」匯入的）：有真實素材就直接預覽真圖
       if (template.values.variants.length && usingRealMaterial()) {
         state.master = null;
         refreshPreview(false);
         return;
       }
       if (template.values.variants.length) {
-        setStatus("這個模組沒有樣板 PSD，請按「上傳真實素材」預覽與產出。");
-        // 之前匯入、還沒設樣板 PSD 的模組：這次開面板第一次選到時問一次
+        setStatus("這個模板沒有樣板 PSD，請按「上傳真實素材」預覽與產出。");
+        // 之前匯入、還沒設樣板 PSD 的模板：這次開面板第一次選到時問一次
         state.offeredMaster = state.offeredMaster || new WeakSet();
         if (!state.offeredMaster.has(template)) {
-          // 其他也還沒有樣板 PSD 的模組一起問（例如一次匯入好幾個），選一次套用到全部
+          // 其他也還沒有樣板 PSD 的模板一起問（例如一次匯入好幾個），選一次套用到全部
           const missing = templates().filter(
             (item) =>
               item === template ||
@@ -10115,7 +10115,7 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
           }, 0);
         }
       }
-      // 還沒上傳樣板的空模組：沒有母版，預覽清空
+      // 還沒上傳樣板的空模板：沒有母版，預覽清空
       state.master = null;
       state.previewCache = null;
       renderPreview();
@@ -10144,7 +10144,7 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
     setStatus(`開啟 ${fileName} 中…`);
     const file = await resolveTemplateSourceFile(template.source);
     if (request !== state.sourceRequest) {
-      return; // 期間又選了別的模組
+      return; // 期間又選了別的模板
     }
     if (!file) {
       setStatus(
@@ -10160,7 +10160,7 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
       if (request === state.sourceRequest) {
         useTemplateMaster(doc, template);
       } else {
-        scheduleParkMaster(); // 期間又選了別的模組：這份用不到，關掉
+        scheduleParkMaster(); // 期間又選了別的模板：這份用不到，關掉
       }
     } catch (error) {
       if (request === state.sourceRequest) {
@@ -10190,14 +10190,14 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
   }
 
   async function uploadPsd() {
-    // 已帶入 PSD、模組名稱也填好但還沒按「新增」才提醒；其餘直接開啟選擇檔案
+    // 已帶入 PSD、模板名稱也填好但還沒按「新增」才提醒；其餘直接開啟選擇檔案
     const pendingDraft =
       isDraftSelected() &&
       templateNameInput.value.trim() &&
       isDocumentOpen(state.master) &&
       state.draft.draftFor === state.master.id;
     if (pendingDraft) {
-      await app.showAlert("請點選新增模組");
+      await app.showAlert("請點選新增模板");
       return;
     }
     let file;
@@ -10211,7 +10211,7 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
       return;
     }
     try {
-      // 記住這份 PSD 的授權，之後選它的模組時可以直接重新開啟
+      // 記住這份 PSD 的授權，之後選它的模板時可以直接重新開啟
       rememberSrcFolder(
         file.nativePath,
         await localFileSystem.createPersistentToken(file),
@@ -10237,7 +10237,7 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
         state.templateIndex = existing;
         state.variantIndex = 0;
         renderAll();
-        setStatus(`${doc.name} 已有模組「${templates()[existing].name}」。`);
+        setStatus(`${doc.name} 已有模板「${templates()[existing].name}」。`);
       } else {
         suggestTemplate(doc);
       }
@@ -10271,7 +10271,7 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
     );
   }
 
-  // 「新增模組(json)」：選 .json，把裡面的模組接在模組清單最後面並存進 module.json
+  // 「新增模板(json)」：選 .json，把裡面的模板接在模板清單最後面並存進 module.json
   async function importTemplateJson() {
     let file;
     try {
@@ -10294,8 +10294,8 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
     await importTemplatesFromData(data, file.name);
   }
 
-  // 「新增模組(json)」的匯入本體：data 是已經 parse 好的 JSON（檔案或 AI 回傳都走這裡）
-  // 回傳新增了幾個模組（0＝沒新增）
+  // 「新增模板(json)」的匯入本體：data 是已經 parse 好的 JSON（檔案或 AI 回傳都走這裡）
+  // 回傳新增了幾個模板（0＝沒新增）
   // options.masterFile：已經知道要用哪份 PSD（例如 AI 匯入時「圖層製作」上傳的那份）→ 不跳「樣板 PSD」詢問，
   // 直接產生色塊樣板並把這份 PSD 當真實素材（同選「上傳 PSD」）
   async function importTemplatesFromData(data, sourceLabel, options = {}) {
@@ -10303,12 +10303,12 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
     let imported = templatesFromImportedJson(data);
     if (!imported.length) {
       await app.showAlert(
-        `${label} 裡沒有可新增的模組。\n需要 { "name": …, "values": { "width", "height", "variants": [ { "outputDocument", "elements" } ] } }`,
+        `${label} 裡沒有可新增的模板。\n需要 { "name": …, "values": { "width", "height", "variants": [ { "outputDocument", "elements" } ] } }`,
       );
       return 0;
     }
-    // 已有同名模組的一律略過（不自動改名加「(2)」），
-    // 避免選到整份 module.json 或重複匯入同一個檔時，整批模組又被複製一次
+    // 已有同名模板的一律略過（不自動改名加「(2)」），
+    // 避免選到整份 module.json 或重複匯入同一個檔時，整批模板又被複製一次
     const skipped = imported.filter((template) =>
       isTemplateNameTaken(template.name),
     );
@@ -10318,9 +10318,9 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
     if (!imported.length) {
       const list = skipped.map((template) => `「${template.name}」`).join("、");
       await app.showAlert(
-        `沒有新增任何模組：${list} 已經在模組清單裡了。\n` +
-          `要更新同名模組，請先在「編輯」刪掉舊的再匯入；` +
-          `若選到的是整份 module.json，請改選只放要新增模組的 .json。`,
+        `沒有新增任何模板：${list} 已經在模板清單裡了。\n` +
+          `要更新同名模板，請先在「編輯」刪掉舊的再匯入；` +
+          `若選到的是整份 module.json，請改選只放要新增模板的 .json。`,
       );
       return 0;
     }
@@ -10333,7 +10333,7 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
     state.variantIndex = 0;
     state.master = null;
     state.previewCache = null;
-    // Excel 比對時「需要Prompt新增模組」的尺寸：匯入的模組是這些尺寸的，「下載圖檔」清單預先勾起
+    // Excel 比對時「需要Prompt新增模板」的尺寸：匯入的模板是這些尺寸的，「下載圖檔」清單預先勾起
     if (!isApply) {
       const picked = takePendingExcelSizes(imported);
       if (picked.length) {
@@ -10349,13 +10349,13 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
     loadTemplateSource(currentTemplate());
     const names = imported.map((template) => `「${template.name}」`).join("、");
     const note = skipped.length
-      ? `（已有同名模組、略過 ${skipped.length} 個：${skipped.map((template) => `「${template.name}」`).join("、")}）`
+      ? `（已有同名模板、略過 ${skipped.length} 個：${skipped.map((template) => `「${template.name}」`).join("、")}）`
       : "";
     await persist(
-      `已新增模組 ${names}${note}。這個模組沒有樣板 PSD，請按「上傳真實素材」預覽與產出`,
-      `成功新增 ${imported.length} 個模組`,
+      `已新增模板 ${names}${note}。這個模板沒有樣板 PSD，請按「上傳真實素材」預覽與產出`,
+      `成功新增 ${imported.length} 個模板`,
     );
-    // 一次匯入好幾個模組：問一次，選的方式套用到全部（不然只有最後一個有樣板 PSD，其他預覽都空白）
+    // 一次匯入好幾個模板：問一次，選的方式套用到全部（不然只有最後一個有樣板 PSD，其他預覽都空白）
     if (options.masterFile && !isApply) {
       try {
         await attachPickedMaster(imported, options.masterFile);
@@ -10372,8 +10372,8 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
     window.importResizeModuleJson = importTemplatesFromData;
   }
 
-  // 匯入的模組沒有樣板 PSD：問要選現有 PSD 當母版、自動產生色塊示意 PSD，或略過
-  // list：這次匯入的模組（一個或多個），選的方式套用到全部
+  // 匯入的模板沒有樣板 PSD：問要選現有 PSD 當母版、自動產生色塊示意 PSD，或略過
+  // list：這次匯入的模板（一個或多個），選的方式套用到全部
   async function offerImportMaster(list) {
     const needs = (template) =>
       template &&
@@ -10387,14 +10387,14 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
     if (!dialog) {
       return;
     }
-    // 別的跳窗（例如「編輯模組」）還開著時先等它關掉：兩個跳窗同時開會卡住，按鈕都沒反應
+    // 別的跳窗（例如「編輯模板」）還開著時先等它關掉：兩個跳窗同時開會卡住，按鈕都沒反應
     await whenDialogsClosed();
-    // 等待期間已設定樣板或模組被刪掉的不算
+    // 等待期間已設定樣板或模板被刪掉的不算
     const pending = (Array.isArray(list) ? list : [list]).filter(needs);
     if (!pending.length) {
       return;
     }
-    // 說明分段放（每段一個 <p>，自動換行）；模組多時一個一行
+    // 說明分段放（每段一個 <p>，自動換行）；模板多時一個一行
     const box = document.getElementById("import-master-text");
     box.innerHTML = "";
     const para = (text) => {
@@ -10407,7 +10407,7 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
       para(`「${pending[0].name}」沒有樣板 PSD，預覽會是空白的。`);
     } else {
       para(
-        `這次匯入的 ${pending.length} 個模組沒有樣板 PSD，預覽會是空白的。下面的選擇會套用到全部：`,
+        `這次匯入的 ${pending.length} 個模板沒有樣板 PSD，預覽會是空白的。下面的選擇會套用到全部：`,
       );
       pending.forEach(
         (t) => (para(`・${t.name}`).style.margin = "0 0 2px 12px"),
@@ -10441,7 +10441,7 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
     }
   }
 
-  // 幫好幾個模組各產生一份色塊樣板 PSD；目前選的模組最後做、留著當母版，其他的存好就關掉
+  // 幫好幾個模板各產生一份色塊樣板 PSD；目前選的模板最後做、留著當母版，其他的存好就關掉
   // 回傳成功的數量
   async function attachBuiltMasters(list) {
     const current = currentTemplate();
@@ -10472,13 +10472,13 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
     }
     if (done) {
       await persist(
-        `已幫 ${done} 個模組產生樣板 PSD${failed.length ? `，${failed.length} 個失敗` : ""}`,
+        `已幫 ${done} 個模板產生樣板 PSD${failed.length ? `，${failed.length} 個失敗` : ""}`,
         "已設定樣板 PSD",
       );
     }
     if (failed.length) {
       await app.showAlert(
-        `以下模組的樣板 PSD 沒產生成功：\n${failed.join("\n")}`,
+        `以下模板的樣板 PSD 沒產生成功：\n${failed.join("\n")}`,
       );
     }
     return done;
@@ -10512,7 +10512,7 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
     if (template === currentTemplate()) {
       await useTemplateMaster(doc, template);
     } else {
-      // 不是目前選的模組：PSD 已存檔，先關掉，選到這個模組時會自動再開
+      // 不是目前選的模板：PSD 已存檔，先關掉，選到這個模板時會自動再開
       try {
         await runModal(() => closeDocumentQuietly(doc), "關閉樣板 PSD");
       } catch (_error) {
@@ -10561,7 +10561,7 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
     );
   }
 
-  // 「上傳 PSD」：模組的樣板一律是依 JSON 產生的色塊 PSD；選的 PSD 當成真實素材（有「取消真實素材」，
+  // 「上傳 PSD」：模板的樣板一律是依 JSON 產生的色塊 PSD；選的 PSD 當成真實素材（有「取消真實素材」，
   // 取消後回到色塊樣板），跟按「上傳真實素材」一樣
   // picked：已經知道的 PSD 檔（沒給就跳選檔視窗）
   async function attachPickedMaster(list, picked) {
@@ -10583,7 +10583,7 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
   async function addTemplate() {
     const name = templateNameInput.value.trim();
     if (!name) {
-      showNameError(templateNameInput, "template-name-error", "請輸入模組名稱");
+      showNameError(templateNameInput, "template-name-error", "請輸入模板名稱");
       return;
     }
     if (isTemplateNameTaken(name)) {
@@ -10591,7 +10591,7 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
       return;
     }
     if (!isApply) {
-      // Resize：模組先建成空的，之後用「上傳」加樣板（第一個上傳的 PSD 當母版）
+      // Resize：模板先建成空的，之後用「上傳」加樣板（第一個上傳的 PSD 當母版）
       commitFields();
       state.draft = null;
       templates().push({
@@ -10611,8 +10611,8 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
       showNameError(templateNameInput, "template-name-error", "");
       renderAll();
       await persist(
-        `已新增模組「${name}」，請按「上傳」加入樣板`,
-        "成功新增模組",
+        `已新增模板「${name}」，請按「上傳」加入樣板`,
+        "成功新增模板",
       );
       return;
     }
@@ -10651,7 +10651,7 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
     showNameError(templateNameInput, "template-name-error", "");
 
     renderAll();
-    await persist(`已新增模組「${name}」`, "成功新增模組");
+    await persist(`已新增模板「${name}」`, "成功新增模板");
   }
 
   // ----- 版型（variant / outputDocument）-----
@@ -10659,7 +10659,7 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
   async function addVariant() {
     const template = currentTemplate();
     if (!template) {
-      setStatus("請先選擇或新增模組。");
+      setStatus("請先選擇或新增模板。");
       return;
     }
     if (!isApply) {
@@ -10678,7 +10678,7 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
     }
 
     commitFields();
-    // 有未命名的草稿（剛新增模組時的第 0 筆）就直接替它命名，保留使用者拖拉過的位置
+    // 有未命名的草稿（剛新增模板時的第 0 筆）就直接替它命名，保留使用者拖拉過的位置
     const draft = variants.find((variant) => !variant.outputDocument);
     const baseIndex = variantBasePicker ? variantBasePicker.selectedIndex : -1;
     const base = variantBasePicker ? variants[baseIndex] : null;
@@ -10896,7 +10896,7 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
   async function uploadVariants() {
     const template = currentTemplate();
     if (!template) {
-      await app.showAlert("請先選擇或新增模組。");
+      await app.showAlert("請先選擇或新增模板。");
       return;
     }
     let files;
@@ -10924,7 +10924,7 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
     }
     if (template.source && !isDocumentOpen(master)) {
       await app.showAlert(
-        `請先在面板選這個模組（會開啟母版 ${template.source.fileName || "PSD"} 的複本），再上傳樣板。`,
+        `請先在面板選這個模板（會開啟母版 ${template.source.fileName || "PSD"} 的複本），再上傳樣板。`,
       );
       return;
     }
@@ -10946,7 +10946,7 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
         .trim();
       try {
         if (!master) {
-          // 空模組：第一個上傳的 PSD 當母版（預覽、產出都從它拿圖層）
+          // 空模板：第一個上傳的 PSD 當母版（預覽、產出都從它拿圖層）
           try {
             rememberSrcFolder(
               file.nativePath,
@@ -10971,7 +10971,7 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
           refreshExtraNames();
           newMaster = true;
         }
-        // 樣板 PSD 裡沒有、但模組母版有的圖層：在新樣板隱藏（位置先照母版）
+        // 樣板 PSD 裡沒有、但模板母版有的圖層：在新樣板隱藏（位置先照母版）
         if (!base) {
           base = originalLayoutFor(template, currentVariant());
         }
@@ -11034,7 +11034,7 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
     }
     const copiedNames = Object.keys(copied);
     if (copiedNames.length) {
-      // 新複製進母版的圖層：這次上傳以外的樣板一律隱藏（包含同一份 PSD 的其他模組）。
+      // 新複製進母版的圖層：這次上傳以外的樣板一律隱藏（包含同一份 PSD 的其他模板）。
       // 上傳期間面板可能已先替舊樣板補上「顯示」的設定，所以已經有設定的也要改成隱藏
       const path = readDocumentPath(state.master);
       templates()
@@ -11094,16 +11094,16 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
   const templateManager = createListManager(
     {
       prefix: "template-manager",
-      title: "編輯模組",
-      itemLabel: "模組",
-      emptyLabel: "（未命名模組）",
+      title: "編輯模板",
+      itemLabel: "模板",
+      emptyLabel: "（未命名模板）",
       listItems: () => templates(),
       getName: (template) => template.name,
       setName: (template, name) => {
         template.name = name;
       },
       isSameName: (a, b) => a === b,
-      // 「預設」模組是新模組複製的來源，不開放刪除（可改名）
+      // 「預設」模板是新模板複製的來源，不開放刪除（可改名）
       canDelete: (template) => !template.builtin,
       remove: (template) => {
         const index = templates().indexOf(template);
@@ -11121,8 +11121,8 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
       },
       afterChange: () => {
         renderAll();
-        // 視窗關掉之後再重新載入目前模組的預覽（跟重新選一次模組一樣）：
-        // 視窗開著時重畫，預覽有時只剩白底，要切別的模組再切回來才會出現
+        // 視窗關掉之後再重新載入目前模板的預覽（跟重新選一次模板一樣）：
+        // 視窗開著時重畫，預覽有時只剩白底，要切別的模板再切回來才會出現
         whenDialogsClosed().then(() => {
           setTimeout(() => {
             const template = currentTemplate();
@@ -11132,13 +11132,13 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
           }, 0);
         });
       },
-      deletedMessage: (template) => `已刪除模組「${template.name}」`,
-      // Resize：勾「固定模組」的排在上面，下拉也分「固定模組」「新模組」兩組
+      deletedMessage: (template) => `已刪除模板「${template.name}」`,
+      // Resize：勾「固定模板」的排在上面，下拉也分「固定模板」「新模板」兩組
       pinned: isApply
         ? null
         : {
-            title: "勾選＝固定模組（排在上面）",
-            groups: ["固定模組", "新模組"],
+            title: "勾選＝固定模板（排在上面）",
+            groups: ["固定模板", "新模板"],
             get: (template) => template.pinned === true,
             set: (template, value) => {
               if (value) {
@@ -11148,7 +11148,7 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
               }
             },
           },
-      // 照視窗裡的順序重排「選擇模組」，目前選的模組維持選取
+      // 照視窗裡的順序重排「選擇模板」，目前選的模板維持選取
       reorder: (items) => {
         const list = templates();
         const selected = list[state.templateIndex];
@@ -11220,7 +11220,7 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
   templatePicker.addEventListener("change", (event) => {
     const entry = (state.templateEntries || [])[readPickerIndex(event)];
     if (entry && entry.header) {
-      renderTemplatePicker(); // 點到分組標題：維持原本選的模組
+      renderTemplatePicker(); // 點到分組標題：維持原本選的模板
       return;
     }
     if (entry) {
@@ -11365,7 +11365,7 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
     });
   }
   // Resize：「AI圖層重製」把目前選的圖層（含子圖層）帶到 AI面板 → 圖層重製，
-  // 目標尺寸＝這個 layout 裡它的框；來源＝真實素材（有上傳時）或模組的母版 PSD，都只複製一份去做，不改原檔
+  // 目標尺寸＝這個 layout 裡它的框；來源＝真實素材（有上傳時）或模板的母版 PSD，都只複製一份去做，不改原檔
   if (el("btn-ai-remake")) {
     el("btn-ai-remake").addEventListener("click", async () => {
       if (state.drag) {
@@ -11389,10 +11389,10 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
       }
       // 母版沒開就先開（圖層重製會從這份 PSD 複製一份去做）
       if (!usingRealMaterial() && !(await ensureMasterOpen(false))) {
-        await app.showAlert("找不到這個模組的 PSD：請確認母版在存取資料夾裡，或先上傳真實素材");
+        await app.showAlert("找不到這個模板的 PSD：請確認母版在存取資料夾裡，或先上傳真實素材");
         return;
       }
-      // 跟比例不符跳窗按「跳轉AI圖層重製」一樣：帶著模組、layout、這個圖層到 AI面板 → 圖層重製
+      // 跟比例不符跳窗按「跳轉AI圖層重製」一樣：帶著模板、layout、這個圖層到 AI面板 → 圖層重製
       await window.openLayerRemake({ template, variant, layers: [name] });
     });
   }
@@ -11528,7 +11528,7 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
   }
   el("btn-manage-variants").addEventListener("click", () => {
     if (!currentTemplate()) {
-      setStatus("請先選擇或新增模組。");
+      setStatus("請先選擇或新增模板。");
       return;
     }
     variantManager.open();
@@ -11557,7 +11557,7 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
       return;
     }
     if (isDraftSelected()) {
-      await app.showAlert("請點選新增模組");
+      await app.showAlert("請點選新增模板");
       return;
     }
     await persist(
@@ -11574,7 +11574,7 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
       return;
     }
     if (isApply && isDraftSelected()) {
-      await app.showAlert("請點選新增模組");
+      await app.showAlert("請點選新增模板");
       return;
     }
     if (!isApply && !FORMAT_KEYS.some((key) => exportFormats()[key])) {
@@ -11604,7 +11604,7 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
       await generateCheckedTemplates(checked);
       return;
     }
-    // 沒勾任何模組：只產出目前選的樣板
+    // 沒勾任何模板：只產出目前選的樣板
     const only = currentVariant();
     if (!only) {
       await app.showAlert("請先選擇要下載的 layout，或勾選要下載的尺寸。");
@@ -11631,7 +11631,7 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
     }
   }
 
-  // ----- 產出：勾選的模組（勾一個＝產出它全部的樣板） -----
+  // ----- 產出：勾選的模板（勾一個＝產出它全部的樣板） -----
 
   function readExportNames() {
     try {
@@ -11650,7 +11650,7 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
     }
   }
 
-  // 「下載圖檔」清單預先勾選這些模組（名稱）
+  // 「下載圖檔」清單預先勾選這些模板（名稱）
   function preCheckExportNames(list) {
     const next = readExportNames();
     list.forEach((name) => next.add(name));
@@ -11664,11 +11664,11 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
   }
 
   if (!isApply) {
-    // 給 excelsizes.js：Excel 比對完按「新增到Prompt模板」時，預勾已有的模組
+    // 給 excelsizes.js：Excel 比對完按「新增到Prompt模板」時，預勾已有的模板
     window.preCheckExportModules = preCheckExportNames;
   }
 
-  // 可以產出的模組（不含內建「預設」）
+  // 可以產出的模板（不含內建「預設」）
   function exportableTemplates() {
     return templates().filter(
       (template) => !template.builtin && template.values,
@@ -11771,16 +11771,16 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
       ? []
       : all.filter((template) => template.pinned === true);
     if (!pinned.length) {
-      // 沒有固定模組：一欄列全部（跟以前一樣）
+      // 沒有固定模板：一欄列全部（跟以前一樣）
       list.classList.remove("is-grouped");
       all.forEach((template) => list.appendChild(makeItem(template)));
     } else {
-      // 分兩欄：左邊固定模組、右邊新模組，各自有一個「全選」
+      // 分兩欄：左邊固定模板、右邊新模板，各自有一個「全選」
       list.classList.add("is-grouped");
       const others = all.filter((template) => template.pinned !== true);
       [
-        ["固定模組", pinned],
-        ["新模組", others],
+        ["固定模板", pinned],
+        ["新模板", others],
       ].forEach(([title, group]) => {
         const column = document.createElement("div");
         column.className = "export-modules-column";
@@ -11829,11 +11829,11 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
     el("export-all-check").checked =
       all.length > 0 && checked.length === all.length;
     el("export-count").textContent = checked.length
-      ? `已勾 ${checked.length} 個模組，共 ${namedVariantCount(checked)} 張`
+      ? `已勾 ${checked.length} 個模板，共 ${namedVariantCount(checked)} 張`
       : "沒勾：只產出目前的樣板";
   }
 
-  // 每個模組的圖層來源：有真實素材就用它，否則開啟那個模組的母版
+  // 每個模板的圖層來源：有真實素材就用它，否則開啟那個模板的母版
   async function sourceForTemplate(template) {
     const real = activeRealMaterial();
     if (real) {
@@ -11851,7 +11851,7 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
       : null;
     if (!file) {
       throw new Error(
-        "找不到母版 PSD：請把它放到存取資料夾，或先上傳真實素材、開啟這個模組的母版",
+        "找不到母版 PSD：請把它放到存取資料夾，或先上傳真實素材、開啟這個模板的母版",
       );
     }
     const doc = await openTemplateWorkingCopy(file, template);
@@ -11885,7 +11885,7 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
     return (
       String(name)
         .replace(/[\\/:*?"<>|]/g, "_")
-        .trim() || "未命名模組"
+        .trim() || "未命名模板"
     );
   }
 
@@ -11897,7 +11897,7 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
     }
   }
 
-  // 一次產出多個模組：每個模組一個資料夾，產完的文件直接關閉；單一個失敗就跳過，最後列出
+  // 一次產出多個模板：每個模板一個資料夾，產完的文件直接關閉；單一個失敗就跳過，最後列出
   async function generateCheckedTemplates(list) {
     const folder = await localFileSystem.getFolder();
     if (!folder) {
@@ -12001,7 +12001,7 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
     if (source === workspace) {
       return;
     }
-    // 另一個分頁已替這份 PSD 新增模組：草稿換成該模組
+    // 另一個分頁已替這份 PSD 新增模板：草稿換成該模板
     const registered = state.draft
       ? findTemplateIndexIn(templates(), state.master)
       : -1;
@@ -12017,7 +12017,7 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
   // ----- 對外 -----
 
   function suggestTemplate(doc) {
-    // 尚未建立模組的 PSD：帶入「檔名-時間」，並建立草稿讓預覽立刻套用這份 PSD 的大小
+    // 尚未建立模板的 PSD：帶入「檔名-時間」，並建立草稿讓預覽立刻套用這份 PSD 的大小
     const name = suggestTemplateName(doc);
     state.draft = {
       name,
@@ -12034,10 +12034,10 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
     renderAll();
     templateNameInput.value = name;
     templateNameInput.classList.add("is-suggested");
-    setStatus(`${doc.name} 尚未建立模組，可先調整，確認名稱後按「新增」。`);
+    setStatus(`${doc.name} 尚未建立模板，可先調整，確認名稱後按「新增」。`);
   }
 
-  // 目前母版還沒建立模組（還沒按「新增」）
+  // 目前母版還沒建立模板（還沒按「新增」）
   function masterNeedsTemplate() {
     return (
       isDocumentOpen(state.master) &&
@@ -12303,14 +12303,14 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
         return;
       }
       state.sets = result.sets;
-      // 每一組的版面都記錄到 module.json（尚未新增的模組等按「新增」時一起存）
+      // 每一組的版面都記錄到 module.json（尚未新增的模板等按「新增」時一起存）
       state.sets.forEach(variantForSet);
       await showOutput(1);
       renderVariantPicker();
       loadFields();
       const message = `找到 ${result.sets.length} 組（${result.summary}）`;
       if (isDraftSelected()) {
-        setStatus(`${message}；請按「新增」把這個模組存進 module.json`);
+        setStatus(`${message}；請按「新增」把這個模板存進 module.json`);
       } else {
         await persist(message);
       }
@@ -12487,7 +12487,7 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
       renderLayerList();
     }
 
-    // 模組資料（含尚未新增的草稿）裡的圖層名稱一起改／刪
+    // 模板資料（含尚未新增的草稿）裡的圖層名稱一起改／刪
     function eachApplyTemplate(callback) {
       const list = templates().slice();
       if (state.draft && !list.includes(state.draft)) {
@@ -12666,7 +12666,7 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
 
 // ---------- 套圖：依 PSD 原稿位置，把勾選的圖層換成資料夾裡的圖 ----------
 //
-// 套圖模組（module.json 的 image-set，與 Resize 分開）：
+// 套圖模板（module.json 的 image-set，與 Resize 分開）：
 //   { name, source: { fileName, path }, layers: ["$Product", "$CTA"], srcPath: "…/MCD" }
 // 圖檔資料夾結構：srcPath/Product/01.jpg、02.jpg…；srcPath/CTA/01.jpg…（資料夾名稱＝圖層名去掉 $）
 // 第 n 組＝各圖層資料夾排序後的第 n 張，產出「套圖0n.psd」；某圖層沒有第 n 張時保留原圖。
@@ -12744,7 +12744,7 @@ function normalizeApplyTemplate(raw) {
     layers,
     srcPath: String(raw.srcPath || "").trim(),
   };
-  // 版面（與 Resize 相同格式）；舊的套圖模組沒有，開啟母版時依 PSD 原稿補上
+  // 版面（與 Resize 相同格式）；舊的套圖模板沒有，開啟母版時依 PSD 原稿補上
   if (raw.values && typeof raw.values === "object") {
     const normalized = normalizeTemplate({
       name: out.name,
@@ -12834,7 +12834,7 @@ function rememberSrcFolder(path, token) {
  * 找到圖檔資料夾（或上傳過的 PSD 檔）：先用「選擇資料夾」／「上傳.psd」記住的授權，
  * 再試直接用路徑開啟（需要 manifest 給 localFileSystem 完整權限，否則會被拒絕）。
  */
-// 模組的樣板 PSD：先找共用資料夾（module.json 所在的「存取資料夾」）裡同檔名的 PSD，
+// 模板的樣板 PSD：先找共用資料夾（module.json 所在的「存取資料夾」）裡同檔名的 PSD，
 // 找不到才用 module.json 記錄的路徑。樣板 PSD 統一放在共用資料夾，換電腦或搬資料夾也找得到
 async function resolveTemplateSourceFile(source) {
   const fileName = String((source && source.fileName) || "").trim();
@@ -14852,7 +14852,7 @@ onModuleStoreChanged(updateModuleFolderLabel);
 // ---------- module.json 編輯視窗 ----------
 
 /**
- * 驗證使用者改寫的 JSON：需為 { "templates": [...] }，每個模組要有不重複的名稱。
+ * 驗證使用者改寫的 JSON：需為 { "templates": [...] }，每個模板要有不重複的名稱。
  * 數值欄位經 normalizeTemplate 補齊，錯誤時丟出可讀的訊息。
  */
 function parseModuleJsonText(text) {
@@ -14871,10 +14871,10 @@ function parseModuleJsonText(text) {
   const templates = data.templates.map((raw, index) => {
     const template = normalizeTemplate(raw);
     if (!template || !template.name) {
-      throw new Error(`第 ${index + 1} 個模組缺少 name`);
+      throw new Error(`第 ${index + 1} 個模板缺少 name`);
     }
     if (names.has(template.name)) {
-      throw new Error(`模組名稱重複：${template.name}`);
+      throw new Error(`模板名稱重複：${template.name}`);
     }
     names.add(template.name);
     return template;
@@ -14885,10 +14885,10 @@ function parseModuleJsonText(text) {
   ).map((raw, index) => {
     const template = normalizeApplyTemplate(raw);
     if (!template || !template.name) {
-      throw new Error(`image-set 第 ${index + 1} 個模組缺少 name`);
+      throw new Error(`image-set 第 ${index + 1} 個模板缺少 name`);
     }
     if (applyNames.has(template.name)) {
-      throw new Error(`套圖模組名稱重複：${template.name}`);
+      throw new Error(`套圖模板名稱重複：${template.name}`);
     }
     applyNames.add(template.name);
     return template;
