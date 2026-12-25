@@ -13,7 +13,7 @@
   const layerPicker = $("tool-layer-picker");
   const FIELD_KEYS = ["left", "top", "width", "height", "rotation"];
   const FIELD_STEPS = { left: 0.5, top: 0.5, width: 1, height: 1, rotation: 1 };
-  const GRID_STEPS = [4, 8, 12];
+  const TOOL_GRID_KEY = "bannerResizer.toolGrid"; // 圖層重製的格線設定
   const SNAPSHOT_PREFIX = "工具預設值";
 
   // 調黑的狀態（欄位同 realMaterial，給 applyBlackout 等共用函式用）
@@ -43,7 +43,6 @@
     rotation: {}, // id → 這個工具轉過的角度
     selectedId: null,
     scale: 1,
-    gridIndex: 0,
     shownFields: null,
     snapshot: null, // { name, store, rotation }
     snapshotCount: 0,
@@ -800,7 +799,7 @@
       return;
     }
     if (!doc) {
-      remakeStatus("找不到來源 PSD：請在 Resize 上傳真實素材，或確認模板的母版在存取資料夾裡");
+      remakeStatus("找不到來源 PSD：請在 Resize 按「上傳kv.psd」，或確認模板的母版在存取資料夾裡");
       return;
     }
     const info = api.infoFor(doc, template, variant, name);
@@ -998,6 +997,16 @@
   });
 
   // Resize 跳窗「跳轉AI圖層重製」／「AI圖層重製」按鈕：勾好傳來的圖層，帶第一個進來（模板、layout 記在背景）
+  // 右欄（AI面板）捲回最上面
+  window.scrollAiPanelTop = () => {
+    const column = document.querySelector(".split-col-ai");
+    if (column) {
+      setTimeout(() => {
+        column.scrollTop = 0;
+      }, 0);
+    }
+  };
+
   window.openLayerRemake = async ({ template, variant, layers }) => {
     const tab = document.querySelector('[data-main-tab="tools"]');
     if (tab) {
@@ -1009,7 +1018,9 @@
     remakePick.template = template || null;
     remakePick.variant = variant || null;
     remakePick.checked = (layers || []).slice();
+    window.scrollAiPanelTop(); // 新的圖層從最上面開始操作
     await renderRemakeLayers(); // 勾選 → 帶入第一個（等拆完，Resize 暫停的預覽才補做）
+    window.scrollAiPanelTop(); // 帶入後內容高度變了，再捲一次
   };
 
   // ----- 新增Prompt模板：帶 PSD 尺寸和圖層名稱到 Prompt模板的「圖層製作」 -----
@@ -1242,17 +1253,7 @@
     }
 
     if ($("tool-grid-check").checked) {
-      const n = GRID_STEPS[view.gridIndex];
-      for (let i = 1; i < n; i++) {
-        const v = document.createElement("div");
-        v.className = "preview-grid-line is-vertical";
-        v.style.left = `${(stageW * i) / n}px`;
-        stage.appendChild(v);
-        const h = document.createElement("div");
-        h.className = "preview-grid-line is-horizontal";
-        h.style.top = `${(H * view.scale * i) / n}px`;
-        stage.appendChild(h);
-      }
+      drawGridLines(stage, readGridSettings(TOOL_GRID_KEY), null, W * view.scale, H * view.scale);
     }
 
     // 選取框＋控制點（最後放＝最上面）
@@ -1367,15 +1368,57 @@
     });
   }
 
-  ["tool-outline-check", "tool-size-check", "tool-grid-check"].forEach((id) => {
+  ["tool-outline-check", "tool-size-check"].forEach((id) => {
     $(id).addEventListener("change", render);
   });
-  $("btn-tool-grid").addEventListener("click", () => {
-    if ($("tool-grid-check").checked) {
-      view.gridIndex = (view.gridIndex + 1) % GRID_STEPS.length;
-    } else {
-      $("tool-grid-check").checked = true;
+
+  // ----- 格線：勾選＝顯示；「格線」按鈕開跳窗調整直、橫各幾條 -----
+  $("tool-grid-check").checked = readGridSettings(TOOL_GRID_KEY).visible;
+  $("tool-grid-check").addEventListener("change", () => {
+    writeGridSettings(
+      { ...readGridSettings(TOOL_GRID_KEY), visible: $("tool-grid-check").checked },
+      TOOL_GRID_KEY,
+    );
+    render();
+  });
+  const gridInputs = { vertical: $("tool-grid-vertical"), horizontal: $("tool-grid-horizontal") };
+
+  // 欄位 → { vertical, horizontal }；不是 0～上限的整數就回傳 null
+  function readToolGridFields() {
+    const read = (input) => (/^\d+$/.test(input.value.trim()) ? Number(input.value.trim()) : -1);
+    const grid = { vertical: read(gridInputs.vertical), horizontal: read(gridInputs.horizontal) };
+    const valid = Object.values(grid).every((n) => n >= 0 && n <= GRID_MAX_LINES);
+    $("tool-grid-error").textContent = valid ? "" : `請輸入 0～${GRID_MAX_LINES} 的整數`;
+    return valid ? grid : null;
+  }
+
+  document.querySelectorAll("[data-tool-grid-step]").forEach((button) => {
+    button.addEventListener("click", () => {
+      const input = gridInputs[button.getAttribute("data-tool-grid-step")];
+      const step = button.getAttribute("data-grid-dir") === "up" ? 1 : -1;
+      const next = (parseInt(input.value, 10) || 0) + step;
+      input.value = String(Math.min(Math.max(next, 0), GRID_MAX_LINES));
+    });
+  });
+  $("btn-tool-grid-cancel").addEventListener("click", () => $("tool-grid-dialog").close("cancel"));
+  $("btn-tool-grid-ok").addEventListener("click", () => {
+    if (readToolGridFields()) {
+      $("tool-grid-dialog").close("confirm");
     }
+  });
+  $("btn-tool-grid").addEventListener("click", async () => {
+    const saved = readGridSettings(TOOL_GRID_KEY);
+    gridInputs.vertical.value = String(saved.vertical);
+    gridInputs.horizontal.value = String(saved.horizontal);
+    $("tool-grid-error").textContent = "";
+    const ok = await showDialog($("tool-grid-dialog"), "格線").catch(() => false);
+    const grid = ok ? readToolGridFields() : null;
+    if (!grid) {
+      return;
+    }
+    // 調整完直接顯示，不用再另外勾
+    writeGridSettings({ ...grid, visible: true }, TOOL_GRID_KEY);
+    $("tool-grid-check").checked = true;
     render();
   });
   // 面板寬度改變才重畫：捲軸出現／消失（寬度差十幾 px）不重畫，不然高度一變又出現捲軸，會一直重畫閃爍
@@ -1444,6 +1487,63 @@
     startDrag(event, null);
   });
 
+  // ----- 智慧參考線：跟 Resize 一樣，對齊畫布邊緣／中線、其他圖層的邊與中心時出現黃線並吸附 -----
+  const snapGuides = [];
+
+  // 圖層範圍（px）→ 畫布的 %
+  function percentRect(b) {
+    const { W, H } = docSize();
+    return {
+      left: (b.left / W) * 100,
+      top: (b.top / H) * 100,
+      width: ((b.right - b.left) / W) * 100,
+      height: ((b.bottom - b.top) / H) * 100,
+    };
+  }
+
+  function snapTargets(movingId) {
+    const xs = [{ at: 0 }, { at: 50 }, { at: 100 }];
+    const ys = [{ at: 0 }, { at: 50 }, { at: 100 }];
+    view.layers.forEach((layer) => {
+      const info = view.info[layer.id];
+      if (layer.id === movingId || !info || !info.visible || !info.bounds || sameLayerName(info.name, "$BG")) {
+        return;
+      }
+      const r = percentRect(info.bounds);
+      if (!(r.width > 0) || !(r.height > 0)) {
+        return;
+      }
+      xs.push({ at: r.left }, { at: r.left + r.width / 2 }, { at: r.left + r.width });
+      ys.push({ at: r.top }, { at: r.top + r.height / 2 }, { at: r.top + r.height });
+    });
+    return { xs, ys };
+  }
+
+  // 移動：吸附到最近的對齊位置，回傳吸附後的範圍；縮放：不吸附，剛好對齊時顯示黃線
+  function snapBounds(b, targets, resizing) {
+    const { W, H } = docSize();
+    const stageW = W * view.scale;
+    const stageH = H * view.scale;
+    const r = percentRect(b);
+    let result = b;
+    let xs;
+    let ys;
+    if (resizing) {
+      xs = matchedLines(r.left, r.width, targets.xs, 100 / stageW);
+      ys = matchedLines(r.top, r.height, targets.ys, 100 / stageH);
+    } else {
+      const sx = nearestSnap(r.left, r.width, targets.xs, (SNAP_PX / stageW) * 100);
+      const sy = nearestSnap(r.top, r.height, targets.ys, (SNAP_PX / stageH) * 100);
+      const dx = sx ? (sx.delta * W) / 100 : 0;
+      const dy = sy ? (sy.delta * H) / 100 : 0;
+      result = { left: b.left + dx, top: b.top + dy, right: b.right + dx, bottom: b.bottom + dy };
+      xs = sx ? matchedLines(r.left + sx.delta, r.width, targets.xs) : [];
+      ys = sy ? matchedLines(r.top + sy.delta, r.height, targets.ys) : [];
+    }
+    drawSnapGuides(stage, snapGuides, xs, ys, stageW, stageH);
+    return result;
+  }
+
   function startDrag(event, corner) {
     if (view.busy) {
       return;
@@ -1456,7 +1556,14 @@
     const start = { x: event.clientX, y: event.clientY };
     const orig = { ...info.bounds };
     let next = orig;
+    const targets = snapTargets(id);
+    let dragging = false;
     const onMove = (e) => {
+      // 手抖 1、2 px 不算拖拉：不然點一下圖層就會被吸走
+      if (!dragging && Math.abs(e.clientX - start.x) <= 2 && Math.abs(e.clientY - start.y) <= 2) {
+        return;
+      }
+      dragging = true;
       const dx = (e.clientX - start.x) / view.scale;
       const dy = (e.clientY - start.y) / view.scale;
       next = corner
@@ -1467,6 +1574,11 @@
             right: orig.right + dx,
             bottom: orig.bottom + dy,
           };
+      if (e.ctrlKey || e.metaKey) {
+        hideSnapGuides(snapGuides); // 按住 Ctrl／⌘：暫時不吸附
+      } else {
+        next = snapBounds(next, targets, Boolean(corner));
+      }
       const node = view.nodes[id];
       if (node) {
         place(node, toStage(next));
@@ -1476,6 +1588,7 @@
     const onUp = () => {
       document.removeEventListener("mousemove", onMove);
       document.removeEventListener("mouseup", onUp);
+      hideSnapGuides(snapGuides);
       const moved =
         Math.abs(next.left - orig.left) >= 0.5 ||
         Math.abs(next.top - orig.top) >= 0.5 ||

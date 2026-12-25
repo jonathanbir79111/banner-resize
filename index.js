@@ -5060,7 +5060,7 @@ window.resizeRemakeApi = {
   placeRemade: async (name, file) => {
     const doc = activeRealMaterial();
     if (!doc) {
-      await app.showAlert("請先在左邊 Resize 按「上傳真實素材」，才能套入模板。");
+      await app.showAlert("請先在左邊 Resize 按「套用工作區psd」或「上傳kv.psd」，才能套入模板。");
       return false;
     }
     const template = currentResizeTemplate ? currentResizeTemplate() : null;
@@ -5468,8 +5468,9 @@ async function placeMissingLayers(doc, files, missing, replace = false) {
 
 // 真實素材一律用複本：開啟（已開著就直接用）→ 複製成一份新文件 → 原檔是外掛開的就關掉（不存檔）。
 // 之後「上傳圖層psd」、上傳缺少的圖層都只加在複本裡，原本的素材檔不會被改到
-async function openRealMaterialCopy(file) {
-  const opened = findOpenDocumentByPath(file.nativePath);
+// openDoc：直接複製這份已經開著的文件（「套用工作區psd」），不用 file
+async function openRealMaterialCopy(file, openDoc = null) {
+  const opened = openDoc || findOpenDocumentByPath(file.nativePath);
   let copy = null;
   await runModal(async () => {
     const src = opened || (await app.open(file));
@@ -5506,8 +5507,37 @@ async function uploadRealMaterial(picked) {
   if (!file) {
     return;
   }
+  await applyRealMaterial(file.name, () => openRealMaterialCopy(file));
+}
+
+// 外掛自己開的複本（真實素材、樣板、圖層重製、預覽暫存）：沒存過檔，名稱沒有副檔名
+function isPluginCopy(doc) {
+  return /_(真實素材複本|樣板複本|工具複本)$|_.+製作$|^AI預覽_暫存|^preview-temp/.test(String(doc.name || ""));
+}
+
+// 「套用工作區psd」：目前作用中的 PSD 當真實素材。
+// 作用中的是外掛的複本時，改用使用者自己開的那一份；有好幾份就請使用者先點要用的
+async function applyActivePsd() {
+  const own = Array.from(app.documents || []).filter((doc) => !isPluginCopy(doc));
+  if (!own.length) {
+    await app.showAlert("Photoshop 目前沒有開著的 PSD，請先開啟 KV，或按「上傳kv.psd」選檔案。");
+    return;
+  }
+  const active = app.activeDocument;
+  const source = own.find((doc) => active && doc.id === active.id) || (own.length === 1 ? own[0] : null);
+  if (!source) {
+    await app.showAlert(
+      `目前在前面的是外掛的複本。請先在 Photoshop 點一下要套用的 PSD 分頁，再按一次：\n${own.map((doc) => `・${doc.name}`).join("\n")}`,
+    );
+    return;
+  }
+  await applyRealMaterial(source.name, () => openRealMaterialCopy(null, source));
+}
+
+// 「上傳kv.psd」「套用工作區psd」共用：openCopy 開好複本 → 檢查 $ 圖層 → 問缺少的圖層 → 更新預覽
+async function applyRealMaterial(sourceName, openCopy) {
   try {
-    const doc = await openRealMaterialCopy(file);
+    const doc = await openCopy();
     const names = dollarLayerNames(doc);
     if (!names.length) {
       try {
@@ -5518,11 +5548,12 @@ async function uploadRealMaterial(picked) {
       throw new Error("這份 PSD 找不到 $ 開頭的圖層");
     }
     realMaterial.doc = doc;
-    realMaterial.fileName = `${file.name}（複本）`;
+    realMaterial.fileName = `${sourceName}（複本）`;
     realMaterial.blackout = new Map(); // 新的複本是原色
     realMaterial.blackoutAll = false;
     realMaterial.blocks = new Map();
     realMaterial.accepted = new Set(); // 新的真實素材：重新檢查比例
+    realMaterial.overflows = new Map(); // 上一份素材換過的圖層的裁切範圍，不能沿用
     realMaterial.names = names;
     // 先問缺少的圖層、再重新擷取預覽：對話框開著時 Photoshop 不能擷取，
     // 兩個同時進行會讓擷取卡住（留下 preview-temp、預覽一片空白）
@@ -5575,7 +5606,7 @@ async function uploadRealMaterial(picked) {
 async function uploadRealLayer(name, template) {
   const doc = activeRealMaterial();
   if (!doc) {
-    await app.showAlert("請先按「上傳真實素材」，再上傳圖層。");
+    await app.showAlert("請先按「套用工作區psd」或「上傳kv.psd」，再上傳圖層。");
     return;
   }
   if (!name) {
@@ -8976,48 +9007,13 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
     if (!grid.visible || !state.previewCache) {
       return;
     }
-    const anchor = state.selection ? state.selection.box : null;
-    const addLine = (vertical, percent) => {
-      const line = document.createElement("div");
-      line.className = `preview-grid-line ${vertical ? "is-vertical" : "is-horizontal"}`;
-      line.style[vertical ? "left" : "top"] = `${percent}%`;
-      // 在所有圖層之上、選取框之下（圖層的 z-index 會隨層級變大，所以用固定的高值）
-      line.style.zIndex = String(GRID_Z_INDEX);
-      if (anchor) {
-        stage.insertBefore(line, anchor);
-      } else {
-        stage.appendChild(line);
-      }
-    };
-    for (let i = 1; i <= grid.vertical; i++) {
-      addLine(true, (i * 100) / (grid.vertical + 1));
-    }
-    for (let i = 1; i <= grid.horizontal; i++) {
-      addLine(false, (i * 100) / (grid.horizontal + 1));
-    }
-    // UXP 裡有些圖片會蓋過邊框畫的線；圖片之間的上下一定照 DOM 順序，
-    // 所以再疊一張畫好格線的 SVG 圖，放在所有圖層圖片之後，線就一定在圖層上面
-    const w = Math.max(Math.round(stage.clientWidth), 1);
-    const h = Math.max(Math.round(stage.clientHeight), 1);
-    const lines = [];
-    for (let i = 1; i <= grid.vertical; i++) {
-      const x = Math.round((i * w) / (grid.vertical + 1)) + 0.5;
-      lines.push(`<line x1="${x}" y1="0" x2="${x}" y2="${h}"/>`);
-    }
-    for (let i = 1; i <= grid.horizontal; i++) {
-      const y = Math.round((i * h) / (grid.horizontal + 1)) + 0.5;
-      lines.push(`<line x1="0" y1="${y}" x2="${w}" y2="${y}"/>`);
-    }
-    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}"><g stroke="#3ee6f0" stroke-width="1">${lines.join("")}</g></svg>`;
-    const image = document.createElement("img");
-    image.className = "preview-grid-image";
-    image.src = `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
-    image.style.zIndex = String(GRID_Z_INDEX);
-    if (anchor) {
-      stage.insertBefore(image, anchor);
-    } else {
-      stage.appendChild(image);
-    }
+    drawGridLines(
+      stage,
+      grid,
+      state.selection ? state.selection.box : null,
+      stage.clientWidth,
+      stage.clientHeight,
+    );
   }
 
   function showGridView(confirm) {
@@ -9325,8 +9321,6 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
   }
 
   // ----- 智慧參考線：拖曳時對齊畫布中線／邊緣、其他圖層的邊與中心，出現黃線並吸附 -----
-  const SNAP_PX = 5; // 距離幾個螢幕像素內就吸附
-  const GUIDE_COLOR = "#ffd400";
 
   // 圖層在預覽上實際看得到的範圍（%）
   function visibleRectOf(name, spec) {
@@ -9381,86 +9375,13 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
     return { xs, ys };
   }
 
-  // 圖層的三條線（起點、中心、終點）中，離某個對齊目標最近的；回傳要補的位移
-  function nearestSnap(start, size, targets, threshold) {
-    const edges = [start, start + size / 2, start + size];
-    let best = null;
-    for (const target of targets) {
-      for (const edge of edges) {
-        const delta = target.at - edge;
-        if (
-          Math.abs(delta) <= threshold &&
-          (!best || Math.abs(delta) < Math.abs(best.delta))
-        ) {
-          best = { delta, at: target.at };
-        }
-      }
-    }
-    return best;
-  }
-
-  // 吸附後，所有剛好對齊的線都畫出來（例如同時對齊畫布中線和另一個圖層的中心）
-  function matchedLines(start, size, targets) {
-    const edges = [start, start + size / 2, start + size];
-    const lines = [];
-    for (const target of targets) {
-      if (
-        edges.some((edge) => Math.abs(target.at - edge) < 0.05) &&
-        !lines.includes(target.at)
-      ) {
-        lines.push(target.at);
-      }
-    }
-    return lines;
-  }
-
   function showGuides(xs, ys) {
     const guides = state.guides || (state.guides = []);
-    const w = stage.clientWidth;
-    const h = stage.clientHeight;
-    const wanted = [
-      ...xs.map((at) => ({ vertical: true, at })),
-      ...ys.map((at) => ({ vertical: false, at })),
-    ];
-    while (guides.length < wanted.length) {
-      const line = document.createElement("div");
-      line.className = "snap-guide";
-      line.style.position = "absolute";
-      line.style.background = GUIDE_COLOR;
-      line.style.pointerEvents = "none";
-      line.style.zIndex = "9999";
-      guides.push(line);
-    }
-    guides.forEach((line, index) => {
-      const item = wanted[index];
-      if (line.parentNode !== stage) {
-        stage.appendChild(line); // 預覽重畫後要重新放回
-      }
-      if (!item) {
-        line.style.display = "none";
-        return;
-      }
-      line.style.display = "block";
-      if (item.vertical) {
-        const x = Math.round((Math.min(100, Math.max(0, item.at)) / 100) * w);
-        line.style.left = `${Math.min(x, w - 1)}px`;
-        line.style.top = "0px";
-        line.style.width = "1px";
-        line.style.height = `${h}px`;
-      } else {
-        const y = Math.round((Math.min(100, Math.max(0, item.at)) / 100) * h);
-        line.style.left = "0px";
-        line.style.top = `${Math.min(y, h - 1)}px`;
-        line.style.width = `${w}px`;
-        line.style.height = "1px";
-      }
-    });
+    drawSnapGuides(stage, guides, xs, ys, stage.clientWidth, stage.clientHeight);
   }
 
   function hideGuides() {
-    (state.guides || []).forEach((line) => {
-      line.style.display = "none";
-    });
+    hideSnapGuides(state.guides || []);
   }
 
   // 移動：吸附到最近的對齊位置（按住 Ctrl／⌘ 暫時不吸附）
@@ -9511,19 +9432,9 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
       drag.snapTargets = snapTargetsFor(state.elementName);
     }
     const r = visibleRectOf(state.elementName, readFieldsAsSpec());
-    const near = (start, size, targets, px) => {
-      const tol = (1 / px) * 100;
-      const edges = [start, start + size / 2, start + size];
-      return targets
-        .map((t) => t.at)
-        .filter(
-          (at, i, all) =>
-            all.indexOf(at) === i && edges.some((e) => Math.abs(at - e) <= tol),
-        );
-    };
     showGuides(
-      near(r.left, r.width, drag.snapTargets.xs, drag.stageW),
-      near(r.top, r.height, drag.snapTargets.ys, drag.stageH),
+      matchedLines(r.left, r.width, drag.snapTargets.xs, 100 / drag.stageW),
+      matchedLines(r.top, r.height, drag.snapTargets.ys, 100 / drag.stageH),
     );
   }
 
@@ -10208,7 +10119,7 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
         return;
       }
       if (template.values.variants.length) {
-        setStatus("這個模板沒有樣板 PSD，請按「上傳真實素材」預覽與產出。");
+        setStatus("這個模板沒有樣板 PSD，請按「上傳kv.psd」預覽與產出。");
         // 之前匯入、還沒設樣板 PSD 的模板：這次開面板第一次選到時問一次
         state.offeredMaster = state.offeredMaster || new WeakSet();
         if (!state.offeredMaster.has(template)) {
@@ -10466,7 +10377,7 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
       ? `（已有同名模板、略過 ${skipped.length} 個：${skipped.map((template) => `「${template.name}」`).join("、")}）`
       : "";
     await persist(
-      `已新增模板 ${names}${note}。這個模板沒有樣板 PSD，請按「上傳真實素材」預覽與產出`,
+      `已新增模板 ${names}${note}。這個模板沒有樣板 PSD，請按「上傳kv.psd」預覽與產出`,
       `成功新增 ${imported.length} 個模板`,
     );
     // 一次匯入好幾個模板：問一次，選的方式套用到全部（不然只有最後一個有樣板 PSD，其他預覽都空白）
@@ -11508,7 +11419,7 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
       }
       // 母版沒開就先開（圖層重製會從這份 PSD 複製一份去做）
       if (!usingRealMaterial() && !(await ensureMasterOpen(false))) {
-        await app.showAlert("找不到這個模板的 PSD：請確認母版在存取資料夾裡，或先上傳真實素材");
+        await app.showAlert("找不到這個模板的 PSD：請確認母版在存取資料夾裡，或先按「上傳kv.psd」");
         return;
       }
       // 跟比例不符跳窗按「跳轉AI圖層重製」一樣：帶著模板、layout、這個圖層到 AI面板 → 圖層重製
@@ -11970,7 +11881,7 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
       : null;
     if (!file) {
       throw new Error(
-        "找不到母版 PSD：請把它放到存取資料夾，或先上傳真實素材、開啟這個模板的母版",
+        "找不到母版 PSD：請把它放到存取資料夾，或先按「上傳kv.psd」、開啟這個模板的母版",
       );
     }
     const doc = await openTemplateWorkingCopy(file, template);
@@ -14815,9 +14726,139 @@ const GRID_SETTINGS_KEY = "bannerResizer.grid";
 const GRID_MAX_LINES = 50;
 const DEFAULT_GRID = { vertical: 9, horizontal: 9, visible: false };
 
-function readGridSettings() {
+// ---------- 智慧參考線（拖曳時的黃線）：Resize、AI面板的圖層重製共用；位置都是畫布的 % ----------
+const SNAP_PX = 5; // 距離幾個螢幕像素內就吸附
+const GUIDE_COLOR = "#ffd400";
+
+// 圖層的三條線（起點、中心、終點）中，離某個對齊目標最近的；回傳要補的位移
+function nearestSnap(start, size, targets, threshold) {
+  const edges = [start, start + size / 2, start + size];
+  let best = null;
+  for (const target of targets) {
+    for (const edge of edges) {
+      const delta = target.at - edge;
+      if (
+        Math.abs(delta) <= threshold &&
+        (!best || Math.abs(delta) < Math.abs(best.delta))
+      ) {
+        best = { delta, at: target.at };
+      }
+    }
+  }
+  return best;
+}
+
+// 吸附後，所有剛好對齊的線都畫出來（例如同時對齊畫布中線和另一個圖層的中心）
+function matchedLines(start, size, targets, tolerance = 0.05) {
+  const edges = [start, start + size / 2, start + size];
+  const lines = [];
+  for (const target of targets) {
+    if (
+      edges.some((edge) => Math.abs(target.at - edge) <= tolerance) &&
+      !lines.includes(target.at)
+    ) {
+      lines.push(target.at);
+    }
+  }
+  return lines;
+}
+
+// 畫出黃線；guides：重複使用的線（呼叫的人保存）；w、h：預覽區大小
+function drawSnapGuides(stage, guides, xs, ys, w, h) {
+  const wanted = [
+    ...xs.map((at) => ({ vertical: true, at })),
+    ...ys.map((at) => ({ vertical: false, at })),
+  ];
+  while (guides.length < wanted.length) {
+    const line = document.createElement("div");
+    line.className = "snap-guide";
+    line.style.position = "absolute";
+    line.style.background = GUIDE_COLOR;
+    line.style.pointerEvents = "none";
+    line.style.zIndex = "9999";
+    guides.push(line);
+  }
+  guides.forEach((line, index) => {
+    const item = wanted[index];
+    if (line.parentNode !== stage) {
+      stage.appendChild(line); // 預覽重畫後要重新放回
+    }
+    if (!item) {
+      line.style.display = "none";
+      return;
+    }
+    line.style.display = "block";
+    if (item.vertical) {
+      const x = Math.round((Math.min(100, Math.max(0, item.at)) / 100) * w);
+      line.style.left = `${Math.min(x, w - 1)}px`;
+      line.style.top = "0px";
+      line.style.width = "1px";
+      line.style.height = `${h}px`;
+    } else {
+      const y = Math.round((Math.min(100, Math.max(0, item.at)) / 100) * h);
+      line.style.left = "0px";
+      line.style.top = `${Math.min(y, h - 1)}px`;
+      line.style.width = `${w}px`;
+      line.style.height = "1px";
+    }
+  });
+}
+
+function hideSnapGuides(guides) {
+  guides.forEach((line) => {
+    line.style.display = "none";
+  });
+}
+
+// 把格線畫進預覽區（Resize、AI面板的圖層重製共用）；anchor：畫在這個元素下面（選取框），沒有就放最後
+function drawGridLines(stage, grid, anchor, width, height) {
+  const addLine = (vertical, percent) => {
+    const line = document.createElement("div");
+    line.className = `preview-grid-line ${vertical ? "is-vertical" : "is-horizontal"}`;
+    line.style[vertical ? "left" : "top"] = `${percent}%`;
+    // 在所有圖層之上、選取框之下（圖層的 z-index 會隨層級變大，所以用固定的高值）
+    line.style.zIndex = String(GRID_Z_INDEX);
+    if (anchor) {
+      stage.insertBefore(line, anchor);
+    } else {
+      stage.appendChild(line);
+    }
+  };
+  for (let i = 1; i <= grid.vertical; i++) {
+    addLine(true, (i * 100) / (grid.vertical + 1));
+  }
+  for (let i = 1; i <= grid.horizontal; i++) {
+    addLine(false, (i * 100) / (grid.horizontal + 1));
+  }
+  // UXP 裡有些圖片會蓋過邊框畫的線；圖片之間的上下一定照 DOM 順序，
+  // 所以再疊一張畫好格線的 SVG 圖，放在所有圖層圖片之後，線就一定在圖層上面
+  const w = Math.max(Math.round(width), 1);
+  const h = Math.max(Math.round(height), 1);
+  const lines = [];
+  for (let i = 1; i <= grid.vertical; i++) {
+    const x = Math.round((i * w) / (grid.vertical + 1)) + 0.5;
+    lines.push(`<line x1="${x}" y1="0" x2="${x}" y2="${h}"/>`);
+  }
+  for (let i = 1; i <= grid.horizontal; i++) {
+    const y = Math.round((i * h) / (grid.horizontal + 1)) + 0.5;
+    lines.push(`<line x1="0" y1="${y}" x2="${w}" y2="${y}"/>`);
+  }
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}"><g stroke="#3ee6f0" stroke-width="1">${lines.join("")}</g></svg>`;
+  const image = document.createElement("img");
+  image.className = "preview-grid-image";
+  image.src = `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
+  image.style.zIndex = String(GRID_Z_INDEX);
+  if (anchor) {
+    stage.insertBefore(image, anchor);
+  } else {
+    stage.appendChild(image);
+  }
+}
+
+// key：圖層重製的格線另外存，不影響 Resize
+function readGridSettings(key = GRID_SETTINGS_KEY) {
   try {
-    const raw = JSON.parse(localStorage.getItem(GRID_SETTINGS_KEY)) || {};
+    const raw = JSON.parse(localStorage.getItem(key)) || {};
     const clampLines = (n, fallback) =>
       Number.isInteger(n) && n >= 0 && n <= GRID_MAX_LINES ? n : fallback;
     return {
@@ -14867,9 +14908,9 @@ function writeSizeLabelsVisible(visible) {
   }
 }
 
-function writeGridSettings(settings) {
+function writeGridSettings(settings, key = GRID_SETTINGS_KEY) {
   try {
-    localStorage.setItem(GRID_SETTINGS_KEY, JSON.stringify(settings));
+    localStorage.setItem(key, JSON.stringify(settings));
   } catch (_error) {
     // 存不了就只在這次使用
   }
@@ -15164,6 +15205,9 @@ document
 document
   .getElementById("btn-upload-real-material")
   .addEventListener("click", () => uploadRealMaterial());
+document
+  .getElementById("btn-use-active-psd")
+  .addEventListener("click", applyActivePsd);
 document
   .getElementById("btn-clear-real-material")
   .addEventListener("click", clearRealMaterial);

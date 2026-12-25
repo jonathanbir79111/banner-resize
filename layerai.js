@@ -251,7 +251,31 @@
   });
 
   // 顯示：API Key 狀態＋目前用的服務／模型／思考程度
+  const formatTokens = (n) => String(Math.round(n || 0)).replace(/\B(?=(\d{3})+$)/g, ",");
+
+  // 「AI 服務」右邊：目前選的服務在這台電腦的累計用量
+  function renderTokenTotal() {
+    const ai = shared();
+    if (!ai) {
+      return;
+    }
+    const total = ai.tokenTotal(own.provider);
+    $("tool-ai-token-total").textContent =
+      `總token用量：${formatTokens(total.input + total.output)}（輸入 ${formatTokens(total.input)}／輸出 ${formatTokens(total.output)}）`;
+  }
+  window.onTokenTotalsChanged = renderTokenTotal;
+
+  // 這一次的用量；輸出已經包含思考
+  function usageLine(result) {
+    const thought = result.thoughtTokens ? `（其中思考 ${formatTokens(result.thoughtTokens)}）` : "";
+    return (
+      `📊 本次 token：輸入 ${formatTokens(result.inputTokens)}、輸出 ${formatTokens(result.outputTokens)}${thought}，` +
+      `合計 ${formatTokens(result.inputTokens + result.outputTokens)}`
+    );
+  }
+
   async function renderService() {
+    renderTokenTotal();
     const ai = shared();
     const el = $("tool-ai-service");
     if (!ai) {
@@ -536,10 +560,33 @@
 
   $("btn-tool-ai-fill").addEventListener("click", () => fillFromTool(false));
   // 圖層製作載入新圖檔（上傳、或從 Resize 帶 $Product 過來）時自動帶入；新圖尺寸換成 Resize 的 $Product 框
-  window.onLayerToolLoaded = () => {
+  // 換成新的圖層＝重新開始：上一個圖層的 prompt、版面規則、Demo圖、可變形勾選、回傳記錄都回到預設
+  //   （AI 服務／模型／思考程度是使用者的偏好，保留）
+  function resetForNewLayer() {
     layersBox.value = "";
+    rulesBox.value = "";
+    promptBox.value = "";
+    srcW.value = "";
+    srcH.value = "";
+    dstW.value = "";
+    dstH.value = "";
+    stretchSet.clear();
+    $("tool-ai-overlap").checked = false;
     shots.photo = null;
     shots.wire = null;
+    shots.demo = null;
+    showDemoButtons();
+    showShot();
+    if (!job) {
+      run.log = [];
+      run.live = "";
+      run.resultText = "";
+      showView("result");
+    }
+  }
+
+  window.onLayerToolLoaded = () => {
+    resetForNewLayer();
     if (fillFromTool(true)) {
       capturePreviews().catch(() => {});
     }
@@ -704,6 +751,14 @@
         `   可變形例外：${stretchy.join("、")} 可以改寬高比（直接拉伸），要蓋滿的範圍就照那個範圍給 w、h，請在它的設定加上 "fit": "stretch"。`
       );
     }
+    // 背景／插圖模式：沒勾的圖層也讓 AI 自己判斷能不能拉伸（勾了的一定拉伸，匯入時照 AI 寫的 fit）
+    const autoFit = overlap && others.length > 0;
+    if (autoFit) {
+      lines.push(
+        `   自行判斷例外：${others.join("、")} 裡面，大面積、沒有明確形狀、拉寬拉高也看不出變形的圖層（例如天空、海、地面、沙灘、草地色塊、漸層底色），` +
+          `為了蓋滿畫布可以改寬高比，請在它的設定加上 "fit": "stretch"；有明確形狀的物件（例如樹、雲、太陽、星星、小島、人物、產品、文字、icon）一定要等比，不要加。`
+      );
+    }
     if (overlap) {
       lines.push(
         `3. 圖層可以超出畫布（貼邊、出血用），但每個圖層至少要有一部分在畫布內（0 ≤ x + w、x ≤ ${dw}、0 ≤ y + h、y ≤ ${dh}）。`
@@ -730,9 +785,9 @@
     lines.push("- 只回「一個」```json 程式碼區塊，區塊外不要有任何文字；每個圖層都要完整寫出，不要省略、不要用「…」。");
     lines.push("{");
     lines.push(`  "width": ${dw}, "height": ${dh},`);
-    if (stretchy.length) {
+    if (stretchy.length || autoFit) {
       lines.push('  "elements": {');
-      lines.push(`    "${stretchy[0]}": { "x": 0, "y": 0, "w": 0, "h": 0, "fit": "stretch" },`);
+      lines.push(`    "${stretchy.length ? stretchy[0] : "可以拉伸的圖層"}": { "x": 0, "y": 0, "w": 0, "h": 0, "fit": "stretch" },`);
       lines.push('    "圖層名稱": { "x": 0, "y": 0, "w": 0, "h": 0 }');
       lines.push("  }");
     } else {
@@ -983,6 +1038,7 @@
         `✅ 完成（${Math.round((Date.now() - current.started) / 1000)} 秒${thoughts ? `，思考 ${thoughts} 段` : ""}）` +
           (result.truncated ? "　⚠️ 回答被截斷（超過輸出上限）" : "")
       );
+      log(usageLine(result));
       showView("result");
       if ($("tool-ai-auto-import").checked) {
         await importResult();
@@ -994,6 +1050,426 @@
       endJob();
       log(`❌ 失敗：${String(error && error.message ? error.message : error)}`);
     }
+  });
+
+  // ----- 「先問 AI 再確認」的跳窗（圖層配對、AI產prompt 共用）：Prompt 輸入框＋送出／停止＋訊息面板＋取消／確定 -----
+  // 元件 id：`${prefix}-dialog`、`${prefix}-log`、`btn-${prefix}`（開跳窗的按鈕）、`btn-${prefix}-send／stop／cancel／ok`
+  // onOpen(context)：開跳窗前填內容；request(context)：送出的 prompt；onResult(文字, log)：讀回傳，讀不懂就丟錯誤；onConfirm()：按確定
+  // context：{ info, names（上層在前）, attached, images }
+  function setupAskDialog({ prefix, title, height, onOpen, request, onResult, onConfirm }) {
+    const openButton = $(`btn-${prefix}`);
+    const dialog = $(`${prefix}-dialog`);
+    const logBox = $(`${prefix}-log`);
+    const send = $(`btn-${prefix}-send`);
+    const stop = $(`btn-${prefix}-stop`);
+    let context = null;
+    let lines = [];
+    let asking = null; // { controller, started, stopped }
+    let timer = null;
+    let opening = false;
+
+    function renderAskLog() {
+      let body = lines.join("\n");
+      if (asking) {
+        body += `\n◐ 等待 AI 回傳中…… ${Math.round((Date.now() - asking.started) / 1000)} 秒`;
+      }
+      logBox.value = body;
+      try {
+        logBox.scrollTop = logBox.scrollHeight;
+      } catch (_error) {
+        // 忽略
+      }
+    }
+
+    function askLog(message) {
+      lines.push(`[${clock()}] ${message}`);
+      renderAskLog();
+    }
+
+    function setAsking(next) {
+      asking = next;
+      clearInterval(timer);
+      timer = next ? setInterval(renderAskLog, 1000) : null;
+      send.style.display = next ? "none" : "";
+      stop.style.display = next ? "" : "none";
+    }
+
+    function abortAsk() {
+      const current = asking;
+      if (!current) {
+        return;
+      }
+      current.stopped = true;
+      setAsking(null);
+      try {
+        if (current.controller) {
+          current.controller.abort();
+        }
+      } catch (_error) {
+        // 忽略
+      }
+    }
+
+    async function ask() {
+      if (asking) {
+        return;
+      }
+      const ai = shared();
+      const settings = ownSettings();
+      const current = {
+        started: Date.now(),
+        controller: typeof AbortController === "function" ? new AbortController() : null,
+      };
+      const isCurrent = () => asking === current;
+      lines = [];
+      setAsking(current);
+      renderAskLog();
+      try {
+        const apiKey = await ai.loadKey(settings.provider);
+        if (!isCurrent()) {
+          return;
+        }
+        if (!apiKey) {
+          throw new Error(`還沒有 ${settings.label} 的 API Key：請到「AI面板 → 新增尺寸版型」輸入並儲存`);
+        }
+        const prompt = request(context);
+        askLog(
+          `🚀 送出到 ${settings.label}（${settings.model}），${context.names.length} 個圖層＋圖片 ${context.images.length} 張`
+        );
+        let writing = false;
+        const result = await ai.callAI({
+          provider: settings.provider,
+          apiKey,
+          model: settings.model,
+          prompt,
+          images: context.images,
+          signal: current.controller ? current.controller.signal : undefined,
+          thinkingLevel: settings.thinkingLevel,
+          onRetry: (n, wait, error) => {
+            if (isCurrent()) {
+              askLog(`⚠️ 伺服器忙碌（HTTP ${error && error.httpStatus}），${wait} 秒後第 ${n} 次重試`);
+            }
+          },
+          onRetryStart: (n) => {
+            if (isCurrent()) {
+              askLog(`🔁 第 ${n} 次重試已送出，等待回傳…`);
+            }
+          },
+          onEvent: (event) => {
+            if (!isCurrent()) {
+              return;
+            }
+            if (event.type === "thought") {
+              const clean = String(event.text).replace(/\*\*/g, "").replace(/\s+/g, " ").trim();
+              askLog(`💭 ${clean.length > 160 ? `${clean.slice(0, 160)}…` : clean}`);
+            } else if (event.type === "text" && !writing) {
+              writing = true;
+              askLog("✍️ 思考完成，開始寫回答…");
+            } else if (event.type === "info") {
+              askLog(event.text);
+            }
+          },
+        });
+        if (!isCurrent()) {
+          return; // 已停止或關掉跳窗
+        }
+        setAsking(null);
+        askLog(usageLine(result));
+        if (result.truncated) {
+          askLog("⚠️ 回答被截斷（超過輸出上限），內容可能不完整");
+        }
+        const notes = onResult(result.text || "");
+        askLog(`✅ 完成（${Math.round((Date.now() - current.started) / 1000)} 秒）：請看下面的結果，沒問題按「確定」`);
+        if (notes) {
+          askLog(notes);
+        }
+      } catch (error) {
+        if (current.stopped) {
+          return; // 停止或關掉跳窗後才回來的錯誤不顯示
+        }
+        setAsking(null);
+        askLog(`❌ 失敗：${error && error.message ? error.message : error}`);
+      }
+    }
+
+    send.addEventListener("click", ask);
+    stop.addEventListener("click", () => {
+      abortAsk();
+      askLog("⛔ 已停止（可以修改 Prompt 後再送出）");
+    });
+    $(`btn-${prefix}-cancel`).addEventListener("click", () => dialog.close("cancel"));
+    $(`btn-${prefix}-ok`).addEventListener("click", () => dialog.close("confirm"));
+
+    openButton.addEventListener("click", async () => {
+      const status = $("tool-ai-layers-status");
+      if (opening) {
+        return;
+      }
+      const info = typeof window.getToolLayerAiInfo === "function" ? window.getToolLayerAiInfo() : null;
+      if (!shared() || !info) {
+        status.textContent = info ? "新增尺寸版型還沒載入" : "圖層重製還沒有圖檔：請先上傳 PSD";
+        return;
+      }
+      opening = true;
+      openButton.textContent = "擷取中…";
+      try {
+        // 跳窗開著時 Photoshop 不能擷取（runModal 會等跳窗關掉）：先擷取好再開
+        const attached = await capturePreviews(["photo", "wire"]);
+        context = {
+          info,
+          names: layerNames(info.layout),
+          attached,
+          images: attached.map((item) => ({ mimeType: item.shot.mimeType, base64: item.shot.base64 })),
+        };
+        lines = [];
+        onOpen(context);
+        renderAskLog();
+        openButton.textContent = title;
+        const ok = await showDialog(dialog, title, { resize: "both", size: { width: 620, height } }).catch(() => false);
+        if (ok) {
+          onConfirm(context);
+        }
+      } catch (error) {
+        status.textContent = `${title}無法開啟：${error && error.message ? error.message : error}`;
+      } finally {
+        abortAsk();
+        opening = false;
+        openButton.textContent = title;
+      }
+    });
+  }
+
+  // ----- 圖層配對：AI 看原圖＋示意圖，寫出每個圖層是什麼 → 下拉確認 → 帶入「圖層說明」 -----
+
+  const MATCH_PROMPT =
+    "請幫我針對這個上傳的「原圖」與「示意圖」，將各圖層裡面的內容轉成文字說明，顯示在每個圖層的下拉選單。";
+  // names：圖層（上層在前）；picks：小寫名稱 → 選的說明；options：下拉內容
+  const match = { names: [], picks: new Map(), options: [], quietUntil: 0 };
+
+  // 每個圖層一列：名稱＋下拉（全部說明都列出來，預選 AI 配的那一個）
+  function renderMatchList() {
+    const box = $("tool-ai-match-list");
+    box.innerHTML = "";
+    match.quietUntil = Date.now() + 400;
+    match.names.forEach((name) => {
+      const key = name.toLowerCase();
+      const row = document.createElement("div");
+      row.className = "ai-match-row";
+      const label = document.createElement("span");
+      label.className = "ai-match-name";
+      label.textContent = `${name}：`;
+      const picker = document.createElement("sp-picker");
+      picker.setAttribute("size", "s");
+      const menu = document.createElement("sp-menu");
+      menu.setAttribute("slot", "options");
+      picker.appendChild(menu);
+      row.appendChild(label);
+      row.appendChild(picker);
+      box.appendChild(row);
+      fillPicker(picker, ["（不填）", ...match.options]);
+      setPickerIndex(picker, match.options.indexOf(match.picks.get(key) || "") + 1);
+      picker.addEventListener("change", (event) => {
+        // 程式設定下拉時 sp-picker 也會發 change：剛畫好的一小段時間內不算使用者選的
+        if (Date.now() < match.quietUntil) {
+          return;
+        }
+        match.picks.set(key, match.options[readPickerIndex(event) - 1] || "");
+      });
+    });
+  }
+
+  function setMatchPicks(picks) {
+    match.picks = picks;
+    match.options = [];
+    match.names.forEach((name) => {
+      const desc = picks.get(name.toLowerCase());
+      if (desc && !match.options.includes(desc)) {
+        match.options.push(desc);
+      }
+    });
+    renderMatchList();
+  }
+
+  // 使用者的 prompt 後面固定接上圖層清單和回傳格式，改了 prompt 也不會讀不到結果
+  function matchRequest({ info, names, attached }) {
+    const example = {};
+    names.forEach((name) => {
+      example[name] = "說明";
+    });
+    return [
+      shared().previewNote(attached, null, "圖層說明") + text($("tool-ai-match-prompt")).trim(),
+      "",
+      "## 怎麼對",
+      "- 用「示意圖」的名稱和下面 JSON 的位置（x、y、w、h）找到每個圖層，再看「原圖」同一個位置是什麼內容。",
+      "- 每個圖層寫一句簡短的繁體中文說明：先寫它是什麼，需要時再用逗號接位置或跟其他圖層的關係。",
+      "- 文字圖層照抄圖上看得到的字，用「」框起來；圖示、商品、外框、背景就描述外觀。",
+      "- 看不清楚或不確定的，說明留空字串，不要猜。",
+      "",
+      "## 輸出",
+      "只回一個 ```json 程式碼區塊，圖層名稱照抄，每個都要有：",
+      JSON.stringify({ layers: example }, null, 2),
+      "",
+      LAYOUT_MARKER,
+      JSON.stringify(compactLayout(info.layout), null, 2),
+    ].join("\n");
+  }
+
+  function readMatchResult(body) {
+    const data = shared().extractJson(body);
+    const layers = data && data.layers && typeof data.layers === "object" ? data.layers : data;
+    const found = new Map();
+    Object.keys(layers || {}).forEach((name) => {
+      if (typeof layers[name] === "string") {
+        // 圖層說明一行一個圖層：說明裡的換行改成空白
+        found.set(name.trim().toLowerCase(), layers[name].replace(/\s+/g, " ").trim());
+      }
+    });
+    if (!match.names.some((name) => found.has(name.toLowerCase()))) {
+      throw new Error("回傳裡沒有這些圖層的說明，請再送出一次");
+    }
+    return found;
+  }
+
+  setupAskDialog({
+    prefix: "tool-ai-match",
+    title: "圖層配對",
+    height: 760,
+    onOpen: ({ names }) => {
+      match.names = names;
+      $("tool-ai-match-prompt").value = MATCH_PROMPT;
+      setMatchPicks(descriptions()); // 已經寫過的說明先帶進下拉
+    },
+    request: matchRequest,
+    onResult: (body) => {
+      const found = readMatchResult(body);
+      // AI 沒寫的圖層：保留原本的說明
+      const picks = new Map();
+      match.names.forEach((name) => {
+        const key = name.toLowerCase();
+        picks.set(key, found.get(key) || match.picks.get(key) || "");
+      });
+      setMatchPicks(picks);
+      const missed = match.names.filter((name) => !found.get(name.toLowerCase()));
+      return missed.length ? `⚠️ AI 沒有寫出說明：${missed.join("、")}` : "";
+    },
+    onConfirm: () => {
+      layersBox.value = match.names
+        .map((name) => `- ${name}：${match.picks.get(name.toLowerCase()) || ""}`)
+        .join("\n");
+      $("tool-ai-layers-status").textContent = "";
+    },
+  });
+
+  // ----- AI產prompt：AI 看原圖＋示意圖（有 Demo圖 也附上），寫出排版規則 → 可以改 → 帶入「版面規則」 -----
+
+  // 順序＝下拉的順序
+  const RULE_STEPS = [
+    // 第一步（全新調整）
+    "請幫我看「原圖」與「示意圖」，寫出一份版面規則，說明這些圖層在新尺寸裡要怎麼重新排列，讓畫面好看、好讀。",
+    // 第二步（接續調整）
+    [
+      "目前排出來的結果就是「原圖」與「示意圖」。請用資深設計師的眼光檢查，找出不合理的地方，寫出一份精修用的版面規則：",
+      "- 有沒有圖層互相壓到、碰到邊框，或超出畫面",
+      "- 同一組的圖示和文字有沒有對齊，上下各行的左緣和間距是否一致",
+      "- 整體有沒有置中，四周留白是否平均",
+      "- 大小比例是否合理，重點夠不夠醒目",
+      "只寫需要修改的地方，並說清楚要改成什麼樣子；已經排好的不要動。",
+    ].join("\n"),
+  ];
+  // texts：每一步目前的內容（改過再切換也不會不見）；applied：開跳窗時的版面規則
+  const ruleGen = { step: 0, texts: [], applied: "", quietUntil: 0 };
+
+  // 新圖尺寸沒填（或跟目前一樣）＝微調目前的版面（跟 buildPrompt 一樣）
+  function isRefining(layout) {
+    const dw = int(dstW);
+    const dh = int(dstH);
+    return !dw || !dh || (dw === layout.width && dh === layout.height);
+  }
+
+  $("tool-ai-rulegen-step").addEventListener("change", (event) => {
+    const step = readPickerIndex(event);
+    // 程式設定下拉時 sp-picker 也會發 change，不算使用者選的
+    if (Date.now() < ruleGen.quietUntil || step === ruleGen.step || !RULE_STEPS[step]) {
+      return;
+    }
+    ruleGen.texts[ruleGen.step] = text($("tool-ai-rulegen-prompt"));
+    ruleGen.step = step;
+    $("tool-ai-rulegen-prompt").value = ruleGen.texts[step];
+  });
+
+  function rulesRequest({ info, names, attached }) {
+    const layout = info.layout;
+    const dw = int(dstW);
+    const dh = int(dstH);
+    const refine = isRefining(layout);
+    const desc = descriptions();
+    const draft = text($("tool-ai-rulegen-result")).trim();
+    const lines = [
+      shared().previewNote(attached, shots.demo, "版面規則") + text($("tool-ai-rulegen-prompt")).trim(),
+      "",
+      "## 這次的工作",
+      refine
+        ? `- 畫布維持 ${layout.width}x${layout.height}（${orientation(layout.width, layout.height)}），只微調目前的版面：規則只寫要修改的地方。`
+        : `- 從 ${layout.width}x${layout.height}（${orientation(layout.width, layout.height)}）重新排成 ${dw}x${dh}（${orientation(dw, dh)}）。`,
+      "- 你寫的規則會交給另一個 AI，由它算出每個圖層的位置和大小；你只要寫規則，不用算座標。",
+      "- 圖層：",
+      ...names.map((name) => `  ・${name}${desc.get(name.toLowerCase()) ? `：${desc.get(name.toLowerCase())}` : ""}`),
+    ];
+    if (draft && refine && draft === ruleGen.applied) {
+      // 上一輪的規則已經排進目前的畫面：只給 AI 了解原本的意圖，不要整份抄回來
+      lines.push("", "## 上一輪的版面規則（已經套用，只供參考；不用重複，除非畫面上沒有做到）", draft);
+    } else if (draft) {
+      lines.push("", "## 目前的版面規則（照上面的要求改寫，沒提到的盡量保留）", draft);
+    }
+    lines.push(
+      "",
+      "## 怎麼寫",
+      "- 寫意圖和相對關係：哪些圖層是一組、誰在上誰在下、靠哪一邊、怎麼對齊、誰最醒目、哪裡要留白。",
+      "- 不要寫精確的座標或像素；使用者的要求裡有指定數字時才照寫。",
+      "- 圖層只能移動和縮放，不能新增、刪除或改內容；文字、圖示、商品不能壓扁拉長，外框和背景可以配合新比例。",
+      "- 提到圖層時用上面的圖層名稱。",
+      "- 使用者提到的每一點都要寫進規則，位置和大小都不能漏。",
+      "- 並排或上下成列的圖層，寫清楚彼此怎麼對齊。",
+      "",
+      "## 輸出",
+      "只回版面規則本身：繁體中文、一行一條、簡短具體；不要標題、前言、解釋或程式碼區塊。",
+      "",
+      LAYOUT_MARKER,
+      JSON.stringify(compactLayout(layout), null, 2)
+    );
+    return lines.join("\n");
+  }
+
+  setupAskDialog({
+    prefix: "tool-ai-rulegen",
+    title: "AI產prompt",
+    height: 760,
+    onOpen: (context) => {
+      if (shots.demo) {
+        context.images.push({ mimeType: shots.demo.mimeType, base64: shots.demo.base64 });
+      }
+      // 已經排成新尺寸就預選「第二步」，還沒排就是「第一步」
+      ruleGen.step = isRefining(context.info.layout) ? 1 : 0;
+      ruleGen.texts = RULE_STEPS.slice();
+      ruleGen.applied = text(rulesBox).trim();
+      ruleGen.quietUntil = Date.now() + 400;
+      setPickerIndex($("tool-ai-rulegen-step"), ruleGen.step);
+      $("tool-ai-rulegen-prompt").value = ruleGen.texts[ruleGen.step];
+      $("tool-ai-rulegen-result").value = text(rulesBox); // 已經寫過的規則先帶進來，可以請 AI 接著改
+    },
+    request: rulesRequest,
+    onResult: (body) => {
+      // 有些模型還是會包程式碼區塊：拿掉外層的 ```
+      const rules = body.trim().replace(/^```[^\n]*\n([\s\S]*?)\n?```$/, "$1").trim();
+      if (!rules) {
+        throw new Error("AI 沒有寫出版面規則，請再送出一次");
+      }
+      $("tool-ai-rulegen-result").value = rules;
+      return "";
+    },
+    onConfirm: () => {
+      rulesBox.value = text($("tool-ai-rulegen-result")).trim();
+    },
   });
 
   // ----- 匯入回傳的版面：{ width, height, elements }（也接受 { layouts: [ … ] }、{ modules: [ … ] } 取第一組）-----
@@ -1067,11 +1543,8 @@
         );
         capturePreviews().catch(() => {});
         // 右欄捲回最上面：直接看匯入後的圖層長相
-        const column = document.querySelector(".split-col-ai");
-        if (column) {
-          setTimeout(() => {
-            column.scrollTop = 0;
-          }, 0);
+        if (typeof window.scrollAiPanelTop === "function") {
+          window.scrollAiPanelTop();
         }
       }
     } catch (error) {

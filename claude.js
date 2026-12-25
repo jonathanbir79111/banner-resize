@@ -109,6 +109,35 @@
     }
   }
 
+  // ----- token 累計用量（這台電腦、每個 AI 服務分開；失敗但伺服器有算 token 的也計入） -----
+  const TOKEN_TOTALS_KEY = "aiTokenTotals";
+
+  function readTokenTotals() {
+    try {
+      return JSON.parse(readPref(TOKEN_TOTALS_KEY, "{}")) || {};
+    } catch (_error) {
+      return {};
+    }
+  }
+
+  function tokenTotal(key) {
+    return { input: 0, output: 0, ...readTokenTotals()[key] };
+  }
+
+  function addTokens(key, input, output) {
+    if (!input && !output) {
+      return;
+    }
+    const total = tokenTotal(key);
+    writePref(
+      TOKEN_TOTALS_KEY,
+      JSON.stringify({ ...readTokenTotals(), [key]: { input: total.input + input, output: total.output + output } })
+    );
+    if (typeof window.onTokenTotalsChanged === "function") {
+      window.onTokenTotalsChanged();
+    }
+  }
+
   async function readJson(res) {
     try {
       return await res.json();
@@ -303,6 +332,9 @@
       throw new Error("讀取 Gemini 回傳時中斷：" + (error && error.message ? error.message : error));
     }
 
+    const usage = state.usage || {};
+    const outputTokens = (usage.candidatesTokenCount || 0) + (usage.thoughtsTokenCount || 0);
+    addTokens("gemini", usage.promptTokenCount || 0, outputTokens);
     if (!state.chunks || (!state.text && state.blockReason)) {
       throw new Error(
         `Gemini 沒有回傳內容${state.blockReason ? "（被擋下：" + state.blockReason + "）" : ""}` +
@@ -312,13 +344,12 @@
     if (!state.text) {
       throw new Error(`Gemini 只有思考、沒有寫出回答（結束原因：${state.finishReason || "不明"}），請再送出一次`);
     }
-    const usage = state.usage || {};
     return {
       text: state.text,
       stopReason: state.finishReason || "",
       truncated: state.finishReason === "MAX_TOKENS",
       inputTokens: usage.promptTokenCount || 0,
-      outputTokens: (usage.candidatesTokenCount || 0) + (usage.thoughtsTokenCount || 0),
+      outputTokens,
       thoughtTokens: usage.thoughtsTokenCount || 0,
       model: state.modelVersion || model,
       raw: state,
@@ -412,6 +443,7 @@
       .map((block) => block.text)
       .join("");
     const usage = data.usage || {};
+    addTokens("claude", usage.input_tokens || 0, usage.output_tokens || 0);
     return {
       text,
       stopReason: data.stop_reason || "",
@@ -926,7 +958,7 @@
       const count = await window.importResizeModuleJson(module, "AI 回傳的 JSON", { masterFile });
       statusEl.textContent = count
         ? `已匯入 Resize 面板：模板「${(Array.isArray(module) ? module : [module]).map((m) => m.name || "").join("」「")}」` +
-          (masterFile ? `，真實素材用 ${masterFile.name}` : "（送出時的 PSD 沒有存過檔、找不到檔案：請在跳出的視窗選樣板 PSD，或之後按「上傳真實素材」）")
+          (masterFile ? `，真實素材用 ${masterFile.name}` : "（送出時的 PSD 沒有存過檔、找不到檔案：請在跳出的視窗選樣板 PSD，或之後按「上傳kv.psd」）")
         : "沒有匯入任何模板";
     } catch (error) {
       statusEl.textContent = "匯入失敗：" + (error.message || error);
@@ -2598,6 +2630,7 @@
     readPref,
     writePref,
     callAI,
+    tokenTotal,
     extractJson,
     capturePhoto,
     captureWire,
