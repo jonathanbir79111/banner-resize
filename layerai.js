@@ -6,6 +6,7 @@
 
 (function setupLayerAi() {
   const $ = (id) => document.getElementById(id);
+  const { usageLine, formatTokens, clock, MATCH_PROMPT, readMatchResult, matchRequest, readRules, abortRequest, BUSY_RETRY_WAITS } = window.askAi;
   if (!$("tool-layer-ai")) {
     return;
   }
@@ -251,8 +252,6 @@
   });
 
   // 顯示：API Key 狀態＋目前用的服務／模型／思考程度
-  const formatTokens = (n) => String(Math.round(n || 0)).replace(/\B(?=(\d{3})+$)/g, ",");
-
   // 「AI 服務」右邊：目前選的服務在這台電腦的累計用量
   function renderTokenTotal() {
     const ai = shared();
@@ -264,15 +263,6 @@
       `總token用量：${formatTokens(total.input + total.output)}（輸入 ${formatTokens(total.input)}／輸出 ${formatTokens(total.output)}）`;
   }
   window.onTokenTotalsChanged = renderTokenTotal;
-
-  // 這一次的用量；輸出已經包含思考
-  function usageLine(result) {
-    const thought = result.thoughtTokens ? `（其中思考 ${formatTokens(result.thoughtTokens)}）` : "";
-    return (
-      `📊 本次 token：輸入 ${formatTokens(result.inputTokens)}、輸出 ${formatTokens(result.outputTokens)}${thought}，` +
-      `合計 ${formatTokens(result.inputTokens + result.outputTokens)}`
-    );
-  }
 
   async function renderService() {
     renderTokenTotal();
@@ -560,18 +550,6 @@
   }
 
   // ----- 記住圖層說明：同一份 KV、同一個 $ 圖層、子圖層名稱都一樣，做別的尺寸時直接帶入 -----
-  const DESC_STORE_KEY = "layerAiDescriptions";
-  const DESC_STORE_MAX = 60; // 最多記幾組，超過就丟掉最久沒用的
-
-  function readDescStore() {
-    try {
-      const list = JSON.parse(shared().readPref(DESC_STORE_KEY, "[]"));
-      return Array.isArray(list) ? list : [];
-    } catch (_error) {
-      return [];
-    }
-  }
-
   function descKey(info) {
     const target = info.kvTarget || {};
     const names = layerNames(info.layout)
@@ -582,22 +560,17 @@
 
   function rememberDescriptions() {
     const info = typeof window.getToolLayerAiInfo === "function" ? window.getToolLayerAiInfo() : null;
-    const written = [...descriptions()].filter(([, desc]) => desc);
-    if (!shared() || !info || !written.length) {
-      return;
+    if (shared() && info) {
+      window.askAi.descStore.save(descKey(info), [...descriptions()]);
     }
-    const key = descKey(info);
-    const others = readDescStore().filter((item) => item.key !== key);
-    shared().writePref(DESC_STORE_KEY, JSON.stringify([{ key, written }, ...others].slice(0, DESC_STORE_MAX)));
   }
 
   // 帶入上次的說明；有帶到回傳 true
   function recallDescriptions(info) {
-    const saved = readDescStore().find((item) => item.key === descKey(info));
-    if (!saved) {
+    const known = window.askAi.descStore.load(descKey(info));
+    if (!known) {
       return false;
     }
-    const known = new Map(saved.written);
     layersBox.value = layerNames(info.layout)
       .map((name) => `- ${name}：${known.get(name.toLowerCase()) || ""}`)
       .join("\n");
@@ -634,8 +607,7 @@
     showDemoButtons();
     showShot();
     cancelJob(); // 還在等的是上一個圖層的結果，不能套到新圖層
-    auto.next = 1;
-    endAuto("");
+    auto.reset();
     run.log = [];
     run.live = "";
     run.resultText = "";
@@ -888,12 +860,6 @@
   const WAIT_FRAMES = ["◐", "◓", "◑", "◒"];
   const WAIT_TEXT = "等待 AI 回傳中……";
 
-  const pad2 = (n) => String(n).padStart(2, "0");
-  function clock() {
-    const d = new Date();
-    return `${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())}`;
-  }
-
   function renderLog() {
     let body = run.log.join("\n");
     if (run.live) {
@@ -963,22 +929,12 @@
     job = {
       id: (jobSeq += 1),
       started: Date.now(),
-      controller: typeof AbortController === "function" ? new AbortController() : null,
+      controller: window.askAi.newController(),
     };
     sendButton.style.display = "none";
     cancelButton.style.display = "";
     startWait();
     return job;
-  }
-
-  function abortRequest(current) {
-    try {
-      if (current.controller) {
-        current.controller.abort();
-      }
-    } catch (_error) {
-      // 忽略
-    }
   }
 
   function cancelJob() {
@@ -995,79 +951,27 @@
     }
     cancelJob();
     log("⛔ 已取消（可以修改 Prompt 後再送出）");
-    if (auto.token) {
-      endAuto("已停止");
+    if (auto.running()) {
+      auto.stop("已停止");
     }
   });
 
-  // 送給 AI 並把過程寫進 say（送出、圖層配對、AI產prompt、一鍵重製共用）
-  // current：{ controller, started, stopped }；stillCurrent()＝false（已取消）時不再寫記錄，回傳 null；失敗丟出錯誤
-  // 太久沒回應會自動停止（callAI 裡的 ANSWER_TIMEOUT_MS）
-  async function requestAI({ prompt, images, current, stillCurrent = () => job === current, log: say, onText, onRetry, retryWaits }) {
-    const ai = shared();
-    const settings = ownSettings();
-    const apiKey = await ai.loadKey(settings.provider);
-    if (!stillCurrent()) {
-      return null;
-    }
-    if (!apiKey) {
-      throw new Error(`還沒有 ${settings.label} 的 API Key：請到「AI面板 → 新增尺寸版型」輸入並儲存`);
-    }
-    say(`🚀 送出到 ${settings.label}（${settings.model}），Prompt 約 ${prompt.length} 字${images.length ? `＋圖片 ${images.length} 張` : ""}`);
-    let writing = false;
-    const result = await ai.callAI({
-      provider: settings.provider,
-      apiKey,
-      model: settings.model,
-      prompt,
-      images,
-      signal: current.controller ? current.controller.signal : undefined,
-      thinkingLevel: settings.thinkingLevel,
-      retryWaits,
-      onRetry: (n, wait, error) => {
-        if (stillCurrent()) {
-          say(`⚠️ 伺服器忙碌（HTTP ${error && error.httpStatus}），${wait} 秒後第 ${n} 次重試`);
-          writing = false;
-          if (onRetry) {
-            onRetry();
-          }
-        }
-      },
-      onRetryStart: (n) => {
-        if (stillCurrent()) {
-          say(`🔁 第 ${n} 次重試已送出，等待回傳…`);
-        }
-      },
-      onEvent: (event) => {
-        if (!stillCurrent()) {
-          return;
-        }
-        if (event.type === "thought") {
-          const clean = String(event.text).replace(/\*\*/g, "").replace(/\s+/g, " ").trim();
-          say(`💭 ${clean.length > 160 ? `${clean.slice(0, 160)}…` : clean}`);
-        } else if (event.type === "text") {
-          if (!writing) {
-            writing = true;
-            say("✍️ 思考完成，開始寫回答…");
-          }
-          if (onText) {
-            onText(event.text);
-          }
-        } else if (event.type === "info") {
-          say(event.text);
-        }
-      },
+  // 送給 AI，過程寫進「AI回傳內容」；取消回傳 null
+  const requestAI = (current, options) =>
+    window.askAi.requestAI({
+      settings: ownSettings(),
+      controller: current.controller,
+      stillCurrent: () => job === current,
+      log,
+      retryWaits: BUSY_RETRY_WAITS,
+      ...options,
     });
-    return stillCurrent() ? result : null;
-  }
-
-  const BUSY_RETRY_WAITS = [8, 20, 40]; // 一鍵重製、送出：伺服器忙碌時的重試間隔（秒）
 
   // ----- 送出 -----
 
   // 單獨按「送出」：Prompt 沒有手動改過就先照最新的說明、規則、尺寸重新產生
   sendButton.addEventListener("click", async () => {
-    if (job || auto.token) {
+    if (job || auto.running()) {
       return;
     }
     run.log = [];
@@ -1148,12 +1052,9 @@
     const current = beginJob();
     let result = null;
     try {
-      result = await requestAI({
+      result = await requestAI(current, {
         prompt,
         images,
-        current,
-        log,
-        retryWaits: BUSY_RETRY_WAITS,
         onRetry: () => {
           run.live = "";
         },
@@ -1183,271 +1084,49 @@
     }
   }
 
-  // ----- 「先問 AI 再確認」的跳窗（圖層配對、AI產prompt 共用）：Prompt 輸入框＋送出／停止＋訊息面板＋取消／確定 -----
-  // 元件 id：`${prefix}-dialog`、`${prefix}-log`、`btn-${prefix}`（開跳窗的按鈕）、`btn-${prefix}-send／stop／cancel／ok`
-  // onOpen(context)：開跳窗前填內容；request(context)：送出的 prompt；onResult(文字, log)：讀回傳，讀不懂就丟錯誤；onConfirm()：按確定
-  // context：{ info, names（上層在前）, attached, images }，見 captureContext
+  // ----- 圖層配對、AI產prompt 的跳窗（共用元件在 askai.js） -----
+
+  // 給 AI 的資料；一鍵重製同一輪只擷取一次
   async function captureContext(context) {
-    if (context.attached) {
-      return; // 一鍵重製：同一輪只擷取一次
+    if (!context.attached) {
+      context.attached = await capturePreviews(["photo", "wire"]);
+      context.images = context.attached.map((item) => ({ mimeType: item.shot.mimeType, base64: item.shot.base64 }));
     }
-    context.attached = await capturePreviews(["photo", "wire"]);
-    context.images = context.attached.map((item) => ({ mimeType: item.shot.mimeType, base64: item.shot.base64 }));
+    return context;
   }
 
-  // images(context)：要附的圖，沒給就是原圖＋示意圖
-  function setupAskDialog({ prefix, title, height, onOpen, request, images = (context) => context.images, onResult, onConfirm }) {
-    const openButton = $(`btn-${prefix}`);
-    const dialog = $(`${prefix}-dialog`);
-    const logBox = $(`${prefix}-log`);
-    const send = $(`btn-${prefix}-send`);
-    const stop = $(`btn-${prefix}-stop`);
-    let context = null;
-    let lines = [];
-    let asking = null; // { controller, started, stopped }
-    let timer = null;
-    let opening = false;
-
-    function renderAskLog() {
-      let body = lines.join("\n");
-      if (asking) {
-        body += `\n◐ 等待 AI 回傳中…… ${Math.round((Date.now() - asking.started) / 1000)} 秒`;
-      }
-      logBox.value = body;
-      try {
-        logBox.scrollTop = logBox.scrollHeight;
-      } catch (_error) {
-        // 忽略
-      }
+  // 目前圖檔的 context（還沒擷取）；沒有圖檔就丟出錯誤
+  function newContext() {
+    const info = typeof window.getToolLayerAiInfo === "function" ? window.getToolLayerAiInfo() : null;
+    if (!shared() || !info) {
+      throw new Error(info ? "新增尺寸版型還沒載入" : "圖層重製還沒有圖檔：請先帶入圖層或上傳 PSD");
     }
-
-    function askLog(message) {
-      lines.push(`[${clock()}] ${message}`);
-      renderAskLog();
-    }
-
-    function setAsking(next) {
-      asking = next;
-      clearInterval(timer);
-      timer = next ? setInterval(renderAskLog, 1000) : null;
-      send.style.display = next ? "none" : "";
-      stop.style.display = next ? "" : "none";
-    }
-
-    function abortAsk() {
-      const current = asking;
-      if (!current) {
-        return;
-      }
-      current.stopped = true;
-      setAsking(null);
-      abortRequest(current);
-    }
-
-    async function ask() {
-      if (asking) {
-        return;
-      }
-      const current = {
-        started: Date.now(),
-        controller: typeof AbortController === "function" ? new AbortController() : null,
-      };
-      lines = [];
-      setAsking(current);
-      renderAskLog();
-      try {
-        const result = await requestAI({
-          prompt: request(context),
-          images: images(context),
-          current,
-          stillCurrent: () => asking === current,
-          log: askLog,
-        });
-        if (!result) {
-          return; // 已停止或關掉跳窗
-        }
-        setAsking(null);
-        askLog(usageLine(result));
-        if (result.truncated) {
-          askLog("⚠️ 回答被截斷（超過輸出上限），內容可能不完整");
-        }
-        const notes = onResult(result.text || "");
-        askLog(`✅ 完成（${Math.round((Date.now() - current.started) / 1000)} 秒）：請看下面的結果，沒問題按「確定」`);
-        if (notes) {
-          askLog(notes);
-        }
-      } catch (error) {
-        if (current.stopped) {
-          return; // 停止或關掉跳窗後才回來的錯誤不顯示
-        }
-        setAsking(null);
-        askLog(`❌ 失敗：${error && error.message ? error.message : error}`);
-      }
-    }
-
-    send.addEventListener("click", ask);
-    stop.addEventListener("click", () => {
-      abortAsk();
-      askLog("⛔ 已停止（可以修改 Prompt 後再送出）");
-    });
-    $(`btn-${prefix}-cancel`).addEventListener("click", () => dialog.close("cancel"));
-    $(`btn-${prefix}-ok`).addEventListener("click", () => dialog.close("confirm"));
-
-    openButton.addEventListener("click", async () => {
-      const status = $("tool-ai-layers-status");
-      if (opening) {
-        return;
-      }
-      if (job || auto.token) {
-        status.textContent = `AI 正在執行，完成後再開「${title}」`;
-        return;
-      }
-      const info = typeof window.getToolLayerAiInfo === "function" ? window.getToolLayerAiInfo() : null;
-      if (!shared() || !info) {
-        status.textContent = info ? "新增尺寸版型還沒載入" : "圖層重製還沒有圖檔：請先上傳 PSD";
-        return;
-      }
-      opening = true;
-      openButton.textContent = "擷取中…";
-      try {
-        // 跳窗開著時 Photoshop 不能擷取（runModal 會等跳窗關掉）：先擷取好再開
-        context = { info, names: layerNames(info.layout), attached: null, images: [] };
-        await captureContext(context);
-        lines = [];
-        onOpen(context);
-        renderAskLog();
-        openButton.textContent = title;
-        const ok = await showDialog(dialog, title, { resize: "both", size: { width: 620, height } }).catch(() => false);
-        if (ok) {
-          onConfirm(context);
-        }
-      } catch (error) {
-        status.textContent = `${title}無法開啟：${error && error.message ? error.message : error}`;
-      } finally {
-        abortAsk();
-        opening = false;
-        openButton.textContent = title;
-      }
-    });
+    return { layout: info.layout, names: layerNames(info.layout), attached: null, images: [] };
   }
 
-  // ----- 圖層配對：AI 看原圖＋示意圖，寫出每個圖層是什麼 → 下拉確認 → 帶入「圖層說明」 -----
+  const dialogHost = {
+    settings: ownSettings,
+    busy: () => Boolean(job) || auto.running(),
+    status: (message) => {
+      $("tool-ai-layers-status").textContent = message;
+    },
+    openContext: async () => captureContext(newContext()),
+  };
 
-  const MATCH_PROMPT =
-    "請幫我針對這個上傳的「原圖」與「示意圖」，將各圖層裡面的內容轉成文字說明，顯示在每個圖層的下拉選單。";
-  // names：圖層（上層在前）；picks：小寫名稱 → 選的說明；options：下拉內容
-  const match = { names: [], picks: new Map(), options: [], quietUntil: 0 };
-
-  // 每個圖層一列：名稱＋下拉（全部說明都列出來，預選 AI 配的那一個）
-  function renderMatchList() {
-    const box = $("tool-ai-match-list");
-    box.innerHTML = "";
-    match.quietUntil = Date.now() + 400;
-    match.names.forEach((name) => {
-      const key = name.toLowerCase();
-      const row = document.createElement("div");
-      row.className = "ai-match-row";
-      const label = document.createElement("span");
-      label.className = "ai-match-name";
-      label.textContent = `${name}：`;
-      const picker = document.createElement("sp-picker");
-      picker.setAttribute("size", "s");
-      const menu = document.createElement("sp-menu");
-      menu.setAttribute("slot", "options");
-      picker.appendChild(menu);
-      row.appendChild(label);
-      row.appendChild(picker);
-      box.appendChild(row);
-      fillPicker(picker, ["（不填）", ...match.options]);
-      setPickerIndex(picker, match.options.indexOf(match.picks.get(key) || "") + 1);
-      picker.addEventListener("change", (event) => {
-        // 程式設定下拉時 sp-picker 也會發 change：剛畫好的一小段時間內不算使用者選的
-        if (Date.now() < match.quietUntil) {
-          return;
-        }
-        match.picks.set(key, match.options[readPickerIndex(event) - 1] || "");
-      });
-    });
-  }
-
-  function setMatchPicks(picks) {
-    match.picks = picks;
-    match.options = [];
-    match.names.forEach((name) => {
-      const desc = picks.get(name.toLowerCase());
-      if (desc && !match.options.includes(desc)) {
-        match.options.push(desc);
-      }
-    });
-    renderMatchList();
-  }
-
-  // 使用者的 prompt 後面固定接上圖層清單和回傳格式，改了 prompt 也不會讀不到結果
-  function matchRequest({ info, names, attached }, instruction) {
-    const example = {};
-    names.forEach((name) => {
-      example[name] = "說明";
-    });
-    return [
-      shared().previewNote(attached, null, "圖層說明") + instruction,
-      "",
-      "## 怎麼對",
-      "- 用「示意圖」的名稱和下面 JSON 的位置（x、y、w、h）找到每個圖層，再看「原圖」同一個位置是什麼內容。",
-      "- 每個圖層寫一句簡短的繁體中文說明：先寫它是什麼，需要時再用逗號接位置或跟其他圖層的關係。",
-      "- 文字圖層照抄圖上看得到的字，用「」框起來；圖示、商品、外框、背景就描述外觀。",
-      "- 看不清楚或不確定的，說明留空字串，不要猜。",
-      "",
-      "## 輸出",
-      "只回一個 ```json 程式碼區塊，圖層名稱照抄，每個都要有：",
-      JSON.stringify({ layers: example }, null, 2),
-      "",
-      LAYOUT_MARKER,
-      JSON.stringify(compactLayout(info.layout), null, 2),
-    ].join("\n");
-  }
-
-  function readMatchResult(body, names) {
-    const data = shared().extractJson(body);
-    const layers = data && data.layers && typeof data.layers === "object" ? data.layers : data;
-    const found = new Map();
-    Object.keys(layers || {}).forEach((name) => {
-      if (typeof layers[name] === "string") {
-        // 圖層說明一行一個圖層：說明裡的換行改成空白
-        found.set(name.trim().toLowerCase(), layers[name].replace(/\s+/g, " ").trim());
-      }
-    });
-    if (!names.some((name) => found.has(name.toLowerCase()))) {
-      throw new Error("回傳裡沒有這些圖層的說明，請再送出一次");
-    }
-    return found;
-  }
-
-  setupAskDialog({
+  const matchList = window.askAi.matchPicker("tool-ai-match-list");
+  window.askAi.setupAskDialog({
     prefix: "tool-ai-match",
     title: "圖層配對",
     height: 760,
+    host: dialogHost,
     onOpen: ({ names }) => {
-      match.names = names;
       $("tool-ai-match-prompt").value = MATCH_PROMPT;
-      setMatchPicks(descriptions()); // 已經寫過的說明先帶進下拉
+      matchList.open(names, descriptions()); // 已經寫過的說明先帶進下拉
     },
     request: (context) => matchRequest(context, text($("tool-ai-match-prompt")).trim()),
-    onResult: (body) => {
-      const found = readMatchResult(body, match.names);
-      // AI 沒寫的圖層：保留原本的說明
-      const picks = new Map();
-      match.names.forEach((name) => {
-        const key = name.toLowerCase();
-        picks.set(key, found.get(key) || match.picks.get(key) || "");
-      });
-      setMatchPicks(picks);
-      const missed = match.names.filter((name) => !found.get(name.toLowerCase()));
-      return missed.length ? `⚠️ AI 沒有寫出說明：${missed.join("、")}` : "";
-    },
-    onConfirm: () => {
-      layersBox.value = match.names
-        .map((name) => `- ${name}：${match.picks.get(name.toLowerCase()) || ""}`)
-        .join("\n");
+    onResult: (body) => matchList.read(body),
+    onConfirm: ({ names }) => {
+      layersBox.value = names.map((name) => `- ${name}：${matchList.descOf(name)}`).join("\n");
       $("tool-ai-layers-status").textContent = "";
       rememberDescriptions();
     },
@@ -1491,8 +1170,7 @@
   });
 
   // draft：目前的版面規則（空的＝從頭寫）；Demo圖 有上傳就一起附上
-  function rulesRequest({ info, names, attached }, instruction, draft) {
-    const layout = info.layout;
+  function rulesRequest({ layout, names, attached }, instruction, draft) {
     const dw = int(dstW);
     const dh = int(dstH);
     const refine = isRefining(layout);
@@ -1526,9 +1204,7 @@
       "",
       "## 輸出",
       "只回版面規則本身：繁體中文、一行一條、簡短具體；不要標題、前言、解釋或程式碼區塊。",
-      "",
-      LAYOUT_MARKER,
-      JSON.stringify(compactLayout(layout), null, 2)
+      ...window.askAi.layoutBlock(layout)
     );
     return lines.join("\n");
   }
@@ -1540,23 +1216,15 @@
       : context.images;
   }
 
-  function readRules(body) {
-    // 有些模型還是會包程式碼區塊：拿掉外層的 ```
-    const rules = body.trim().replace(/^```[^\n]*\n([\s\S]*?)\n?```$/, "$1").trim();
-    if (!rules) {
-      throw new Error("AI 沒有寫出版面規則，請再送出一次");
-    }
-    return rules;
-  }
-
-  setupAskDialog({
+  window.askAi.setupAskDialog({
     prefix: "tool-ai-rulegen",
     title: "AI產prompt",
+    host: dialogHost,
     images: imagesWithDemo,
     height: 760,
     onOpen: (context) => {
       // 已經排成新尺寸就預選「第二步」，還沒排就是「第一步」
-      ruleGen.step = isRefining(context.info.layout) ? 1 : 0;
+      ruleGen.step = isRefining(context.layout) ? 1 : 0;
       ruleGen.texts = RULE_STEPS.slice();
       ruleGen.applied = text(rulesBox).trim();
       ruleGen.quietUntil = Date.now() + 400;
@@ -1576,37 +1244,12 @@
   });
 
   // ----- 一鍵重製：圖層配對 → AI產prompt → 確認Prompt設定，停在送出前讓使用者看過、修改 -----
-  // 某一步失敗就停在那一步，再按一次從那一步繼續（前面的結果已經在欄位裡）；換了圖層就從頭開始
-  const AUTO_STEPS = ["圖層配對", "AI產prompt", "確認Prompt設定"];
-  const autoButton = $("btn-tool-ai-auto");
-  const auto = { token: null, next: 1, started: 0, note: "", timer: null };
-
-  function renderAuto() {
-    const running = Boolean(auto.token);
-    autoButton.textContent = running ? "停止" : auto.next > 1 ? `從第 ${auto.next} 步繼續` : "一鍵重製";
-    $("tool-ai-auto-status").textContent = running
-      ? `${auto.next}/${AUTO_STEPS.length} ${AUTO_STEPS[auto.next - 1]}…… ${Math.round((Date.now() - auto.started) / 1000)} 秒`
-      : auto.note;
-  }
-
-  function endAuto(note) {
-    auto.token = null;
-    auto.note = note;
-    clearInterval(auto.timer);
-    renderAuto();
-  }
 
   // 一鍵重製裡問 AI：記錄寫在下面的「AI回傳內容」面板，跟一般送出共用「取消」
   async function autoAsk(prompt, images) {
     const current = beginJob();
     try {
-      const result = await requestAI({
-        prompt,
-        images,
-        current,
-        log,
-        retryWaits: BUSY_RETRY_WAITS,
-      });
+      const result = await requestAI(current, { prompt, images });
       if (result) {
         log(usageLine(result));
       }
@@ -1618,128 +1261,81 @@
     }
   }
 
-  const autoWork = [
-    async (context, alive) => {
-      const known = descriptions();
-      const empty = context.names.filter((name) => !known.get(name.toLowerCase()));
-      if (!empty.length) {
-        log("⏭️ 圖層說明都填好了，跳過");
-        return;
-      }
-      await captureContext(context);
-      const body = alive() ? await autoAsk(matchRequest(context, MATCH_PROMPT), context.images) : "";
-      if (!alive()) {
-        return;
-      }
-      const found = readMatchResult(body, context.names);
-      // 只補空白的，自己寫的說明不蓋掉
-      const kept = descriptions();
-      const descOf = (name) => kept.get(name.toLowerCase()) || found.get(name.toLowerCase()) || "";
-      layersBox.value = context.names.map((name) => `- ${name}：${descOf(name)}`).join("\n");
-      rememberDescriptions(); // 後面的步驟失敗也不用重新配對
-      const missed = context.names.filter((name) => !descOf(name));
-      if (missed.length) {
-        log(`⚠️ AI 沒有寫出說明：${missed.join("、")}（照樣繼續）`);
-      }
-    },
-    async (context, alive) => {
-      if (text(rulesBox).trim()) {
-        log("⏭️ 已經有版面規則，照用");
-        return;
-      }
-      await captureContext(context);
-      const body = alive() ? await autoAsk(rulesRequest(context, RULE_STEPS[0], ""), imagesWithDemo(context)) : "";
-      if (alive()) {
-        rulesBox.value = readRules(body);
-      }
-    },
-    async () => updatePrompt(),
-  ];
-
-  // 右欄捲到 Prompt 輸入框（「送出」就在它下面）
-  function scrollToPrompt() {
-    const column = document.querySelector(".split-col-ai");
-    if (column) {
-      column.scrollTop += promptBox.getBoundingClientRect().top - column.getBoundingClientRect().top - 40;
-    }
-  }
-
-  async function runAuto() {
-    if (job) {
-      auto.note = "AI 正在執行，請等它完成或先按「取消」";
-      renderAuto();
-      return;
-    }
-    if (!int(dstW) || !int(dstH)) {
-      fillFromTool(false); // 例如按過「還原預設值」：補回 Resize 的框
-    }
-    const info = typeof window.getToolLayerAiInfo === "function" ? window.getToolLayerAiInfo() : null;
-    if (!shared() || !info) {
-      auto.note = info ? "新增尺寸版型還沒載入" : "圖層重製還沒有圖檔：請先帶入圖層或上傳 PSD";
-      renderAuto();
-      return;
-    }
-    if (isRefining(info.layout)) {
-      auto.next = 1;
-      auto.note = "目前已經是這個尺寸：要重排請填「新圖尺寸」，要精修請按「AI產prompt」選第二步";
-      renderAuto();
-      return;
-    }
-    const token = {};
-    const alive = () => auto.token === token;
-    auto.token = token;
-    auto.started = Date.now();
-    auto.timer = setInterval(renderAuto, 1000);
-    if (auto.next === 1) {
-      run.log = [];
-    }
-    run.live = "";
-    run.resultText = "";
-    showView("log");
-    const context = { info, names: layerNames(info.layout), attached: null, images: [] };
-    try {
-      for (; auto.next <= AUTO_STEPS.length; auto.next += 1) {
-        const title = `${auto.next}/${AUTO_STEPS.length} ${AUTO_STEPS[auto.next - 1]}`;
-        auto.started = Date.now();
-        renderAuto();
-        log(`▶️ ${title}`);
-        await autoWork[auto.next - 1](context, alive);
-        if (!alive()) {
-          return; // 按了停止或換了圖層
+  const auto = window.askAi.createAuto({
+    button: $("btn-tool-ai-auto"),
+    status: $("tool-ai-auto-status"),
+    label: "一鍵重製",
+    steps: [
+      {
+        title: "圖層配對",
+        work: async (context, alive) => {
+        const known = descriptions();
+        const empty = context.names.filter((name) => !known.get(name.toLowerCase()));
+        if (!empty.length) {
+          log("⏭️ 圖層說明都填好了，跳過");
+          return;
         }
-        log(`✅ ${title} 完成`);
+        await captureContext(context);
+        const body = alive() ? await autoAsk(matchRequest(context, MATCH_PROMPT), context.images) : "";
+        if (!alive()) {
+          return;
+        }
+        const found = readMatchResult(body, context.names);
+        // 只補空白的，自己寫的說明不蓋掉
+        const kept = descriptions();
+        const descOf = (name) => kept.get(name.toLowerCase()) || found.get(name.toLowerCase()) || "";
+        layersBox.value = context.names.map((name) => `- ${name}：${descOf(name)}`).join("\n");
+        rememberDescriptions(); // 後面的步驟失敗也不用重新配對
+        const missed = context.names.filter((name) => !descOf(name));
+        if (missed.length) {
+          log(`⚠️ AI 沒有寫出說明：${missed.join("、")}（照樣繼續）`);
+        }
+      },
+      },
+      {
+        title: "AI產prompt",
+        work: async (context, alive) => {
+        if (text(rulesBox).trim()) {
+          log("⏭️ 已經有版面規則，照用");
+          return;
+        }
+        await captureContext(context);
+        const body = alive() ? await autoAsk(rulesRequest(context, RULE_STEPS[0], ""), imagesWithDemo(context)) : "";
+        if (alive()) {
+          rulesBox.value = readRules(body);
+        }
+      },
+      },
+      { title: "確認Prompt設定", work: async () => updatePrompt() },
+    ],
+    begin: (first) => {
+      if (job) {
+        throw new Error("AI 正在執行，請等它完成或先按「取消」");
       }
-      auto.next = 1;
-      log("👉 Prompt 準備好了：看過、改好後按「送出」");
-      endAuto("✅ Prompt 準備好了：看過、改好後按「送出」");
-      scrollToPrompt();
-    } catch (error) {
-      if (!alive()) {
-        return;
+      if (!int(dstW) || !int(dstH)) {
+        fillFromTool(false); // 例如按過「還原預設值」：補回 Resize 的框
       }
-      const message = String(error && error.message ? error.message : error);
-      log(`❌ ${auto.next}/${AUTO_STEPS.length} ${AUTO_STEPS[auto.next - 1]} 失敗：${message}`);
-      log(`👉 按「從第 ${auto.next} 步繼續」再試一次；一直忙碌的話可以先換模型`);
-      endAuto(`❌ 第 ${auto.next} 步失敗：${message.split("\n")[0]}`);
-    }
-  }
+      const context = newContext();
+      if (isRefining(context.layout)) {
+        const error = new Error("目前已經是這個尺寸：要重排請填「新圖尺寸」，要精修請按「AI產prompt」選第二步");
+        error.restart = true;
+        throw error;
+      }
+      if (first) {
+        run.log = [];
+      }
+      run.live = "";
+      run.resultText = "";
+      showView("log");
+      return context;
+    },
+    log,
+    cancel: cancelJob,
+    onDone: () => window.askAi.scrollToPrompt(promptBox),
+  });
 
   // 勾了好幾個圖層時，換到下一個就自動準備 Prompt（tools.js 呼叫）
-  window.startLayerAuto = () => {
-    if (!auto.token) {
-      runAuto();
-    }
-  };
-
-  autoButton.addEventListener("click", () => {
-    if (auto.token) {
-      cancelJob();
-      log("⛔ 已停止");
-      endAuto("已停止");
-    } else {
-      runAuto();
-    }
-  });
+  window.startLayerAuto = () => auto.start();
 
   // ----- 匯入回傳的版面：{ width, height, elements }（也接受 { layouts: [ … ] }、{ modules: [ … ] } 取第一組）-----
 

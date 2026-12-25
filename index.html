@@ -5057,6 +5057,15 @@
               <span class="prompt-label" style="margin-top: 8px"
                 >Prompt 設定</span
               >
+              <button
+                type="button"
+                id="btn-ai-size-auto"
+                class="ai-auto-btn"
+                title="自動跑完：讀取目前 PSD → 圖層配對 → AI產設計原則 → 確認prompt設定，停在送出前讓你看過、修改。請先填新尺寸；自己寫過的說明和原則會照用；失敗時可以從那一步繼續"
+              >
+                一鍵產prompt
+              </button>
+              <span id="ai-size-auto-status" class="prompt-unit"></span>
               <div class="ai-setup">
                 <div class="ai-setup-main">
                   <div class="ai-row">
@@ -5190,9 +5199,20 @@
               <div id="ai-free-ratio-checks" class="ai-layer-checks">
                 <span class="prompt-unit">（按「讀取目前 PSD」帶入）</span>
               </div>
-              <span class="prompt-label"
-                >圖層說明（每行一個圖層；寫它是什麼、排版要注意什麼，不寫就留空）</span
-              >
+              <div class="ai-row">
+                <span class="prompt-label"
+                  >圖層說明（每行一個圖層；寫它是什麼、排版要注意什麼）</span
+                >
+                <button
+                  type="button"
+                  id="btn-ai-size-match"
+                  class="small-btn"
+                  style="margin-left: auto"
+                  title="讀取目前 PSD，請 AI 看圖寫出每個圖層是什麼，確認後帶入下面"
+                >
+                  圖層配對
+                </button>
+              </div>
               <textarea
                 id="ai-layer-desc"
                 class="prompt-textarea"
@@ -5213,14 +5233,24 @@
                   會換成「參考 Demo圖＋每個圖層一行」。只用在「AI
                   自行規劃」寫法）</span
                 >
-                <button
-                  type="button"
-                  id="btn-ai-design-rules-reset"
-                  class="small-btn"
-                  title="換回預設的通用設計原則"
-                >
-                  還原預設
-                </button>
+                <div class="title-buttons">
+                  <button
+                    type="button"
+                    id="btn-ai-size-rules"
+                    class="small-btn"
+                    title="讀取目前 PSD，請 AI 針對這份素材和新尺寸寫設計原則，確認後帶入下面"
+                  >
+                    AI產prompt
+                  </button>
+                  <button
+                    type="button"
+                    id="btn-ai-design-rules-reset"
+                    class="small-btn"
+                    title="換回預設的通用設計原則"
+                  >
+                    還原預設
+                  </button>
+                </div>
               </div>
               <textarea
                 id="ai-design-rules"
@@ -5362,6 +5392,102 @@
               >
                 ═══ 拖拉調整高度 ═══
               </div>
+              <!-- 圖層配對、AI產prompt：跟「圖層重製」同一套跳窗（askai.js） -->
+              <dialog id="ai-size-match-dialog">
+                  <div class="dialog-body ai-match-body">
+                    <span class="prompt-label">Prompt（可以修改）：</span>
+                    <textarea
+                      id="ai-size-match-prompt"
+                      class="prompt-textarea"
+                      rows="4"
+                      style="height: 80px; min-height: 80px"
+                    ></textarea>
+                    <div class="settings-row">
+                      <sp-button id="btn-ai-size-match-send" variant="cta"
+                        >送出</sp-button
+                      >
+                      <sp-button
+                        id="btn-ai-size-match-stop"
+                        variant="secondary"
+                        style="display: none"
+                        >停止</sp-button
+                      >
+                    </div>
+                    <span class="prompt-label">AI回應訊息：</span>
+                    <textarea
+                      id="ai-size-match-log"
+                      class="prompt-textarea"
+                      rows="7"
+                      readonly
+                      style="height: 130px; min-height: 130px"
+                    ></textarea>
+                    <span class="prompt-label"
+                      >圖層配對（AI 配錯可以用下拉改）：</span
+                    >
+                    <div id="ai-size-match-list" class="ai-match-list"></div>
+                    <div class="settings-row">
+                      <sp-button
+                        id="btn-ai-size-match-cancel"
+                        variant="secondary"
+                        >取消</sp-button
+                      >
+                      <sp-button id="btn-ai-size-match-ok" variant="cta"
+                        >確定</sp-button
+                      >
+                    </div>
+                  </div>
+                </dialog>
+              <dialog id="ai-size-rules-dialog">
+                  <div class="dialog-body ai-match-body">
+                    <div class="ai-row">
+                      <span class="prompt-label">Prompt（可以修改）：</span>
+                    </div>
+                    <textarea
+                      id="ai-size-rules-prompt"
+                      class="prompt-textarea"
+                      rows="7"
+                      style="height: 140px; min-height: 140px"
+                    ></textarea>
+                    <div class="settings-row">
+                      <sp-button id="btn-ai-size-rules-send" variant="cta"
+                        >送出</sp-button
+                      >
+                      <sp-button
+                        id="btn-ai-size-rules-stop"
+                        variant="secondary"
+                        style="display: none"
+                        >停止</sp-button
+                      >
+                    </div>
+                    <span class="prompt-label">AI回應訊息：</span>
+                    <textarea
+                      id="ai-size-rules-log"
+                      class="prompt-textarea"
+                      rows="7"
+                      readonly
+                      style="height: 130px; min-height: 130px"
+                    ></textarea>
+                    <span class="prompt-label"
+                      >AI產出的 prompt（可以修改）：</span
+                    >
+                    <textarea
+                      id="ai-size-rules-result"
+                      class="prompt-textarea"
+                      rows="10"
+                      style="height: 220px; min-height: 220px"
+                    ></textarea>
+                    <div class="settings-row">
+                      <sp-button
+                        id="btn-ai-size-rules-cancel"
+                        variant="secondary"
+                        >取消</sp-button
+                      >
+                      <sp-button id="btn-ai-size-rules-ok" variant="cta"
+                        >確定</sp-button
+                      >
+                    </div>
+                  </div>
+                </dialog>
               <dialog id="ai-models-dialog">
                 <div class="dialog-body ai-models-body">
                   <input
@@ -5494,6 +5620,7 @@
     <script src="excelsizes.js"></script>
     <script src="layoutcheck.js"></script>
     <script src="tools.js"></script>
+    <script src="askai.js"></script>
     <script src="claude.js"></script>
     <script src="layerai.js"></script>
     <script src="renametool.js"></script>

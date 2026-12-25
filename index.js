@@ -5273,6 +5273,8 @@ let currentResizeVariant = null;
 // 不檢查：$BG（一律滿版）、拉伸類（框本來就會變形）、隱藏的、沒有框高的、用「上傳圖層psd」換過的
 const RATIO_PLACEHOLDER = 1.5;
 const RATIO_DIALOG = 2;
+// $BG 會自動裁切到滿版，不會變形，但多個子圖層的背景裁掉太多要重排：畫布比例差這麼多就列出來
+const RATIO_BACKGROUND = 1.3;
 
 // 寬 ÷ 高 → 橫／偏橫／方／偏直／直（跳窗說明用；後面附上寬高比數字）
 function shapeOfRatio(r) {
@@ -5365,6 +5367,65 @@ function ratioMismatches(material, minDiff = RATIO_PLACEHOLDER, template, varian
   return out.sort((a, b) => b.diff - a.diff);
 }
 
+// 群組裡看得到、有內容的圖層數；一般群組往裡數，跟 AI面板 → 圖層重製列出來的一樣
+function countVisibleChildren(group) {
+  return listLayers(group).reduce((count, child) => {
+    if (!child.visible) {
+      return count;
+    }
+    if (canSearchChildren(child) && !String(child.name || "").trim().startsWith("$")) {
+      return count + countVisibleChildren(child);
+    }
+    try {
+      const b = readLayerBounds(child);
+      return b.right - b.left >= 1 && b.bottom - b.top >= 1 ? count + 1 : count;
+    } catch (_error) {
+      return count;
+    }
+  }, 0);
+}
+
+// $BG 要不要列進「圖層比例不符」：2 個以上看得到的子圖層（只有一張圖就直接裁切）、畫布比例差很多。
+// 回傳跟 ratioMismatches 一樣的項目（多了 children＝子圖層數），不用列就回傳 null
+function backgroundMismatch(doc) {
+  const template = currentResizeTemplate ? currentResizeTemplate() : null;
+  const variant = currentResizeVariant ? currentResizeVariant() : null;
+  if (!template || !template.values || !variant || !variant.elements) {
+    return null;
+  }
+  const name = Object.keys(variant.elements).find((key) => sameLayerName(key, "$BG"));
+  const layer = name && !variant.elements[name].hidden ? findRealLayerFor(doc, name) : null;
+  if (!layer || !canSearchChildren(layer)) {
+    return null;
+  }
+  const children = countVisibleChildren(layer);
+  const container = getMcdSourceContainer(doc, [], dollarLayerNames(doc));
+  const board = container === doc ? null : readLayerBounds(container);
+  const layerW = Math.round(board ? board.right - board.left : unitNumber(doc.width));
+  const layerH = Math.round(board ? board.bottom - board.top : unitNumber(doc.height));
+  const canvas = variantCanvasSize(template.values, variant);
+  const from = layerW / layerH;
+  const to = canvas.width / canvas.height;
+  const diff = Math.max(from / to, to / from);
+  if (children < 2 || !(diff >= RATIO_BACKGROUND)) {
+    return null;
+  }
+  return {
+    name,
+    layerName: String(layer.name),
+    frameW: canvas.width,
+    frameH: canvas.height,
+    layerW,
+    layerH,
+    canvasW: canvas.width,
+    canvasH: canvas.height,
+    diff,
+    children,
+    templateName: template.name || "",
+    variantName: variant.outputDocument || "",
+  };
+}
+
 // 跳窗：列出比例差很多的圖層（預設全勾）；按「跳轉AI圖層重製」回傳勾選的名稱，取消回傳 null
 async function askRemakeLayers(list) {
   const dialog = document.getElementById("kv-ratio-dialog");
@@ -5374,7 +5435,7 @@ async function askRemakeLayers(list) {
   }
   const first = list[0];
   document.getElementById("kv-ratio-text").textContent =
-    `以下圖層的比例跟這個 layout（${first.variantName || first.templateName}）的框差很多，先用假圖顯示：`;
+    `以下圖層的比例跟這個 layout（${first.variantName || first.templateName}）的框差很多${list.some((item) => !item.children) ? "，先用假圖顯示" : ""}：`;
   box.innerHTML = "";
   const checks = [];
   list.forEach((item) => {
@@ -5394,7 +5455,9 @@ async function askRemakeLayers(list) {
     const text = document.createElement("span");
     text.style.color = "#FFFFFF";
     text.textContent =
-      `${item.name}　素材 ${item.layerW}x${item.layerH}（${shapeOfRatio(lr)}）→ 框 ${item.frameW}x${item.frameH}（${shapeOfRatio(fr)}）`;
+      `${item.name}　素材 ${item.layerW}x${item.layerH}（${shapeOfRatio(lr)}）→ 框 ${item.frameW}x${item.frameH}（${shapeOfRatio(fr)}）` +
+      (item.children ? `\n${item.children} 個子圖層；不重製就直接裁切成滿版，會裁掉一部分` : "");
+    text.style.whiteSpace = "pre-wrap";
     label.appendChild(check);
     label.appendChild(text);
     box.appendChild(label);
@@ -5499,6 +5562,10 @@ window.resizeRemakeApi = {
 // 按「跳轉AI圖層重製」就帶著勾選的圖層到 AI面板 → 圖層重製
 async function finishRealMaterialUpload(doc) {
   const list = ratioMismatches(materialOfDoc(doc), RATIO_DIALOG);
+  const background = backgroundMismatch(doc);
+  if (background) {
+    list.push(background); // 背景排最後：先做一定要處理的
+  }
   const picked = list.length ? await askRemakeLayers(list) : null;
   const remake = Boolean(picked && picked.length);
   if (remake) {

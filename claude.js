@@ -460,9 +460,10 @@
   // 回傳 { text, stopReason, truncated, inputTokens, outputTokens, model, raw }；失敗丟出中文錯誤
   // 伺服器忙碌（500／502／503／504／Claude 的 529）時自動重試 1 次（等 8 秒）；
   // 免費方案每天有次數上限，失敗的請求也可能算次數，所以只重試 1 次，還是忙就讓使用者自己決定
-  // onRetry(第幾次, 等幾秒, 錯誤) 給面板更新狀態；按「取消」（signal.aborted）就不再重試
+  // onRetry(第幾次, 等幾秒, 原因文字) 給面板更新狀態；按「取消」（signal.aborted）就不再重試
   const RETRY_STATUSES = [500, 502, 503, 504, 529];
   const RETRY_WAITS = [8];
+  const NETWORK_RETRY_WAITS = [3, 8]; // 連線瞬間中斷（Network request failed）：很快再試
 
   function sleep(seconds, signal) {
     return new Promise((resolve, reject) => {
@@ -523,28 +524,37 @@
   async function callAI(options) {
     const waits = options.retryWaits || RETRY_WAITS;
     const call = options.provider === "claude" ? callClaude : callGemini;
-    for (let attempt = 0; ; attempt += 1) {
+    let busy = 0; // 伺服器忙碌重試了幾次
+    let dropped = 0; // 連線中斷重試了幾次
+    for (let retry = 1; ; retry += 1) {
       try {
         return await callWithTimeout(call, options);
       } catch (error) {
-        // 重試時才連不到：第一次明明連得到，所以不是權限問題，是 Google 忙碌時把連線切斷
-        if (attempt > 0 && error && error.network) {
-          throw new Error(
-            `重試時連線被中斷（${error.detail}）。` +
-              "\n第一次有連到 Google，所以不是權限或網路設定問題，是伺服器太忙把連線切掉；請過幾分鐘再送，或換一個模型"
-          );
-        }
-        const retryable = error && RETRY_STATUSES.includes(error.httpStatus);
-        if (!retryable || attempt >= waits.length || (options.signal && options.signal.aborted)) {
+        if (!error || (options.signal && options.signal.aborted)) {
           throw error;
         }
-        const wait = waits[attempt];
+        let wait;
+        if (RETRY_STATUSES.includes(error.httpStatus) && busy < waits.length) {
+          wait = waits[busy];
+          busy += 1;
+        } else if (error.network && dropped < NETWORK_RETRY_WAITS.length) {
+          wait = NETWORK_RETRY_WAITS[dropped];
+          dropped += 1;
+        } else if (error.network) {
+          throw new Error(
+            `連線一直中斷，試了 ${retry} 次都不行（${error.detail}）。` +
+              `請確認網路、VPN 或公司防火牆有沒有擋 ${error.host}，過一會再試`
+          );
+        } else {
+          throw error;
+        }
+        const reason = error.network ? "連線中斷" : `伺服器忙碌（HTTP ${error.httpStatus}）`;
         if (typeof options.onRetry === "function") {
-          options.onRetry(attempt + 1, wait, error);
+          options.onRetry(retry, wait, reason);
         }
         await sleep(wait, options.signal);
         if (typeof options.onRetryStart === "function") {
-          options.onRetryStart(attempt + 1);
+          options.onRetryStart(retry);
         }
       }
     }
@@ -620,19 +630,23 @@
     cancelButton.style.display = "none";
   }
 
+  function cancelJob() {
+    const current = job;
+    if (current) {
+      endJob();
+      window.askAi.abortRequest(current);
+    }
+  }
+
   cancelButton.addEventListener("click", () => {
     if (!job) {
       return;
     }
     const seconds = Math.round((Date.now() - job.started) / 1000);
-    if (job.controller) {
-      try {
-        job.controller.abort();
-      } catch (_error) {
-        // 忽略
-      }
+    cancelJob();
+    if (sizeAuto.running()) {
+      sizeAuto.stop("已停止");
     }
-    endJob();
     if (run.view === "log" && run.log.length) {
       addLog(`⏹ 已取消（等了 ${seconds} 秒）`); // 順便把等待動畫那行拿掉
     }
@@ -1536,9 +1550,13 @@
       }
       lines.splice(index, 1);
     }
+    const byAi = input.value === writtenRules;
     input.value = lines.join("\n");
     if (untouched) {
       rulesTemplate = input.value;
+    }
+    if (byAi) {
+      writtenRules = input.value; // AI 寫的加這一行，還是算 AI 寫的
     }
   }
 
@@ -1575,6 +1593,38 @@
   }
   let allLayers = [];
 
+  // 圖層說明屬於哪一份 PSD：每份 KV 的圖層都叫 $Logo、$Headline…，換 KV 時不能沿用
+  let descSource = "";
+  const descKey = () => JSON.stringify(["size", descSource]);
+
+  function rememberDescriptions() {
+    if (descSource) {
+      window.askAi.descStore.save(
+        descKey(),
+        Object.entries(parseDescriptions()).map(([name, desc]) => [name.toLowerCase(), desc])
+      );
+    }
+  }
+
+  // 讀到新的 PSD：清掉上一份的說明，帶入這份上次寫過的
+  function switchDescriptions(source) {
+    if (source === descSource) {
+      return;
+    }
+    if (descSource) {
+      descBox.value = "";
+    }
+    descSource = source;
+    const known = window.askAi.descStore.load(descKey());
+    const now = parseDescriptions();
+    descBox.value = (checkedLayers || [])
+      .map((name) => `${name}：${now[name] || (known && known.get(name.toLowerCase())) || ""}`)
+      .join("\n");
+    if (known) {
+      statusEl.textContent = "已帶入這份 PSD 上次的圖層說明（圖裡的文字有改的話，請重新按「圖層配對」）";
+    }
+  }
+
   // 「讀取目前 PSD」：尺寸、$ 圖層、原圖、示意圖一次讀好
   async function readCurrentPsd({ wire = true } = {}) {
     const doc = currentDoc();
@@ -1593,6 +1643,7 @@
       if (names.join("|") !== allLayers.join("|") || !String(descBox.value || "").trim()) {
         renderLayerChecks(names);
       }
+      switchDescriptions(String(doc.name || ""));
     } catch (error) {
       problems.push(`圖層：${error && error.message ? error.message : error}`);
     }
@@ -2194,8 +2245,7 @@
 
   $("btn-ai-build-prompt").addEventListener("click", () => {
     try {
-      $("claude-prompt").value = buildPromptText();
-      $("claude-attach-layers").checked = false;
+      updatePrompt();
       const count = Math.max(1, Math.round(Number(layoutCountInput.value)) || 1);
       statusEl.textContent = `已產生 Prompt 公版（${promptStyle === "detailed" ? "詳細規則" : "AI 自行規劃"}，${sizes.length} 個尺寸 × ${count} 組）。可以在下面修改，再按「送出」`;
     } catch (error) {
@@ -2483,7 +2533,7 @@
   }
 
   sendButton.addEventListener("click", async () => {
-    if (job) {
+    if (job || sizeAuto.running()) {
       return;
     }
     run.log = [];
@@ -2498,6 +2548,15 @@
       return;
     }
     const model = modelInput.value.trim() || PROVIDERS[provider].defaultModel;
+    // Prompt 沒有手動改過：照最新的說明、設計原則、尺寸重新產生
+    if (builtPrompt && $("claude-prompt").value === builtPrompt) {
+      try {
+        updatePrompt();
+      } catch (error) {
+        statusEl.textContent = `無法更新 Prompt：${error && error.message ? error.message : error}`;
+        return;
+      }
+    }
     let prompt = String($("claude-prompt").value || "").trim();
     if (!prompt) {
       statusEl.textContent = "請輸入 Prompt";
@@ -2595,9 +2654,9 @@
         images,
         signal: current.controller ? current.controller.signal : undefined,
         thinkingLevel: provider === "gemini" ? readThinkingLevel() : "",
-        onRetry: (n, wait, error) => {
-          current.label = `${label} 伺服器忙碌，${wait} 秒後第 ${n} 次重試（最多 1 次）`;
-          addLog(`⚠️ ${label} 回 HTTP ${error && error.httpStatus}（伺服器忙碌），${wait} 秒後第 ${n} 次重試`);
+        onRetry: (n, wait, reason) => {
+          current.label = `${label} ${reason}，${wait} 秒後第 ${n} 次重試`;
+          addLog(`⚠️ ${label} ${reason}，${wait} 秒後第 ${n} 次重試`);
           run.live = "";
         },
         onRetryStart: (n) => {
@@ -2681,4 +2740,264 @@
     captureWire,
     previewNote,
   };
+
+  // ----- 請 AI 寫「圖層說明」「設計原則」＋一鍵產prompt（共用元件在 askai.js） -----
+  const { MATCH_PROMPT, usageLine, matchRequest, readMatchResult, readRules } = window.askAi;
+  const promptBox = $("claude-prompt");
+  const SIZE_RULES_PROMPT =
+    "請幫我看「原圖」與「示意圖」，針對這份素材和下面的新尺寸，寫出一份設計原則，說明整張 Banner 要怎麼重新排版，讓畫面好看、好讀，重點一眼就看得到。";
+  let writtenRules = ""; // AI 寫的設計原則：沒有手動改過的話，下次一鍵可以重寫
+
+  const descMap = () =>
+    new Map(Object.entries(parseDescriptions()).map(([name, desc]) => [name.toLowerCase(), desc]));
+
+  // names 以外的圖層（例如取消勾選的）本來就不在說明裡
+  function writeDescriptions(names, descOf) {
+    descBox.value = names.map((name) => `${name}：${descOf(name)}`).join("\n");
+    rememberDescriptions();
+  }
+
+  // 讀目前 PSD → 給 AI 的資料
+  async function sizeContext() {
+    const doc = currentDoc();
+    if (doc && typeof isPluginCopy === "function" && isPluginCopy(doc)) {
+      throw new Error(`目前在前面的是外掛的複本（${doc.name}），請先在 Photoshop 點一下要用的 PSD 再試`);
+    }
+    await readCurrentPsd();
+    const layout = readLayoutJson(true);
+    if (!layout || !Object.keys(layout.elements).length) {
+      throw new Error("目前 PSD 沒有勾選的 $ 圖層");
+    }
+    const attached = [
+      { kind: "photo", shot: shots.photo },
+      { kind: "wire", shot: shots.wire },
+    ];
+    return {
+      layout,
+      names: (layout.order || Object.keys(layout.elements)).slice().reverse(), // 上層在前
+      attached,
+      images: attached.map((item) => ({ mimeType: item.shot.mimeType, base64: item.shot.base64 })),
+    };
+  }
+
+  function checkSizes() {
+    if (!sizes.every((size) => size.w > 0 && size.h > 0)) {
+      throw new Error("請先填「新尺寸」的寬和高，AI 才知道要排成什麼尺寸");
+    }
+  }
+
+  // draft：目前的設計原則（使用者寫過的），空的＝從頭寫
+  function sizeRulesRequest({ layout, names, attached }, instruction, draft) {
+    const count = Math.max(1, Math.round(Number(layoutCountInput.value)) || 1);
+    const desc = descMap();
+    const lines = [
+      previewNote(attached, shots.demo, "設計原則") + instruction,
+      "",
+      "## 這次的工作",
+      `- 把這份 Banner（原畫布 ${layout.width}x${layout.height}，${orientationOf(layout.width, layout.height)}）延伸成新尺寸：`,
+      ...sizes.map((size) => `  ・${size.w}x${size.h}（${orientationOf(size.w, size.h)}）`),
+      "- 你寫的設計原則會交給另一個 AI，由它算出每個圖層的位置和大小；你只要寫原則，不用算座標。",
+      "- 圖層：",
+      ...names.map((name) => `  ・${name}${desc.get(name.toLowerCase()) ? `：${desc.get(name.toLowerCase())}` : ""}`),
+    ];
+    if (freeLayers.length) {
+      lines.push(`- 可以換形狀的圖層：${freeLayers.join("、")}（例如兩直排改成一列，裡面的內容之後會另外重排），請寫清楚要變成什麼形狀。`);
+    }
+    if (draft) {
+      lines.push("", "## 目前的設計原則（照上面的要求改寫，沒提到的盡量保留）", draft);
+    }
+    lines.push(
+      "",
+      "## 怎麼寫",
+      "- 針對這份素材和這些尺寸寫，不要寫放在哪都通用的空話。",
+      "- 寫意圖和相對關係：主視覺和文案怎麼分區、誰在上誰在下、靠哪一邊、怎麼對齊、誰最醒目、哪裡要留白。",
+      "- 不要寫精確的座標或像素；使用者的要求裡有指定數字時才照寫。",
+      "- 使用者提到的每一點都要寫進去，位置和大小都不能漏。",
+      `- ${freeLayers.length ? "除了可以換形狀的圖層，其他" : "圖層"}只能移動和等比縮放，不能新增、刪除、改內容或互相重疊；$BG 固定滿版，不用寫。`,
+      "- 提到圖層時用上面的圖層名稱。"
+    );
+    if (sizes.length > 1) {
+      lines.push("- 所有尺寸共用的先寫；只適用某個尺寸的，那一條開頭註明是哪個尺寸。");
+    }
+    if (count > 1) {
+      lines.push(`- 每個尺寸要排出 ${count} 組不同的構圖：先寫每一組都要遵守的，再各用一條寫出 ${count} 種構圖方向，彼此要明顯不同。`);
+    }
+    lines.push(
+      "",
+      "## 輸出",
+      "只回設計原則本身：繁體中文、一行一條、開頭編號（1. 2. 3.）、簡短具體；不要標題、前言、解釋或程式碼區塊。",
+      ...window.askAi.layoutBlock(layout)
+    );
+    return lines.join("\n");
+  }
+
+  const withDemo = (context) =>
+    shots.demo ? [...context.images, { mimeType: shots.demo.mimeType, base64: shots.demo.base64 }] : context.images;
+  // 使用者自己寫過的設計原則；還是範本（沒改過）就回傳空的
+  const ownRules = () => (rulesInput.value === rulesTemplate ? "" : designRulesText());
+
+  const sizeHost = {
+    settings: () => window.aiShared.settings(),
+    busy: () => Boolean(job) || reading || sizeAuto.running(),
+    status: (message) => {
+      app.showAlert(message);
+    },
+    openContext: sizeContext,
+  };
+
+  const sizeMatch = window.askAi.matchPicker("ai-size-match-list");
+  window.askAi.setupAskDialog({
+    prefix: "ai-size-match",
+    title: "圖層配對",
+    height: 760,
+    host: sizeHost,
+    onOpen: ({ names }) => {
+      $("ai-size-match-prompt").value = MATCH_PROMPT;
+      sizeMatch.open(names, descMap());
+    },
+    request: (context) => matchRequest(context, $("ai-size-match-prompt").value.trim()),
+    onResult: (body) => sizeMatch.read(body),
+    onConfirm: ({ names }) => writeDescriptions(names, sizeMatch.descOf),
+  });
+
+  window.askAi.setupAskDialog({
+    prefix: "ai-size-rules",
+    title: "AI產prompt",
+    height: 760,
+    host: {
+      ...sizeHost,
+      openContext: async () => {
+        checkSizes();
+        return sizeContext();
+      },
+    },
+    images: withDemo,
+    onOpen: () => {
+      $("ai-size-rules-prompt").value = SIZE_RULES_PROMPT;
+      $("ai-size-rules-result").value = ownRules(); // 寫過的先帶進來，可以請 AI 接著改
+    },
+    request: (context) =>
+      sizeRulesRequest(context, $("ai-size-rules-prompt").value.trim(), $("ai-size-rules-result").value.trim()),
+    onResult: (body) => {
+      $("ai-size-rules-result").value = readRules(body);
+      return "";
+    },
+    onConfirm: () => {
+      const rules = $("ai-size-rules-result").value.trim();
+      if (rules) {
+        rulesInput.value = rules;
+      }
+    },
+  });
+
+  // 一鍵流程裡問 AI：記錄寫在下面的「AI回傳內容」，跟一般送出共用「取消」
+  async function sizeAsk(prompt, images) {
+    const current = startJob("一鍵產prompt");
+    startWaitAnim();
+    try {
+      const result = await window.askAi.requestAI({
+        settings: window.aiShared.settings(),
+        prompt,
+        images,
+        controller: current.controller,
+        stillCurrent: () => isCurrent(current),
+        log: addLog,
+        retryWaits: window.askAi.BUSY_RETRY_WAITS,
+      });
+      if (result) {
+        addLog(usageLine(result));
+      }
+      return result ? result.text || "" : "";
+    } finally {
+      if (isCurrent(current)) {
+        endJob();
+      }
+    }
+  }
+
+  const sizeAuto = window.askAi.createAuto({
+    button: $("btn-ai-size-auto"),
+    status: $("ai-size-auto-status"),
+    label: "一鍵產prompt",
+    steps: [
+      {
+        title: "圖層配對",
+        work: async (holder, alive) => {
+          const context = await holder.read();
+          const known = descMap();
+          if (!alive()) {
+            return;
+          }
+          if (context.names.every((name) => known.get(name.toLowerCase()))) {
+            addLog("⏭️ 圖層說明都填好了，跳過");
+            return;
+          }
+          const body = await sizeAsk(matchRequest(context, MATCH_PROMPT), context.images);
+          if (!alive()) {
+            return;
+          }
+          const found = readMatchResult(body, context.names);
+          // 只補空白的，自己寫的說明不蓋掉
+          const kept = descMap();
+          const descOf = (name) => kept.get(name.toLowerCase()) || found.get(name.toLowerCase()) || "";
+          writeDescriptions(context.names, descOf);
+          const missed = context.names.filter((name) => !descOf(name));
+          if (missed.length) {
+            addLog(`⚠️ AI 沒有寫出說明：${missed.join("、")}（照樣繼續）`);
+          }
+        },
+      },
+      {
+        title: "AI產設計原則",
+        work: async (holder, alive) => {
+          if (promptStyle === "detailed") {
+            addLog("⏭️ Prompt 寫法選「詳細規則」，用不到設計原則，跳過");
+            return;
+          }
+          if (ownRules() && rulesInput.value !== writtenRules) {
+            addLog("⏭️ 設計原則有自己寫的內容，照用（要讓 AI 重寫請先按「還原預設」）");
+            return;
+          }
+          const context = await holder.read();
+          const body = alive() ? await sizeAsk(sizeRulesRequest(context, SIZE_RULES_PROMPT, ""), withDemo(context)) : "";
+          if (alive()) {
+            rulesInput.value = readRules(body);
+            writtenRules = rulesInput.value;
+          }
+        },
+      },
+      { title: "確認prompt設定", work: async () => updatePrompt() },
+    ],
+    begin: (first) => {
+      if (job || reading) {
+        throw new Error("AI 正在執行，請等它完成或先按「取消」");
+      }
+      checkSizes();
+      if (!currentDoc()) {
+        throw new Error("沒有開著的 PSD：請先在 Photoshop 打開 PSD");
+      }
+      if (first) {
+        run.log = [];
+      }
+      run.live = "";
+      run.resultText = "";
+      showView("log");
+      let reading1 = null;
+      return { read: () => reading1 || (reading1 = sizeContext()) }; // 同一輪只讀一次 PSD
+    },
+    log: addLog,
+    cancel: cancelJob,
+    onDone: () => window.askAi.scrollToPrompt(promptBox),
+  });
+
+  // 外掛最後一次產生的 Prompt：跟輸入框一樣＝使用者沒有手動改過
+  let builtPrompt = "";
+  function updatePrompt() {
+    promptBox.value = buildPromptText();
+    builtPrompt = promptBox.value;
+    $("claude-attach-layers").checked = false;
+    rememberDescriptions();
+  }
+
+  descBox.addEventListener("change", rememberDescriptions);
 })();
