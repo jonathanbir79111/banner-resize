@@ -993,8 +993,8 @@
 
   // 送給 AI 並把過程寫進 say（送出、圖層配對、AI產prompt、一鍵重製共用）
   // current：{ controller, started, stopped }；stillCurrent()＝false（已取消）時不再寫記錄，回傳 null；失敗丟出錯誤
-  // timeoutMs：每次送出最多等多久（重試會重新計時），沒給就不限
-  async function requestAI({ prompt, images, current, stillCurrent = () => job === current, log: say, onText, onRetry, retryWaits, timeoutMs }) {
+  // 太久沒回應會自動停止（callAI 裡的 ANSWER_TIMEOUT_MS）
+  async function requestAI({ prompt, images, current, stillCurrent = () => job === current, log: say, onText, onRetry, retryWaits }) {
     const ai = shared();
     const settings = ownSettings();
     const apiKey = await ai.loadKey(settings.provider);
@@ -1005,79 +1005,54 @@
       throw new Error(`還沒有 ${settings.label} 的 API Key：請到「AI面板 → 新增尺寸版型」輸入並儲存`);
     }
     say(`🚀 送出到 ${settings.label}（${settings.model}），Prompt 約 ${prompt.length} 字${images.length ? `＋圖片 ${images.length} 張` : ""}`);
-    let timer = null;
-    let failTimeout = () => {};
-    const timedOut = new Promise((_resolve, reject) => {
-      failTimeout = reject;
-    });
-    const startTimer = () => {
-      clearTimeout(timer);
-      if (timeoutMs) {
-        timer = setTimeout(() => {
-          failTimeout(new Error(`等了 ${Math.round(timeoutMs / 60000)} 分鐘還沒有回應，已停止`));
-          abortRequest(current);
-        }, timeoutMs);
-      }
-    };
-    startTimer();
     let writing = false;
-    try {
-      const result = await Promise.race([
-        timedOut,
-        ai.callAI({
-          provider: settings.provider,
-          apiKey,
-          model: settings.model,
-          prompt,
-          images,
-          signal: current.controller ? current.controller.signal : undefined,
-          thinkingLevel: settings.thinkingLevel,
-          retryWaits,
-          onRetry: (n, wait, error) => {
-            clearTimeout(timer); // 等待重試的時間不算
-            if (stillCurrent()) {
-              say(`⚠️ 伺服器忙碌（HTTP ${error && error.httpStatus}），${wait} 秒後第 ${n} 次重試`);
-              writing = false;
-              if (onRetry) {
-                onRetry();
-              }
-            }
-          },
-          onRetryStart: (n) => {
-            if (stillCurrent()) {
-              startTimer();
-              say(`🔁 第 ${n} 次重試已送出，等待回傳…`);
-            }
-          },
-          onEvent: (event) => {
-            if (!stillCurrent()) {
-              return;
-            }
-            if (event.type === "thought") {
-              const clean = String(event.text).replace(/\*\*/g, "").replace(/\s+/g, " ").trim();
-              say(`💭 ${clean.length > 160 ? `${clean.slice(0, 160)}…` : clean}`);
-            } else if (event.type === "text") {
-              if (!writing) {
-                writing = true;
-                say("✍️ 思考完成，開始寫回答…");
-              }
-              if (onText) {
-                onText(event.text);
-              }
-            } else if (event.type === "info") {
-              say(event.text);
-            }
-          },
-        }),
-      ]);
-      return stillCurrent() ? result : null;
-    } finally {
-      clearTimeout(timer);
-    }
+    const result = await ai.callAI({
+      provider: settings.provider,
+      apiKey,
+      model: settings.model,
+      prompt,
+      images,
+      signal: current.controller ? current.controller.signal : undefined,
+      thinkingLevel: settings.thinkingLevel,
+      retryWaits,
+      onRetry: (n, wait, error) => {
+        if (stillCurrent()) {
+          say(`⚠️ 伺服器忙碌（HTTP ${error && error.httpStatus}），${wait} 秒後第 ${n} 次重試`);
+          writing = false;
+          if (onRetry) {
+            onRetry();
+          }
+        }
+      },
+      onRetryStart: (n) => {
+        if (stillCurrent()) {
+          say(`🔁 第 ${n} 次重試已送出，等待回傳…`);
+        }
+      },
+      onEvent: (event) => {
+        if (!stillCurrent()) {
+          return;
+        }
+        if (event.type === "thought") {
+          const clean = String(event.text).replace(/\*\*/g, "").replace(/\s+/g, " ").trim();
+          say(`💭 ${clean.length > 160 ? `${clean.slice(0, 160)}…` : clean}`);
+        } else if (event.type === "text") {
+          if (!writing) {
+            writing = true;
+            say("✍️ 思考完成，開始寫回答…");
+          }
+          if (onText) {
+            onText(event.text);
+          }
+        } else if (event.type === "info") {
+          say(event.text);
+        }
+      },
+    });
+    return stillCurrent() ? result : null;
   }
 
   const BUSY_RETRY_WAITS = [8, 20, 40]; // 一鍵重製、送出：伺服器忙碌時的重試間隔（秒）
-  const SEND_TIMEOUT_MS = 300000; // 送出排版最多等多久（思考程度高時本來就比較久）
 
   // ----- 送出 -----
 
@@ -1170,7 +1145,6 @@
         current,
         log,
         retryWaits: BUSY_RETRY_WAITS,
-        timeoutMs: SEND_TIMEOUT_MS,
         onRetry: () => {
           run.live = "";
         },
@@ -1595,7 +1569,6 @@
   // ----- 一鍵重製：圖層配對 → AI產prompt → 確認Prompt設定，停在送出前讓使用者看過、修改 -----
   // 某一步失敗就停在那一步，再按一次從那一步繼續（前面的結果已經在欄位裡）；換了圖層就從頭開始
   const AUTO_STEPS = ["圖層配對", "AI產prompt", "確認Prompt設定"];
-  const AUTO_TIMEOUT_MS = 180000; // 每次送出最多等多久
   const autoButton = $("btn-tool-ai-auto");
   const auto = { token: null, next: 1, started: 0, note: "", timer: null };
 
@@ -1624,7 +1597,6 @@
         current,
         log,
         retryWaits: BUSY_RETRY_WAITS,
-        timeoutMs: AUTO_TIMEOUT_MS,
       });
       if (result) {
         log(usageLine(result));

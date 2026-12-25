@@ -476,13 +476,56 @@
     });
   }
 
+  const ANSWER_TIMEOUT_MS = 180000; // 每次送出最多等 3 分鐘（重試會重新計時）
+
+  // 跑一次請求；太久沒回來就中斷並丟出錯誤，按「取消」（options.signal）也會中斷
+  async function callWithTimeout(call, options) {
+    const controller = typeof AbortController === "function" ? new AbortController() : null;
+    const abort = () => {
+      try {
+        if (controller) {
+          controller.abort();
+        }
+      } catch (_error) {
+        // 忽略
+      }
+    };
+    const { signal } = options;
+    if (signal && signal.aborted) {
+      throw cancelledError();
+    }
+    let timer = null;
+    // UXP 的 fetch 中斷後不一定會回報，所以跟計時器比誰先到，不等它
+    const stopped = new Promise((_resolve, reject) => {
+      timer = setTimeout(() => {
+        reject(
+          new Error(
+            `等了 ${ANSWER_TIMEOUT_MS / 60000} 分鐘 AI 還沒回應，已自動停止。可以再送一次，或把思考程度調低、換一個模型`
+          )
+        );
+        abort();
+      }, ANSWER_TIMEOUT_MS);
+      if (signal && typeof signal.addEventListener === "function") {
+        signal.addEventListener("abort", () => {
+          reject(cancelledError());
+          abort();
+        });
+      }
+    });
+    try {
+      return await Promise.race([stopped, call({ ...options, signal: controller ? controller.signal : undefined })]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   // options.retryWaits：自訂重試間隔（秒），例如一鍵重製多試幾次
   async function callAI(options) {
     const waits = options.retryWaits || RETRY_WAITS;
     const call = options.provider === "claude" ? callClaude : callGemini;
     for (let attempt = 0; ; attempt += 1) {
       try {
-        return await call(options);
+        return await callWithTimeout(call, options);
       } catch (error) {
         // 重試時才連不到：第一次明明連得到，所以不是權限問題，是 Google 忙碌時把連線切斷
         if (attempt > 0 && error && error.network) {
