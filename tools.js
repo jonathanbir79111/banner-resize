@@ -606,6 +606,7 @@
     kvNames: [], // kv：KV 裡的 $ 圖層
     checked: [], // 勾選的圖層名稱（照清單順序）
     loaded: "", // 目前帶進來的圖層（來源|圖層），一樣就不重新帶
+    target: "", // 「重製圖層」下拉目前選的（跟 Resize 同步選取用）
     quietUntil: 0, // 外掛自己設定下拉選單後的一小段時間：選單發出的 change 不是使用者選的，忽略
   };
   // 外掛用程式換選單的值時，sp-picker 也會發 change（有時稍晚才發）：這段時間內的 change 都不處理
@@ -629,6 +630,7 @@
     remakePick.kvNames = [];
     remakePick.checked = [];
     remakePick.loaded = "";
+    remakePick.target = "";
     remakeStatus("");
   }
 
@@ -664,8 +666,7 @@
       box.appendChild(hint);
       remakePick.checked = [];
       syncRemakeAll(names);
-      renderRemakeTargets();
-      return;
+      return renderRemakeTargets();
     }
     remakePick.checked = remakePick.checked.filter((name) => names.includes(name));
     syncRemakeAll(names);
@@ -684,7 +685,7 @@
       label.appendChild(document.createTextNode(` ${name}`));
       box.appendChild(label);
     });
-    renderRemakeTargets();
+    return renderRemakeTargets();
   }
 
   // 「全選」：每個都勾了才打勾；沒有圖層時不能按
@@ -719,23 +720,49 @@
     return out;
   }
 
-  // 「重製圖層」下拉：只列勾選的；目前帶進來的不在清單裡就改帶第一個
+  // 「重製圖層」下拉：只列勾選的；目前帶進來的不在清單裡就改帶第一個（回傳載入的 Promise）
   function renderRemakeTargets() {
     const picker = $("tool-remake-target");
     if (!picker) {
-      return;
+      return Promise.resolve();
     }
     const list = remakePick.checked;
     quietPickers();
     fillPicker(picker, list.length ? list : ["（先勾選要重製的圖層）"]);
     if (!list.length) {
-      return;
+      remakePick.target = "";
+      return Promise.resolve();
     }
     const current = remakePick.loaded.split("|").pop() || "";
     const index = Math.max(0, list.indexOf(current));
     setPickerIndex(picker, index);
-    loadRemakeLayer(list[index]);
+    return selectRemakeTarget(list[index]);
   }
+
+  // 選定「重製圖層」：左邊 Resize 也選同一個圖層，再拆出這個圖層
+  function selectRemakeTarget(name) {
+    remakePick.target = name;
+    if (typeof window.resizeSelectLayer === "function") {
+      window.resizeSelectLayer(name);
+    }
+    return loadRemakeLayer(name);
+  }
+
+  // 左邊 Resize 選了圖層：有勾在「要重製的圖層」裡，右邊「重製圖層」也換成它
+  window.onResizeLayerSelected = (name) => {
+    const list = remakePick.checked;
+    const index = list.findIndex((item) => sameLayerName(item, name));
+    if (index < 0 || sameLayerName(remakePick.target || "", name)) {
+      return;
+    }
+    const picker = $("tool-remake-target");
+    if (!picker) {
+      return;
+    }
+    quietPickers();
+    setPickerIndex(picker, index);
+    selectRemakeTarget(list[index]);
+  };
 
   async function loadRemakeLayer(name) {
     if (!name) {
@@ -920,7 +947,7 @@
     }
     const name = remakePick.checked[readPickerIndex(event)];
     if (name) {
-      loadRemakeLayer(name);
+      selectRemakeTarget(name);
     }
   });
 
@@ -982,7 +1009,7 @@
     remakePick.template = template || null;
     remakePick.variant = variant || null;
     remakePick.checked = (layers || []).slice();
-    renderRemakeLayers(); // 勾選 → 帶入第一個
+    await renderRemakeLayers(); // 勾選 → 帶入第一個（等拆完，Resize 暫停的預覽才補做）
   };
 
   // ----- 新增Prompt模板：帶 PSD 尺寸和圖層名稱到 Prompt模板的「圖層製作」 -----
@@ -1752,6 +1779,48 @@
       }
     }),
   );
+
+  // ----- 套入模板：重製好的圖層 → 左邊 Resize 的真實素材（取代「重製圖層」選的 $ 圖層） -----
+  $("btn-tool-apply-template").addEventListener("click", async () => {
+    if (view.busy) {
+      return;
+    }
+    if (!docOpen()) {
+      await app.showAlert("還沒有重製中的圖層（或工具的 PSD 已經關閉）");
+      return;
+    }
+    const name = remakePick.target;
+    if (!name) {
+      await app.showAlert("請先在「重製圖層」選要套入的圖層（例如 $Subhead）");
+      return;
+    }
+    if (toolStore.blackoutAll || (toolStore.blocks && toolStore.blocks.size)) {
+      await app.showAlert("有圖層還是調黑狀態，請先按「psd原色」／「圖層原色」還原再套入");
+      return;
+    }
+    const api = window.resizeRemakeApi;
+    if (!api || typeof api.placeRemade !== "function") {
+      return;
+    }
+    let file = null;
+    try {
+      const tempFolder = await localFileSystem.getTemporaryFolder();
+      const safe = name.replace(/[\\/:*?"<>|$]/g, "") || "layer";
+      file = await tempFolder.createFile(`remake-${safe}.psd`, { overwrite: true });
+      const doc = toolStore.doc;
+      await runModal(async () => {
+        app.activeDocument = doc;
+        await doc.saveAs.psd(file, { embedColorProfile: true, maximizeCompatibility: true }, true);
+      }, "工具：套入模板");
+    } catch (error) {
+      await app.showAlert(`存暫存檔失敗：${describeModalError(error)}`);
+      return;
+    }
+    const done = await api.placeRemade(name, file);
+    if (done) {
+      setStatus(`已把重製的 ${name} 套入左邊的真實素材`);
+    }
+  });
 
   $("btn-tool-layer-blackout").addEventListener("click", () =>
     task("圖層調黑", async () => {

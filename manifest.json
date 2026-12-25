@@ -15,7 +15,10 @@
     "localFileSystem": "request",
     "clipboard": "readAndWrite",
     "network": {
-      "domains": ["https://api.anthropic.com", "https://generativelanguage.googleapis.com"]
+      "domains": [
+        "https://api.anthropic.com",
+        "https://generativelanguage.googleapis.com"
+      ]
     }
   },
   "entrypoints": [
@@ -26,19 +29,19 @@
         "default": "開啟 Banner 重設面板"
       },
       "minimumSize": {
-        "width": 360,
+        "width": 720,
         "height": 480
       },
       "maximumSize": {
-        "width": 2000,
+        "width": 3000,
         "height": 2000
       },
       "preferredDockedSize": {
-        "width": 760,
+        "width": 1400,
         "height": 900
       },
       "preferredFloatingSize": {
-        "width": 760,
+        "width": 1400,
         "height": 900
       }
     }

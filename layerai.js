@@ -1066,6 +1066,13 @@
             "要繼續修，在「版面規則」寫要改什麼 → 確認Prompt設定 → 送出（不滿意也可以按「還原預設值」回到套用前）"
         );
         capturePreviews().catch(() => {});
+        // 右欄捲回最上面：直接看匯入後的圖層長相
+        const column = document.querySelector(".split-col-ai");
+        if (column) {
+          setTimeout(() => {
+            column.scrollTop = 0;
+          }, 0);
+        }
       }
     } catch (error) {
       log(`❌ 匯入失敗：${error.message || error}`);

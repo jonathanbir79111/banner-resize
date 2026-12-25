@@ -10,11 +10,40 @@
 
       body {
         color: white;
-        padding: 12px;
+        padding: 8px 12px 12px;
         font-family: sans-serif;
         box-sizing: border-box;
+        overflow: hidden;
+      }
+
+      /* ===== 左右並排：左 Resize面板、右 AI面板，兩欄各自捲動 ===== */
+      .split-root {
+        display: flex;
+        flex-direction: row;
+        gap: 14px;
+        width: 100%;
+        height: 100%;
+      }
+
+      .split-col {
+        flex: 1 1 0;
+        min-width: 340px;
+        height: 100%;
         overflow-y: scroll;
         overflow-x: hidden;
+        padding-right: 6px;
+        box-sizing: border-box;
+      }
+
+      .split-title {
+        margin-bottom: 10px;
+        padding: 7px 0;
+        text-align: center;
+        border-radius: 6px;
+        font-size: 13px;
+        font-weight: bold;
+        color: #ffffff;
+        background: #0d66d0;
       }
 
       .field {
@@ -1629,7 +1658,8 @@
 
   <body>
     <!-- 最上方導覽：Resize面板／Prompt模板／工具（切換見 prompt.js） -->
-    <div class="main-nav">
+    <!-- 左右並排後不顯示：按鈕留著給程式切換（.click()）用 -->
+    <div class="main-nav" style="display: none">
       <div class="main-nav-btn is-active" data-main-tab="resize">
         Resize面板
       </div>
@@ -1640,6 +1670,10 @@
       <div class="main-nav-btn" data-main-tab="tools">AI面板</div>
     </div>
 
+    <!-- ===== 左右並排：左 Resize面板、右 AI面板（各自捲動） ===== -->
+    <div class="split-root">
+      <div class="split-col split-col-resize">
+        <div class="split-title">Resize面板</div>
     <div class="field" id="main-view-resize">
       <div id="start-screen" class="start-screen">
         <span class="picker-title">選擇功能</span>
@@ -3373,6 +3407,9 @@
       <div class="divider"></div> -->
     </div>
 
+      </div>
+      <div class="split-col split-col-ai">
+        <div class="split-title" id="split-title-ai">AI面板</div>
     <!-- ===== Prompt 分頁：填單產生 AI prompt（見 prompt.js） ===== -->
     <div id="main-view-prompt" class="prompt-view" style="display: none">
       <div class="prompt-field">
@@ -3749,6 +3786,14 @@
                 title="把目前選的圖層蓋成黑色方塊；再按一次還原"
               >
                 圖層調黑
+              </button>
+              <button
+                type="button"
+                class="small-btn"
+                id="btn-tool-apply-template"
+                title="把重製好的圖層放進左邊 Resize 的真實素材，取代「重製圖層」選的那個圖層（例如 $Subhead）"
+              >
+                套入模板
               </button>
             </div>
           </div>
@@ -4814,6 +4859,8 @@
           readonly
           style="height: 200px; min-height: 200px"
         ></textarea>
+      </div>
+    </div>
       </div>
     </div>
     <dialog id="json-editor-dialog">

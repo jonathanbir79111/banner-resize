@@ -11,12 +11,23 @@
     tools: document.getElementById("main-view-tools"),
   };
   const buttons = document.querySelectorAll("[data-main-tab]");
+  // 左右並排：Resize 一直在左邊；右邊是 AI面板（tools），Prompt模板要用時暫時換掉 AI面板
   function show(key) {
-    Object.keys(views).forEach((name) => {
-      if (views[name]) {
-        views[name].style.display = name === key ? "" : "none";
-      }
-    });
+    if (key === "prompt" || key === "tools") {
+      ["prompt", "tools"].forEach((name) => {
+        if (views[name]) {
+          views[name].style.display = name === key ? "" : "none";
+        }
+      });
+    }
+    if (views.resize) {
+      views.resize.style.display = "";
+    }
+    const aiTitle = document.getElementById("split-title-ai");
+    if (aiTitle && (key === "prompt" || key === "tools")) {
+      aiTitle.textContent = key === "prompt" ? "Prompt模板（點這裡回 AI面板）" : "AI面板";
+      aiTitle.style.cursor = key === "prompt" ? "pointer" : "";
+    }
     buttons.forEach((button) => {
       button.classList.toggle(
         "is-active",
@@ -29,7 +40,20 @@
       show(button.getAttribute("data-main-tab")),
     );
   });
-  show("resize");
+  const aiTitle = document.getElementById("split-title-ai");
+  if (aiTitle) {
+    aiTitle.addEventListener("click", () => {
+      if (views.prompt && views.prompt.style.display !== "none") {
+        const tab = document.querySelector('[data-main-tab="tools"]');
+        if (tab) {
+          tab.click(); // 走分頁按鈕：AI面板切回來時的重畫也會跑
+        } else {
+          show("tools");
+        }
+      }
+    });
+  }
+  show("tools");
   window.showMainTab = show; // 給 excelsizes.js 跳到 Prompt模板 用
 })();
 

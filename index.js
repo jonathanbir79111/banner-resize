@@ -2587,10 +2587,13 @@ async function useInMemoryModuleStore() {
   notifyModuleStoreChanged(null);
 }
 
-// 最上方導覽切到 Prompt模板／工具分頁時，Resize 面板是藏起來的
+// Resize 面板藏起來，或圖層重製正在複製圖層（resizePreviewPaused）時：預覽先不在背景開 PSD，之後再補
+let resizePreviewPaused = false;
+// Resize ↔ AI面板 同步選圖層時，避免兩邊互相觸發
+let layerSyncing = false;
 function resizeViewHidden() {
   const view = document.getElementById("main-view-resize");
-  return Boolean(view && view.style.display === "none");
+  return resizePreviewPaused || Boolean(view && view.style.display === "none");
 }
 
 async function ensureModuleStore() {
@@ -5053,6 +5056,24 @@ async function remakeSourceDoc(template) {
 
 // 給「AI面板 → 圖層重製」用：Resize 的模板清單、某個模板的 layout、算圖層的目標框
 window.resizeRemakeApi = {
+  // AI面板「套入模板」：把重製好的圖層（存好的暫存 PSD）放進真實素材，取代 name
+  placeRemade: async (name, file) => {
+    const doc = activeRealMaterial();
+    if (!doc) {
+      await app.showAlert("請先在左邊 Resize 按「上傳真實素材」，才能套入模板。");
+      return false;
+    }
+    const template = currentResizeTemplate ? currentResizeTemplate() : null;
+    const others = realMaterial.names.filter((item) => !sameLayerName(item, name));
+    const info = missingRealLayers(others, template)[name] || { count: 0, width: 0, height: 0 };
+    const exists = Boolean(matchLayerName(realMaterial.names, name));
+    const target = matchLayerName(realMaterial.names, name) || name;
+    await replaceRealLayerWithFiles(doc, target, info, { [target]: file }, exists);
+    if (typeof window.resizeSelectLayer === "function") {
+      window.resizeSelectLayer(target);
+    }
+    return true;
+  },
   templates: () =>
     moduleStore.templates.filter((template) => template && template.values && template.values.variants.length),
   sourceDoc: remakeSourceDoc,
@@ -5070,17 +5091,22 @@ async function finishRealMaterialUpload(doc) {
   const picked = list.length ? await askRemakeLayers(list) : null;
   const remake = Boolean(picked && picked.length);
   if (remake) {
-    // 先切到「AI面板」：Resize 看不到時預覽會延後擷取，不會跟圖層重製的複製搶 Photoshop
-    const tab = document.querySelector('[data-main-tab="tools"]');
-    if (tab) {
-      tab.click();
-    }
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    // 左右並排後 Resize 一直看得到：圖層重製複製圖層時先暫停預覽擷取，不跟它搶 Photoshop，做完再補
+    resizePreviewPaused = true;
   }
   notifyRealMaterialChanged();
   if (remake && typeof window.openLayerRemake === "function") {
-    const { template, variant } = window.resizeRemakeApi.current();
-    await window.openLayerRemake({ template, variant, layers: picked });
+    try {
+      const { template, variant } = window.resizeRemakeApi.current();
+      await window.openLayerRemake({ template, variant, layers: picked });
+    } finally {
+      resizePreviewPaused = false;
+      if (typeof window.resumeResizePreview === "function") {
+        window.resumeResizePreview();
+      }
+    }
+  } else {
+    resizePreviewPaused = false;
   }
 }
 
@@ -5580,6 +5606,11 @@ async function uploadRealLayer(name, template) {
   if (!files) {
     return;
   }
+  await replaceRealLayerWithFiles(doc, name, info, files, exists);
+}
+
+// 把檔案放進真實素材取代（或新增）name：「上傳圖層psd」和 AI面板「套入模板」共用
+async function replaceRealLayerWithFiles(doc, name, info, files, exists) {
   try {
     if (realMaterial.blocks.has(String(name).toLowerCase())) {
       await unblockLayer(doc, name); // 圖層調黑中：先換回原圖層，換圖時一起取代
@@ -9176,6 +9207,30 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
     renderElementPicker();
     loadFields();
     updateHighlight();
+    notifyLayerSelected(name);
+  }
+
+  // ----- 跟右邊「AI面板 → 圖層重製」的「重製圖層」同步選取（只有 Resize，套圖不同步） -----
+  function notifyLayerSelected(name) {
+    if (!isApply && !layerSyncing && typeof window.onResizeLayerSelected === "function") {
+      window.onResizeLayerSelected(name);
+    }
+  }
+  if (!isApply) {
+    // AI面板選了圖層 → Resize 也選它；Resize 沒有這個圖層回傳 false
+    window.resizeSelectLayer = (name) => {
+      const target = editableNames().find((item) => sameLayerName(item, name));
+      if (!target) {
+        return false;
+      }
+      layerSyncing = true;
+      try {
+        selectElement(target);
+      } finally {
+        layerSyncing = false;
+      }
+      return true;
+    };
   }
 
   function beginDrag(mode, corner, event) {
@@ -11314,9 +11369,14 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
 
   elementPicker.addEventListener("change", (event) => {
     commitFields();
+    const previous = state.elementName;
     state.elementName = editableNames()[readPickerIndex(event)];
     loadFields();
     updateHighlight();
+    // 重畫下拉時 sp-picker 也會發 change：圖層真的換了才同步到 AI面板
+    if (state.elementName !== previous) {
+      notifyLayerSelected(state.elementName);
+    }
   });
 
   // 一邊打字一邊檢查有沒有重名
@@ -12030,18 +12090,21 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
       layoutPreview();
     }
   });
+  const resumePreview = () =>
+    setTimeout(() => {
+      const deferred = state.deferredRefresh;
+      state.deferredRefresh = null;
+      if (deferred) {
+        refreshPreview(deferred.force);
+      } else if (state.previewCache) {
+        layoutPreview();
+      }
+    }, 0);
+  if (!isApply) {
+    window.resumeResizePreview = resumePreview; // 圖層重製做完、暫停的預覽補做
+  }
   document.querySelectorAll('[data-main-tab="resize"]').forEach((button) => {
-    button.addEventListener("click", () =>
-      setTimeout(() => {
-        const deferred = state.deferredRefresh;
-        state.deferredRefresh = null;
-        if (deferred) {
-          refreshPreview(deferred.force);
-        } else if (state.previewCache) {
-          layoutPreview();
-        }
-      }, 0),
-    );
+    button.addEventListener("click", resumePreview);
   });
 
   // 上傳／取消真實素材：Resize 的預覽改用真圖（或改回母版）
