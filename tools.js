@@ -791,25 +791,24 @@
       return; // 已經是這個圖層
     }
     remakeStatus(`帶入 ${name} 中…`);
-    let doc = null;
     try {
-      doc = await api.sourceDoc(template);
+      await api.withSource(template, async (doc) => {
+        if (!doc) {
+          remakeStatus("找不到來源 PSD：請在 Resize 按「上傳kv.psd」，或確認模板的母版在存取資料夾裡");
+          return;
+        }
+        const info = api.infoFor(doc, template, variant, name);
+        if (!info) {
+          remakeStatus(`${doc.name} 裡找不到圖層 ${name}`);
+          return;
+        }
+        remakePick.loaded = key;
+        await window.openLayerToolForKv(info);
+        remakeStatus(`新圖尺寸＝${name} 在 ${info.variantName} 的框 ${info.frameW}x${info.frameH}`);
+      });
     } catch (error) {
       remakeStatus(`找不到來源 PSD：${error.message || error}`);
-      return;
     }
-    if (!doc) {
-      remakeStatus("找不到來源 PSD：請在 Resize 按「上傳kv.psd」，或確認模板的母版在存取資料夾裡");
-      return;
-    }
-    const info = api.infoFor(doc, template, variant, name);
-    if (!info) {
-      remakeStatus(`${doc.name} 裡找不到圖層 ${name}`);
-      return;
-    }
-    remakePick.loaded = key;
-    await window.openLayerToolForKv(info);
-    remakeStatus(`來源：${doc.name}；新圖尺寸＝${name} 在 ${info.variantName} 的框 ${info.frameW}x${info.frameH}`);
   }
 
   // kv：KV 開一份複本，只留這個圖層（群組列出子圖層；智慧型物件先轉成圖層），畫布裁成它的範圍

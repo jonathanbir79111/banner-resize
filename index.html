@@ -1319,6 +1319,18 @@
         gap: 4px 12px;
       }
 
+      .ai-auto-btn {
+        width: 100%;
+        margin: 4px 0;
+        padding: 9px 0;
+        border: 0;
+        border-radius: 18px;
+        font-size: 14px;
+        font-weight: bold;
+        color: #ffffff;
+        background: #0d66d0;
+      }
+
       .ai-match-body {
         display: flex;
         flex-direction: column;
@@ -1832,25 +1844,25 @@
             </dialog>
 
             <!-- 一次產出多個尺寸，其中有些還沒套用素材 -->
-        <dialog id="export-bare-dialog">
-          <div class="dialog-body" style="min-width: 360px">
-            <p
-              id="export-bare-text"
-              class="dialog-text"
-              style="white-space: pre-wrap; text-align: left"
-            ></p>
-            <div class="settings-row">
-              <sp-button id="btn-export-bare-cancel" variant="secondary"
-                >取消</sp-button
-              >
-              <sp-button id="btn-export-bare-confirm" variant="cta"
-                >照樣產出</sp-button
-              >
-            </div>
-          </div>
-        </dialog>
+            <dialog id="export-bare-dialog">
+              <div class="dialog-body" style="min-width: 360px">
+                <p
+                  id="export-bare-text"
+                  class="dialog-text"
+                  style="white-space: pre-wrap; text-align: left"
+                ></p>
+                <div class="settings-row">
+                  <sp-button id="btn-export-bare-cancel" variant="secondary"
+                    >取消</sp-button
+                  >
+                  <sp-button id="btn-export-bare-confirm" variant="cta"
+                    >照樣產出</sp-button
+                  >
+                </div>
+              </div>
+            </dialog>
 
-        <!-- 匯入的模板沒有樣板 PSD：上傳一份含這些 $ 圖層的 PSD 當母版 -->
+            <!-- 匯入的模板沒有樣板 PSD：上傳一份含這些 $ 圖層的 PSD 當母版 -->
             <dialog id="import-master-dialog">
               <div class="dialog-body import-master-body">
                 <div class="import-master-text" id="import-master-text"></div>
@@ -4466,6 +4478,15 @@
                 </div>
                 <div class="divider"></div>
                 <span class="prompt-label">AI 重排圖層</span>
+                <button
+                  type="button"
+                  id="btn-tool-ai-auto"
+                  class="ai-auto-btn"
+                  title="自動跑完：圖層配對 → AI產prompt → 確認Prompt設定，停在送出前讓你看過、修改。已經填好的說明和規則會照用；失敗時可以從那一步繼續"
+                >
+                  一鍵產AI Prompt
+                </button>
+                <span id="tool-ai-auto-status" class="prompt-unit"></span>
                 <span id="tool-ai-service" class="prompt-unit"></span>
                 <div class="ai-setup">
                   <div class="ai-setup-main">

@@ -476,7 +476,9 @@
     });
   }
 
+  // options.retryWaits：自訂重試間隔（秒），例如一鍵重製多試幾次
   async function callAI(options) {
+    const waits = options.retryWaits || RETRY_WAITS;
     const call = options.provider === "claude" ? callClaude : callGemini;
     for (let attempt = 0; ; attempt += 1) {
       try {
@@ -490,10 +492,10 @@
           );
         }
         const retryable = error && RETRY_STATUSES.includes(error.httpStatus);
-        if (!retryable || attempt >= RETRY_WAITS.length || (options.signal && options.signal.aborted)) {
+        if (!retryable || attempt >= waits.length || (options.signal && options.signal.aborted)) {
           throw error;
         }
-        const wait = RETRY_WAITS[attempt];
+        const wait = waits[attempt];
         if (typeof options.onRetry === "function") {
           options.onRetry(attempt + 1, wait, error);
         }
