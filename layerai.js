@@ -1690,6 +1690,13 @@
     }
   }
 
+  // 勾了好幾個圖層時，換到下一個就自動準備 Prompt（tools.js 呼叫）
+  window.startLayerAuto = () => {
+    if (!auto.token) {
+      runAuto();
+    }
+  };
+
   autoButton.addEventListener("click", () => {
     if (auto.token) {
       cancelJob();

@@ -5454,11 +5454,11 @@ window.resizeRemakeApi = {
       return false;
     }
     const target = matchLayerName(materialFor(template).names, name) || name;
-    await replaceRealLayer(template, target, () => ({ [target]: file }));
+    const done = await replaceRealLayer(template, target, () => ({ [target]: file }));
     if (typeof window.resizeSelectLayer === "function") {
       window.resizeSelectLayer(target);
     }
-    return true;
+    return done;
   },
   templates: () =>
     moduleStore.templates.filter((template) => template && template.values && template.values.variants.length),
@@ -6037,7 +6037,7 @@ async function uploadRealLayer(name, template) {
 }
 
 // 把檔案放進這個模板的素材取代（或新增）name：「上傳圖層psd」和 AI面板「套入模板」共用
-// getFiles(info, exists) → { 名稱: 檔案 }，null＝取消
+// getFiles(info, exists) → { 名稱: 檔案 }，null＝取消。回傳有沒有放成功
 async function replaceRealLayer(template, name, getFiles) {
   const { names } = materialFor(template);
   // 量尺寸：當作真實素材沒有這個圖層，看樣板要多大
@@ -6046,8 +6046,9 @@ async function replaceRealLayer(template, name, getFiles) {
   const exists = Boolean(matchLayerName(names, name));
   const files = await getFiles(info, exists);
   if (!files) {
-    return;
+    return false;
   }
+  let done = false;
   try {
     await withRealMaterial(template, async (doc, material) => {
       if (!doc) {
@@ -6071,6 +6072,7 @@ async function replaceRealLayer(template, name, getFiles) {
       }
       material.names = dollarLayerNames(doc);
       markMaterialChanged(material);
+      done = placed.length > 0 && !failed.length;
       if (failed.length) {
         await app.showAlert(`放入失敗：\n${failed.join("\n")}`);
       } else if (placed.length) {
@@ -6081,6 +6083,15 @@ async function replaceRealLayer(template, name, getFiles) {
     notifyRealMaterialChanged(true);
   } catch (error) {
     await app.showAlert(error.message || String(error));
+  }
+  return done;
+}
+
+// 等 Photoshop 的工作（擷取預覽等）都做完：連續幾次都閒著才算，工作和工作之間會有空檔
+async function whenPhotoshopIdle() {
+  for (let quiet = 0; quiet < 3; ) {
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    quiet = photoshopBusy > 0 || openDialogCount > 0 ? 0 : quiet + 1;
   }
 }
 

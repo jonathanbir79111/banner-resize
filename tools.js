@@ -613,6 +613,8 @@
     kvNames: [], // kv：KV 裡的 $ 圖層
     checked: [], // 勾選的圖層名稱（照清單順序）
     loaded: "", // 目前帶進來的圖層（來源|圖層），一樣就不重新帶
+    done: new Set(), // 已經套入模板的圖層（勾選框旁打 ✓）
+    advancing: false, // 套入後正在換到下一個圖層
     target: "", // 「重製圖層」下拉目前選的（跟 Resize 同步選取用）
     quietUntil: 0, // 外掛自己設定下拉選單後的一小段時間：選單發出的 change 不是使用者選的，忽略
   };
@@ -636,6 +638,7 @@
     remakePick.kvFile = null;
     remakePick.kvNames = [];
     remakePick.checked = [];
+    remakePick.done.clear();
     remakePick.loaded = "";
     remakePick.target = "";
     remakeStatus("");
@@ -654,6 +657,59 @@
       return docDollarNames(toolStore.doc);
     }
     return [];
+  }
+
+  const remakeLabel = (name) => ` ${name}${remakePick.done.has(name) ? " ✓" : ""}`;
+
+  // ----- 勾了好幾個圖層：套入模板＝這個做好了，自動換下一個並準備 Prompt -----
+
+  // 還沒套入的下一個（從目前這個往後找，到底再從頭）；都做完回傳空字串
+  function nextRemakeLayer() {
+    const list = remakePick.checked;
+    const start = list.indexOf(remakePick.target) + 1;
+    return [...list.slice(start), ...list.slice(0, start)].find((name) => !remakePick.done.has(name)) || "";
+  }
+
+  async function advanceRemake(name) {
+    remakePick.done.add(name);
+    document.querySelectorAll("[data-remake-name]").forEach((node) => {
+      node.textContent = remakeLabel(node.getAttribute("data-remake-name"));
+    });
+    const total = remakePick.checked.length;
+    if (total < 2) {
+      return;
+    }
+    const next = nextRemakeLayer();
+    if (!next) {
+      remakeStatus(`✅ ${total} 個圖層都套入了，請看左邊的預覽`);
+      window.scrollAiPanelTop();
+      return;
+    }
+    remakePick.advancing = true;
+    const finished = toolStore.doc;
+    try {
+      remakeStatus(`✅ ${name} 已套入，接著做 ${next}…`);
+      await whenPhotoshopIdle(); // 左邊的預覽更新完再換，不跟它搶 Photoshop
+      if (remakePick.target !== name || !remakePick.checked.includes(next)) {
+        return; // 等待時使用者自己換了圖層
+      }
+      quietPickers();
+      setPickerIndex($("tool-remake-target"), remakePick.checked.indexOf(next));
+      window.scrollAiPanelTop();
+      await selectRemakeTarget(next);
+      if (!docOpen() || toolStore.doc === finished || remakePick.target !== next) {
+        return; // 沒帶進來（狀態列有原因）：停在這裡
+      }
+      startRemakeAuto();
+    } finally {
+      remakePick.advancing = false;
+    }
+  }
+
+  function startRemakeAuto() {
+    if (typeof window.startLayerAuto === "function") {
+      window.startLayerAuto();
+    }
   }
 
   // 圖層勾選框
@@ -689,7 +745,10 @@
         renderRemakeTargets();
       });
       label.appendChild(check);
-      label.appendChild(document.createTextNode(` ${name}`));
+      const text = document.createElement("span");
+      text.textContent = remakeLabel(name);
+      text.setAttribute("data-remake-name", name);
+      label.appendChild(text);
       box.appendChild(label);
     });
     return renderRemakeTargets();
@@ -1029,6 +1088,9 @@
     window.scrollAiPanelTop(); // 新的圖層從最上面開始操作
     await renderRemakeLayers(); // 勾選 → 帶入第一個（等拆完，Resize 暫停的預覽才補做）
     window.scrollAiPanelTop(); // 帶入後內容高度變了，再捲一次
+    if (remakePick.checked.length > 1 && docOpen()) {
+      startRemakeAuto(); // 一次帶了好幾個：第一個也直接準備 Prompt
+    }
   };
 
   // ----- 新增Prompt模板：帶 PSD 尺寸和圖層名稱到 Prompt模板的「圖層製作」 -----
@@ -1903,7 +1965,7 @@
 
   // ----- 套入模板：重製好的圖層 → 左邊 Resize 的真實素材（取代「重製圖層」選的 $ 圖層） -----
   $("btn-tool-apply-template").addEventListener("click", async () => {
-    if (view.busy) {
+    if (view.busy || remakePick.advancing) {
       return;
     }
     if (!docOpen()) {
@@ -1948,6 +2010,7 @@
     const done = await api.placeRemade(name, file);
     if (done) {
       setStatus(`已把重製的 ${name} 套入左邊的真實素材`);
+      await advanceRemake(name);
     }
   });
 
