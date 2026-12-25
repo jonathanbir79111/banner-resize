@@ -3888,7 +3888,7 @@ function findLayerWhere(container, test) {
 // $BG 只算畫布（或工作區域）內看得到的部分：背景常有超出畫布的天空、沙灘、裝飾，
 // 預覽擷取和產出也只取畫布內，量位置要一致，不然框會比畫布大、背景被放大只剩中間一塊
 function clipBackgroundBounds(name, b, frame, doc) {
-  // 「上傳圖層psd」換上的圖層：只算原 PSD 畫布那塊（見 realMaterial.overflows）
+  // 「上傳圖層psd」換上的圖層：只算原 PSD 畫布那塊（見 newRealMaterial 的 overflows）
   const overflow = b ? uploadedOverflow(doc, name) : null;
   if (overflow) {
     const visible = visibleBoxOf(boundsToBox(b), overflow);
@@ -4101,14 +4101,12 @@ function visibleBoxOf(box, overflow) {
 // 產出的文件裡，「psd調黑」的圖層點陣化（含圖層樣式）：只剩黑色像素，打開 PSD 也看不到原圖
 // （真實素材複本維持可以「psd原色」還原，只有產出的檔案是永久全黑）。需在 modal 內
 async function rasterizeBlackedOutLayers(newDoc, source) {
-  if (
-    typeof activeRealMaterial !== "function" ||
-    source !== activeRealMaterial()
-  ) {
+  const material = materialOfDoc(source);
+  if (!material) {
     return;
   }
   const blackedNames = [];
-  realMaterial.blackout.forEach((_original, id) => {
+  material.blackout.forEach((_original, id) => {
     const layer = findLayerWhere(source, (item) => item.id === id);
     if (layer) {
       blackedNames.push(String(layer.name));
@@ -4796,7 +4794,8 @@ const EXPORT_MODULES_KEY = "bannerResizer.exportModules";
 // blackout：已調黑的圖層（layer id → 原本的圖層樣式；原本沒有＝null），還原時放回去
 // blackoutAll：按了「psd調黑」（整份調黑中，之後上傳的新圖層也會蓋黑）
 // blocks：「圖層調黑」換成黑色方塊的圖層（小寫名稱 → { blockId, originalId, name }）
-const realMaterial = {
+// 每個尺寸模板各有自己的一份：在哪個尺寸按「套用工作區psd」「上傳kv.psd」就只套用到那個尺寸
+const newRealMaterial = () => ({
   doc: null,
   fileName: "",
   names: [],
@@ -4810,16 +4809,52 @@ const realMaterial = {
   // 例：重做好的 $BG 是 1200x628，但雲、島、草超出畫布 → 群組範圍 1571x655。
   // 預覽、量位置、產出都只取原畫布那塊，不然整個背景會被縮小、露出空白。比例不受縮放、移動影響
   overflows: new Map(),
-};
+});
+const realMaterials = []; // { template, name, material }
 const realMaterialListeners = new Set();
+
+// 這個模板的真實素材（沒給＝Resize 目前選的）；沒套用過回傳空的一份（只給人讀，寫入要用 setRealMaterial）
+function materialFor(template = currentResizeTemplate ? currentResizeTemplate() : null) {
+  const entry = template && findMaterialEntry(template);
+  return entry ? entry.material : newRealMaterial();
+}
+
+function findMaterialEntry(template) {
+  let entry = realMaterials.find((item) => item.template === template);
+  if (!entry) {
+    // module.json 重新載入後模板是新的物件：用名稱對回來（原本的模板還在清單裡就不算）
+    entry = realMaterials.find(
+      (item) => item.name === template.name && !moduleStore.templates.includes(item.template),
+    );
+  }
+  if (entry) {
+    entry.template = template;
+    entry.name = template.name; // 改過名稱也跟著更新
+  }
+  return entry || null;
+}
+
+// material 給 null＝取消這個模板的真實素材
+function setRealMaterial(template, material) {
+  const entry = findMaterialEntry(template);
+  if (entry) {
+    realMaterials.splice(realMaterials.indexOf(entry), 1);
+  }
+  if (material) {
+    realMaterials.push({ template, name: template.name, material });
+  }
+}
+
+// 這份文件是哪一份真實素材（一次產出多個模板時，不一定是目前選的那個）；不是真實素材回傳 null
+function materialOfDoc(doc) {
+  const entry = doc && realMaterials.find(({ material }) => material.doc && material.doc.id === doc.id);
+  return entry ? entry.material : null;
+}
 
 // 這份文件（真實素材）裡用「上傳圖層psd」換上的圖層，超出原 PSD 畫布的比例；沒有回傳 null
 function uploadedOverflow(doc, name) {
-  const real = activeRealMaterial();
-  if (!real || !doc || doc.id !== real.id) {
-    return null;
-  }
-  return realMaterial.overflows.get(layerNameKey(name)) || null;
+  const material = materialOfDoc(doc);
+  return (material && material.overflows.get(layerNameKey(name))) || null;
 }
 
 // { left, top, right, bottom } 加上寬高 → visibleBoxOf 用的格式
@@ -4828,10 +4863,10 @@ function boundsToBox(b) {
 }
 
 // 已上傳且還開著才算數（使用者關掉那份 PSD 就回到用假圖）
-function activeRealMaterial() {
-  return realMaterial.doc && isDocumentOpen(realMaterial.doc)
-    ? realMaterial.doc
-    : null;
+// template：沒給＝Resize 目前選的模板
+function activeRealMaterial(template) {
+  const { doc } = materialFor(template);
+  return doc && isDocumentOpen(doc) ? doc : null;
 }
 
 function onRealMaterialChanged(listener) {
@@ -4846,16 +4881,20 @@ function notifyRealMaterialChanged(force = false) {
 
 function renderRealMaterialLabel() {
   const active = Boolean(activeRealMaterial());
+  const material = materialFor();
+  const template = currentResizeTemplate ? currentResizeTemplate() : null;
   document.getElementById("real-material-label").textContent = active
-    ? `真實素材：${realMaterial.fileName}`
-    : "";
+    ? `真實素材（只套用在 ${template.name}）：${material.fileName}`
+    : template && realMaterials.length
+      ? `${template.name} 還沒套用素材`
+      : "";
   document.getElementById("btn-clear-real-material").style.display = active
     ? ""
     : "none";
   const blackout = document.getElementById("btn-blackout-real-material");
   if (blackout) {
     blackout.style.display = active ? "" : "none";
-    blackout.textContent = realMaterial.blackoutAll ? "psd原色" : "psd調黑";
+    blackout.textContent = material.blackoutAll ? "psd原色" : "psd調黑";
   }
 }
 
@@ -4908,6 +4947,7 @@ function ratioMismatches(doc, minDiff = RATIO_PLACEHOLDER, template, variant) {
   if (!doc || !template || !template.values || !variant || !variant.elements) {
     return [];
   }
+  const { accepted } = materialOfDoc(doc) || newRealMaterial();
   const out = [];
   Object.keys(variant.elements).forEach((name) => {
     const spec = variant.elements[name];
@@ -4916,7 +4956,7 @@ function ratioMismatches(doc, minDiff = RATIO_PLACEHOLDER, template, variant) {
     }
     const frame = frameSizeOf(template, variant, name);
     const layer = frame ? findRealLayerFor(doc, name) : null;
-    if (!layer || realMaterial.accepted.has(layerNameKey(layer.name)) || realMaterial.accepted.has(layerNameKey(name))) {
+    if (!layer || accepted.has(layerNameKey(layer.name)) || accepted.has(layerNameKey(name))) {
       return;
     }
     let b;
@@ -5036,7 +5076,7 @@ function remakeInfoFor(doc, template, variant, name) {
 
 // 圖層重製的來源 PSD：有真實素材用真實素材，否則用模板的母版（沒開就開一份複本）
 async function remakeSourceDoc(template) {
-  const real = activeRealMaterial();
+  const real = activeRealMaterial(template || undefined);
   if (real) {
     return real;
   }
@@ -5060,14 +5100,15 @@ window.resizeRemakeApi = {
   placeRemade: async (name, file) => {
     const doc = activeRealMaterial();
     if (!doc) {
-      await app.showAlert("請先在左邊 Resize 按「套用工作區psd」或「上傳kv.psd」，才能套入模板。");
+      await app.showAlert("左邊目前選的尺寸還沒套用素材：請先在 Resize 按「套用工作區psd」或「上傳kv.psd」，才能套入模板。");
       return false;
     }
     const template = currentResizeTemplate ? currentResizeTemplate() : null;
-    const others = realMaterial.names.filter((item) => !sameLayerName(item, name));
+    const { names } = materialOfDoc(doc);
+    const others = names.filter((item) => !sameLayerName(item, name));
     const info = missingRealLayers(others, template)[name] || { count: 0, width: 0, height: 0 };
-    const exists = Boolean(matchLayerName(realMaterial.names, name));
-    const target = matchLayerName(realMaterial.names, name) || name;
+    const exists = Boolean(matchLayerName(names, name));
+    const target = matchLayerName(names, name) || name;
     await replaceRealLayerWithFiles(doc, target, info, { [target]: file }, exists);
     if (typeof window.resizeSelectLayer === "function") {
       window.resizeSelectLayer(target);
@@ -5469,13 +5510,13 @@ async function placeMissingLayers(doc, files, missing, replace = false) {
 // 真實素材一律用複本：開啟（已開著就直接用）→ 複製成一份新文件 → 原檔是外掛開的就關掉（不存檔）。
 // 之後「上傳圖層psd」、上傳缺少的圖層都只加在複本裡，原本的素材檔不會被改到
 // openDoc：直接複製這份已經開著的文件（「套用工作區psd」），不用 file
-async function openRealMaterialCopy(file, openDoc = null) {
+async function openRealMaterialCopy(file, template, openDoc = null) {
   const opened = openDoc || findOpenDocumentByPath(file.nativePath);
   let copy = null;
   await runModal(async () => {
     const src = opened || (await app.open(file));
     app.activeDocument = src;
-    copy = await src.duplicate(`${stripExtension(src.name)}_真實素材複本`);
+    copy = await src.duplicate(`${stripExtension(src.name)}_${template.name}_真實素材複本`);
     if (!opened) {
       try {
         await src.closeWithoutSaving();
@@ -5495,6 +5536,10 @@ async function openRealMaterialCopy(file, openDoc = null) {
 
 // picked：已經選好的檔案（例如匯入模板時選「上傳 PSD」）；沒給就跳選檔視窗
 async function uploadRealMaterial(picked) {
+  const template = await templateForMaterial();
+  if (!template) {
+    return;
+  }
   let file = picked && picked.nativePath ? picked : null;
   if (!file) {
     try {
@@ -5507,7 +5552,17 @@ async function uploadRealMaterial(picked) {
   if (!file) {
     return;
   }
-  await applyRealMaterial(file.name, () => openRealMaterialCopy(file));
+  await applyRealMaterial(file.name, template, () => openRealMaterialCopy(file, template));
+}
+
+// 素材要套用到的模板＝「選擇尺寸」目前選的；沒選就提醒，回傳 null
+async function templateForMaterial() {
+  const template = currentResizeTemplate ? currentResizeTemplate() : null;
+  if (template && moduleStore.templates.includes(template)) {
+    return template;
+  }
+  await app.showAlert("請先在「選擇尺寸」選一個尺寸：素材只會套用到選的那個尺寸。");
+  return null;
 }
 
 // 外掛自己開的複本（真實素材、樣板、圖層重製、預覽暫存）：沒存過檔，名稱沒有副檔名
@@ -5518,6 +5573,10 @@ function isPluginCopy(doc) {
 // 「套用工作區psd」：目前作用中的 PSD 當真實素材。
 // 作用中的是外掛的複本時，改用使用者自己開的那一份；有好幾份就請使用者先點要用的
 async function applyActivePsd() {
+  const template = await templateForMaterial();
+  if (!template) {
+    return;
+  }
   const own = Array.from(app.documents || []).filter((doc) => !isPluginCopy(doc));
   if (!own.length) {
     await app.showAlert("Photoshop 目前沒有開著的 PSD，請先開啟 KV，或按「上傳kv.psd」選檔案。");
@@ -5531,11 +5590,11 @@ async function applyActivePsd() {
     );
     return;
   }
-  await applyRealMaterial(source.name, () => openRealMaterialCopy(null, source));
+  await applyRealMaterial(source.name, template, () => openRealMaterialCopy(null, template, source));
 }
 
 // 「上傳kv.psd」「套用工作區psd」共用：openCopy 開好複本 → 檢查 $ 圖層 → 問缺少的圖層 → 更新預覽
-async function applyRealMaterial(sourceName, openCopy) {
+async function applyRealMaterial(sourceName, template, openCopy) {
   try {
     const doc = await openCopy();
     const names = dollarLayerNames(doc);
@@ -5547,21 +5606,15 @@ async function applyRealMaterial(sourceName, openCopy) {
       }
       throw new Error("這份 PSD 找不到 $ 開頭的圖層");
     }
-    realMaterial.doc = doc;
-    realMaterial.fileName = `${sourceName}（複本）`;
-    realMaterial.blackout = new Map(); // 新的複本是原色
-    realMaterial.blackoutAll = false;
-    realMaterial.blocks = new Map();
-    realMaterial.accepted = new Set(); // 新的真實素材：重新檢查比例
-    realMaterial.overflows = new Map(); // 上一份素材換過的圖層的裁切範圍，不能沿用
-    realMaterial.names = names;
+    // 全新的一份：調黑、換過的圖層、裁切範圍都不沿用上一份素材的
+    const material = { ...newRealMaterial(), doc, fileName: `${sourceName}（複本）`, names };
+    setRealMaterial(template, material);
     // 先問缺少的圖層、再重新擷取預覽：對話框開著時 Photoshop 不能擷取，
     // 兩個同時進行會讓擷取卡住（留下 preview-temp、預覽一片空白）
-    const template = currentResizeTemplate ? currentResizeTemplate() : null;
     const missing = missingRealLayers(names, template);
     if (!Object.keys(missing).length) {
       // 先顯示提示、關掉後才重新擷取預覽：提示開著時擷取會被打斷（少圖層、留下 preview-temp）
-      await showToast("已套用真實素材");
+      await showToast(`已套用到 ${template.name}（其他尺寸不受影響）`);
       await finishRealMaterialUpload(doc);
       return;
     }
@@ -5571,8 +5624,8 @@ async function applyRealMaterial(sourceName, openCopy) {
       return; // 略過：照舊，缺的圖層產出時少這一塊
     }
     const { placed, failed } = await placeMissingLayers(doc, files, missing);
-    realMaterial.names = dollarLayerNames(doc);
-    const still = Object.keys(missingRealLayers(realMaterial.names, template));
+    material.names = dollarLayerNames(doc);
+    const still = Object.keys(missingRealLayers(material.names, template));
     const lines = [];
     if (placed.length) {
       lines.push(
@@ -5606,15 +5659,16 @@ async function applyRealMaterial(sourceName, openCopy) {
 async function uploadRealLayer(name, template) {
   const doc = activeRealMaterial();
   if (!doc) {
-    await app.showAlert("請先按「套用工作區psd」或「上傳kv.psd」，再上傳圖層。");
+    await app.showAlert("這個尺寸還沒套用素材：請先按「套用工作區psd」或「上傳kv.psd」，再上傳圖層。");
     return;
   }
   if (!name) {
     await app.showAlert("請先在「圖層」選擇要上傳的圖層。");
     return;
   }
+  const { names } = materialOfDoc(doc);
   // 量尺寸：當作真實素材沒有這個圖層，看樣板要多大
-  const others = realMaterial.names.filter(
+  const others = names.filter(
     (item) => !sameLayerName(item, name),
   );
   const info = missingRealLayers(others, template)[name] || {
@@ -5622,7 +5676,7 @@ async function uploadRealLayer(name, template) {
     width: 0,
     height: 0,
   };
-  const exists = Boolean(matchLayerName(realMaterial.names, name));
+  const exists = Boolean(matchLayerName(names, name));
   const files = await askMissingLayerFiles(
     { [name]: info },
     {
@@ -5642,9 +5696,10 @@ async function uploadRealLayer(name, template) {
 
 // 把檔案放進真實素材取代（或新增）name：「上傳圖層psd」和 AI面板「套入模板」共用
 async function replaceRealLayerWithFiles(doc, name, info, files, exists) {
+  const material = materialOfDoc(doc);
   try {
-    if (realMaterial.blocks.has(String(name).toLowerCase())) {
-      await unblockLayer(doc, name); // 圖層調黑中：先換回原圖層，換圖時一起取代
+    if (material.blocks.has(String(name).toLowerCase())) {
+      await unblockLayer(doc, name, material); // 圖層調黑中：先換回原圖層，換圖時一起取代
     }
     const { placed, failed, overflows } = await placeMissingLayers(
       doc,
@@ -5655,17 +5710,17 @@ async function replaceRealLayerWithFiles(doc, name, info, files, exists) {
     if (placed.length) {
       // 新圖層超出原 PSD 畫布：記下比例，預覽、量位置、產出都只取原畫布那塊
       if (overflows[name]) {
-        realMaterial.overflows.set(layerNameKey(name), overflows[name]);
+        material.overflows.set(layerNameKey(name), overflows[name]);
       } else {
-        realMaterial.overflows.delete(layerNameKey(name));
+        material.overflows.delete(layerNameKey(name));
       }
     }
-    if (realMaterial.blackoutAll) {
-      await applyBlackout(doc); // psd調黑中換上的新圖層也蓋黑
+    if (material.blackoutAll) {
+      await applyBlackout(doc, null, material); // psd調黑中換上的新圖層也蓋黑
     }
-    realMaterial.names = dollarLayerNames(doc);
+    material.names = dollarLayerNames(doc);
     if (placed.length) {
-      realMaterial.accepted.add(layerNameKey(name)); // 換上新圖（例如重新做好的 $Product）：預覽一律用真實素材
+      material.accepted.add(layerNameKey(name)); // 換上新圖（例如重新做好的 $Product）：預覽一律用真實素材
     }
     if (failed.length) {
       await app.showAlert(`放入失敗：\n${failed.join("\n")}`);
@@ -5681,15 +5736,12 @@ async function replaceRealLayerWithFiles(doc, name, info, files, exists) {
   }
 }
 
+// 只取消目前選的尺寸，其他尺寸的素材不動
 function clearRealMaterial() {
-  realMaterial.accepted = new Set();
-  realMaterial.doc = null;
-  realMaterial.fileName = "";
-  realMaterial.names = [];
-  realMaterial.blackout = new Map();
-  realMaterial.blackoutAll = false;
-  realMaterial.blocks = new Map();
-  realMaterial.overflows = new Map();
+  const template = currentResizeTemplate ? currentResizeTemplate() : null;
+  if (template) {
+    setRealMaterial(template, null);
+  }
   notifyRealMaterialChanged(true); // 回到樣板：重新擷取，不沿用可能不完整的舊預覽
 }
 
@@ -5784,7 +5836,7 @@ const BLACK_FILL_EFFECTS = {
 
 // 還沒調黑的圖層才處理。only：只處理這個圖層（圖層調黑）；沒給＝所有 $ 圖層（psd調黑）
 // store：記錄調黑狀態的物件（預設＝真實素材；工具分頁有自己的一份）
-async function applyBlackout(doc, only, store = realMaterial) {
+async function applyBlackout(doc, only, store = materialFor()) {
   const originals = store.blackout;
   const failed = [];
   await runModal(async () => {
@@ -5811,7 +5863,7 @@ async function applyBlackout(doc, only, store = realMaterial) {
 }
 
 // only：只還原這個圖層；沒給＝還原所有調黑的圖層
-async function restoreBlackout(doc, only, store = realMaterial) {
+async function restoreBlackout(doc, only, store = materialFor()) {
   const originals = store.blackout;
   const failed = [];
   await runModal(async () => {
@@ -5852,7 +5904,7 @@ async function restoreBlackout(doc, only, store = realMaterial) {
 // 在原圖層正上方建一個同名（例如 $Headline）的黑色方塊圖層，原圖層改名「原色_…」並隱藏；
 // 外掛找圖層靠名稱，預覽和產出就會用黑色方塊。「圖層原色」刪掉方塊、原圖層改回原名並顯示
 
-function isLayerBlackedOut(layer, store = realMaterial) {
+function isLayerBlackedOut(layer, store = materialFor()) {
   return Boolean(layer && store.blocks.has(String(layer.name).toLowerCase()));
 }
 
@@ -5860,7 +5912,7 @@ function findLayerById(doc, id) {
   return findLayerWhere(doc, (item) => item.id === id);
 }
 
-async function blockOutLayer(doc, layer, store = realMaterial) {
+async function blockOutLayer(doc, layer, store = materialFor()) {
   const name = String(layer.name);
   await runModal(async () => {
     app.activeDocument = doc;
@@ -5893,7 +5945,7 @@ async function blockOutLayer(doc, layer, store = realMaterial) {
   }, "圖層調黑");
 }
 
-async function unblockLayer(doc, name, store = realMaterial) {
+async function unblockLayer(doc, name, store = materialFor()) {
   const key = String(name).toLowerCase();
   const record = store.blocks.get(key);
   if (!record) {
@@ -5930,31 +5982,32 @@ async function toggleLayerBlackout(layer) {
   if (!doc || !layer) {
     return;
   }
+  const material = materialOfDoc(doc); // 處理到一半切換尺寸也不會改到別份
   try {
-    const wasBlack = isLayerBlackedOut(layer);
+    const wasBlack = isLayerBlackedOut(layer, material);
     const longName = longLayerNameOf(layer.name);
     if (wasBlack) {
-      await unblockLayer(doc, layer.name);
+      await unblockLayer(doc, layer.name, material);
     } else {
-      await blockOutLayer(doc, layer);
+      await blockOutLayer(doc, layer, material);
     }
     // 長版（$Product_L）跟著一起調黑／原色
     if (matchLayerName(dollarLayerNames(doc), longName)) {
       const long = findLayerByName(doc, longName);
-      if (long && isLayerBlackedOut(long) === wasBlack) {
+      if (long && isLayerBlackedOut(long, material) === wasBlack) {
         if (wasBlack) {
-          await unblockLayer(doc, long.name);
+          await unblockLayer(doc, long.name, material);
         } else {
-          await blockOutLayer(doc, long);
+          await blockOutLayer(doc, long, material);
         }
       }
     }
   } catch (error) {
     await app.showAlert(
-      `${isLayerBlackedOut(layer) ? "圖層原色" : "圖層調黑"}失敗：${describeModalError(error)}`,
+      `${isLayerBlackedOut(layer, material) ? "圖層原色" : "圖層調黑"}失敗：${describeModalError(error)}`,
     );
   }
-  realMaterial.names = dollarLayerNames(doc);
+  material.names = dollarLayerNames(doc);
   notifyRealMaterialChanged(true); // 重新擷取預覽
 }
 
@@ -5963,16 +6016,17 @@ async function toggleRealMaterialBlackout() {
   if (!doc) {
     return;
   }
+  const material = materialOfDoc(doc);
   const button = document.getElementById("btn-blackout-real-material");
   if (button) {
     button.disabled = true;
   }
   try {
-    const restoring = realMaterial.blackoutAll;
+    const restoring = material.blackoutAll;
     const failed = restoring
-      ? await restoreBlackout(doc)
-      : await applyBlackout(doc);
-    realMaterial.blackoutAll = !restoring;
+      ? await restoreBlackout(doc, null, material)
+      : await applyBlackout(doc, null, material);
+    material.blackoutAll = !restoring;
     if (failed.length) {
       await app.showAlert(`有些圖層沒處理到：\n${failed.join("\n")}`);
     }
@@ -6471,10 +6525,10 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
       const aliases = variant
         ? Object.keys(variant.elements).filter(
             (name) =>
-              !realMaterial.names.includes(name) &&
-              (realMaterial.names.includes(sourceLayerName(name)) ||
+              !materialFor().names.includes(name) &&
+              (materialFor().names.includes(sourceLayerName(name)) ||
                 (name !== "$BG" &&
-                  !matchLayerName(realMaterial.names, name) &&
+                  !matchLayerName(materialFor().names, name) &&
                   Boolean(matchLayerName(fallbackNames, name)))),
           )
         : [];
@@ -6482,7 +6536,7 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
       const keys = variant ? Object.keys(variant.elements) : [];
       names = withExtraNames(
         // 模板有設定的才列；模板用另一種大小寫（$Logo）時，只列模板的名稱
-        realMaterial.names.filter(
+        materialFor().names.filter(
           (name) =>
             used.has(name) &&
             !keys.some((key) => key !== name && sameLayerName(key, name)),
@@ -6760,11 +6814,11 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
     if (!usingRealMaterial()) {
       return name;
     }
-    const same = matchLayerName(realMaterial.names, name);
+    const same = matchLayerName(materialFor().names, name);
     if (same) {
       return same;
     }
-    const base = matchLayerName(realMaterial.names, name.replace(/\d+$/, ""));
+    const base = matchLayerName(materialFor().names, name.replace(/\d+$/, ""));
     return base || name;
   }
 
@@ -6781,7 +6835,7 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
   }
 
   function sourceLayerNames() {
-    return usingRealMaterial() ? realMaterial.names : layerNames();
+    return usingRealMaterial() ? materialFor().names : layerNames();
   }
 
   // 真實素材的預覽：樣板要的編號圖層（$Product2）沿用去掉編號那層（$Product）的圖，排在它上面
@@ -8525,7 +8579,7 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
       return null;
     }
     const source = sourceLayerName(state.elementName);
-    return matchLayerName(realMaterial.names, source)
+    return matchLayerName(materialFor().names, source)
       ? findLayerByName(doc, source)
       : null;
   }
@@ -9062,6 +9116,9 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
   }
 
   async function refreshPreview(force) {
+    if (!isApply) {
+      renderRealMaterialLabel(); // 每個尺寸的素材不同，切換尺寸時一起更新
+    }
     refreshExtraNames();
     if (force) {
       state.overrideImages = {};
@@ -9069,14 +9126,6 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
       state.stretchParts = {};
       state.stretchFailures = {};
       state.stretchGeneration += 1;
-    }
-    // 還沒選模板（也沒有草稿）就上傳了真實素材：沒有版面可以套，先不顯示預覽，選了模板再擷取
-    if (!isApply && usingRealMaterial() && isNothingSelected()) {
-      state.previewCache = null;
-      renderElementPicker();
-      renderPreview();
-      setStatus("已上傳真實素材：請在「選擇尺寸」選一個模板，預覽才會顯示");
-      return;
     }
     // 有真實素材就預覽真圖，否則預覽模板的母版
     let master = sourceDoc();
@@ -10103,6 +10152,12 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
    */
   async function loadTemplateSource(template) {
     const request = (state.sourceRequest = (state.sourceRequest || 0) + 1);
+    if (!isApply) {
+      renderRealMaterialLabel();
+      // 上一個尺寸的擷取結果，不能拿來當這個尺寸的代替圖
+      state.fallbackCache = null;
+      state.realCacheRaw = null;
+    }
     if (template && template === state.draft) {
       const doc = findOpenDocumentById(state.draft.draftFor);
       if (doc) {
@@ -11793,7 +11848,9 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
         (variant) => variant.outputDocument,
       ).length;
       label.appendChild(
-        document.createTextNode(`${template.name}（${count}）`),
+        document.createTextNode(
+          `${template.name}（${count}）${!isApply && activeRealMaterial(template) ? "・已套素材" : ""}`,
+        ),
       );
       return label;
     };
@@ -11865,7 +11922,7 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
 
   // 每個模板的圖層來源：有真實素材就用它，否則開啟那個模板的母版
   async function sourceForTemplate(template) {
-    const real = activeRealMaterial();
+    const real = activeRealMaterial(template);
     if (real) {
       return real;
     }
@@ -11929,6 +11986,16 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
 
   // 一次產出多個模板：每個模板一個資料夾，產完的文件直接關閉；單一個失敗就跳過，最後列出
   async function generateCheckedTemplates(list) {
+    // 有些尺寸套了素材、有些沒有：沒套的會產出樣板的假圖，先問過
+    const bare = isApply ? [] : list.filter((template) => !activeRealMaterial(template));
+    if (bare.length && bare.length < list.length) {
+      document.getElementById("export-bare-text").textContent =
+        `這些尺寸還沒套用素材，會用樣板 PSD 的圖產出：\n${bare.map((template) => `・${template.name}`).join("\n")}`;
+      const go = await showDialog(document.getElementById("export-bare-dialog"), "還沒套用素材").catch(() => false);
+      if (!go) {
+        return;
+      }
+    }
     const folder = await localFileSystem.getFolder();
     if (!folder) {
       return;
@@ -12025,6 +12092,7 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
   }
   onRealMaterialChanged((force) => {
     if (!isApply) {
+      renderExportList(); // 「已套素材」標示
       state.previewCache = null;
       refreshPreview(Boolean(force));
     }
@@ -15208,6 +15276,11 @@ document
 document
   .getElementById("btn-use-active-psd")
   .addEventListener("click", applyActivePsd);
+["cancel", "confirm"].forEach((value) => {
+  document
+    .getElementById(`btn-export-bare-${value}`)
+    .addEventListener("click", () => document.getElementById("export-bare-dialog").close(value));
+});
 document
   .getElementById("btn-clear-real-material")
   .addEventListener("click", clearRealMaterial);

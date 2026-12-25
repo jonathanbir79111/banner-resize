@@ -16,7 +16,7 @@
   const TOOL_GRID_KEY = "bannerResizer.toolGrid"; // 圖層重製的格線設定
   const SNAPSHOT_PREFIX = "工具預設值";
 
-  // 調黑的狀態（欄位同 realMaterial，給 applyBlackout 等共用函式用）
+  // 調黑的狀態（欄位同 newRealMaterial，給 applyBlackout 等共用函式用）
   const toolStore = {
     doc: null,
     fileName: "",
@@ -1913,6 +1913,14 @@
     }
     const api = window.resizeRemakeApi;
     if (!api || typeof api.placeRemade !== "function") {
+      return;
+    }
+    // 照 A 尺寸的框重製的圖層，不要套進 B 尺寸
+    const current = api.current().template;
+    if (remakePick.template && current && remakePick.template.name !== current.name) {
+      await app.showAlert(
+        `右邊的 ${name} 是照「${remakePick.template.name}」的框重製的，但左邊目前選的是「${current.name}」。\n請先把「選擇尺寸」切回「${remakePick.template.name}」再套入。`,
+      );
       return;
     }
     let file = null;
