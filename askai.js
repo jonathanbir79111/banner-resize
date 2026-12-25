@@ -108,7 +108,7 @@
   // host：{ settings()、busy()、status(文字)、openContext() }；
   //   openContext()：擷取好要給 AI 的資料（{ layout, names（上層在前）, attached, images }），不能開就丟出錯誤
   // onOpen(context)：開跳窗前填內容；request(context)：送出的 prompt；images(context)：要附的圖；
-  // onResult(文字)：讀回傳，讀不懂就丟錯誤，回傳要補充的訊息；onConfirm(context)：按確定
+  // onResult(文字, context)：讀回傳，讀不懂就丟錯誤，回傳要補充的訊息；onConfirm(context)：按確定
   function setupAskDialog({ prefix, title, height, host, onOpen, request, images = (context) => context.images, onResult, onConfirm }) {
     const openButton = $(`btn-${prefix}`);
     const dialog = $(`${prefix}-dialog`);
@@ -182,7 +182,7 @@
         if (result.truncated) {
           askLog("⚠️ 回答被截斷（超過輸出上限），內容可能不完整");
         }
-        const notes = onResult(result.text || "");
+        const notes = onResult(result.text || "", context);
         askLog(`✅ 完成（${Math.round((Date.now() - current.started) / 1000)} 秒）：請看下面的結果，沒問題按「確定」`);
         if (notes) {
           askLog(notes);
@@ -318,7 +318,8 @@
   }
 
   // 使用者的 prompt 後面固定接上圖層清單和回傳格式，改了 prompt 也不會讀不到結果
-  function matchRequest({ layout, names, attached }, instruction) {
+  // extra：另外要 AI 一起判斷的事 { rules: [說明…], example: { 欄位: 範例 } }
+  function matchRequest({ layout, names, attached }, instruction, extra = { rules: [], example: {} }) {
     const example = {};
     names.forEach((name) => {
       example[name] = "說明";
@@ -331,10 +332,11 @@
       "- 每個圖層寫一句簡短的繁體中文說明：先寫它是什麼，需要時再用逗號接位置或跟其他圖層的關係。",
       "- 文字圖層照抄圖上看得到的字，用「」框起來；圖示、商品、外框、背景就描述外觀。",
       "- 看不清楚或不確定的，說明留空字串，不要猜。",
+      ...extra.rules,
       "",
       "## 輸出",
       "只回一個 ```json 程式碼區塊，圖層名稱照抄，每個都要有：",
-      JSON.stringify({ layers: example }, null, 2),
+      JSON.stringify({ layers: example, ...extra.example }, null, 2),
       ...layoutBlock(layout),
     ].join("\n");
   }

@@ -1341,6 +1341,26 @@
         gap: 4px 12px;
       }
 
+      /* 圖層群組右邊的 ×（刪除）：用 div，UXP 的 button 改不了形狀 */
+      .ai-bind-item {
+        display: flex;
+        flex-direction: row;
+        align-items: center;
+      }
+
+      .ai-bind-remove {
+        width: 16px;
+        height: 16px;
+        margin-left: 6px;
+        border-radius: 8px;
+        text-align: center;
+        font-size: 11px;
+        line-height: 15px;
+        color: #ffffff;
+        background: #d7373f;
+        cursor: pointer;
+      }
+
       .ai-auto-btn {
         width: 100%;
         margin: 4px 0;
@@ -5061,7 +5081,7 @@
                 type="button"
                 id="btn-ai-size-auto"
                 class="ai-auto-btn"
-                title="自動跑完：讀取目前 PSD → 圖層配對 → AI產設計原則 → 確認prompt設定，停在送出前讓你看過、修改。請先填新尺寸；自己寫過的說明和原則會照用；失敗時可以從那一步繼續"
+                title="自動跑完：讀取目前 PSD → 圖層配對 → AI產排版說明 → 確認prompt設定，停在送出前讓你看過、修改。請先填新尺寸；自己寫過的說明和原則會照用；失敗時可以從那一步繼續"
               >
                 一鍵產prompt
               </button>
@@ -5199,6 +5219,26 @@
               <div id="ai-free-ratio-checks" class="ai-layer-checks">
                 <span class="prompt-unit">（按「讀取目前 PSD」帶入）</span>
               </div>
+              <div id="ai-bind-custom" class="ai-row" style="display: none">
+                <span class="prompt-label">綁定圖層群組：</span>
+                <div id="ai-bind-picks" class="ai-layer-checks"></div>
+                <button
+                  type="button"
+                  id="btn-ai-bind-add"
+                  class="small-btn"
+                  title="先勾 2 個以上的圖層"
+                >
+                  綁成一組
+                </button>
+              </div>
+              <span
+                class="prompt-label"
+                title="例：$Subhead 是左右兩條春聯、中間夾著 $Product。綁在一起，AI 就把它們當成一張圖來排，匯入時照原圖的相對位置拆回來，不會跑掉。形狀固定，不能同時勾「可改比例」"
+                >圖層群組（原圖裡疊在一起的；當成一張圖排，照原圖的相對位置一起縮放）：</span
+              >
+              <div id="ai-bind-list" class="ai-layer-checks">
+                <span class="prompt-unit">（按「讀取目前 PSD」帶入）</span>
+              </div>
               <div class="ai-row">
                 <span class="prompt-label"
                   >圖層說明（每行一個圖層；寫它是什麼、排版要注意什麼）</span
@@ -5228,7 +5268,7 @@
               </div>
               <div class="picker-title-row" style="margin-top: 8px">
                 <span class="prompt-label"
-                  >設計原則（每行一條，原樣放進
+                  >排版說明（每行一條，原樣放進
                   Prompt；這個案子要怎麼排寫在這裡，不會記到下次。上傳 Demo圖
                   會換成「參考 Demo圖＋每個圖層一行」。只用在「AI
                   自行規劃」寫法）</span
@@ -5238,7 +5278,7 @@
                     type="button"
                     id="btn-ai-size-rules"
                     class="small-btn"
-                    title="讀取目前 PSD，請 AI 針對這份素材和新尺寸寫設計原則，確認後帶入下面"
+                    title="讀取目前 PSD，請 AI 針對這份素材和新尺寸寫排版說明，確認後帶入下面"
                   >
                     AI產prompt
                   </button>
@@ -5246,7 +5286,7 @@
                     type="button"
                     id="btn-ai-design-rules-reset"
                     class="small-btn"
-                    title="換回預設的通用設計原則"
+                    title="換回預設的通用排版說明"
                   >
                     還原預設
                   </button>
