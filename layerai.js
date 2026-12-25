@@ -604,6 +604,15 @@
     return true;
   }
 
+  // 切換版本：原圖尺寸＝這一版的畫布；切回原圖時新圖尺寸補回 Resize 的框
+  window.onLayerVersionChanged = () => {
+    dstW.value = "";
+    dstH.value = "";
+    if (fillFromTool(false)) {
+      capturePreviews().catch(() => {});
+    }
+  };
+
   layersBox.addEventListener("change", rememberDescriptions);
   $("btn-tool-ai-fill").addEventListener("click", () => fillFromTool(false));
   // 圖層製作載入新圖檔（上傳、或從 Resize 帶 $Product 過來）時自動帶入；新圖尺寸換成 Resize 的 $Product 框

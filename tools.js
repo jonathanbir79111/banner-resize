@@ -47,6 +47,7 @@
     snapshot: null, // { name, store, rotation }
     snapshotCount: 0,
     busy: false,
+    dirty: false, // 目前這一版有還沒存進版本的調整
     nodes: {}, // id → 預覽的 img
     imgCache: {}, // id → { src, node }
     renderedWidth: 0,
@@ -287,7 +288,8 @@
   }
 
   // 跑一段 Photoshop 動作；期間按鈕不能重複按
-  async function task(label, work) {
+  // edits：會改到 PSD（預設），這一版就有還沒存的調整。work(dirty)：dirty＝開始前有沒有還沒存的調整
+  async function task(label, work, { edits = true } = {}) {
     if (view.busy) {
       return;
     }
@@ -299,8 +301,10 @@
       return;
     }
     view.busy = true;
+    const dirty = view.dirty;
+    view.dirty = dirty || edits;
     try {
-      await work();
+      await work(dirty);
     } catch (error) {
       await app.showAlert(`${label}失敗：${describeModalError(error)}`);
       try {
@@ -318,12 +322,14 @@
     $("tool-file-label").textContent =
       text ||
       view.captureNote ||
-      (toolStore.fileName ? `圖檔：${toolStore.fileName}` : "");
+      // 從 Resize 帶過來的圖層：檔名是外掛的複本，不用顯示
+      (toolStore.fileName && !toolStore.kvTarget ? `圖檔：${toolStore.fileName}` : "");
   }
 
   function resetAll() {
     layoutCheck.on = false;
     layoutCheck.base = null;
+    $("tool-version-row").style.display = "none";
     $("tool-check").style.display = "none";
     toolStore.doc = null;
     toolStore.fileName = "";
@@ -588,11 +594,7 @@
           return child ? child.id : groupId;
         },
       );
-      setStatus(
-        `${info.layerName} 要重新製作：目標 ${info.frameW}x${info.frameH}` +
-          `（${info.variantName || info.templateName}），目前 ${info.layerW}x${info.layerH}` +
-          (groupChildIds.size ? `；已列出 ${info.layerName} 群組裡的 ${groupChildIds.size} 個圖層` : ""),
-      );
+      setStatus(""); // 目標尺寸已經寫在「重製圖層」下拉的下面
     } catch (error) {
       await app.showAlert(`帶入 ${info.layerName} 失敗：${describeModalError(error)}`);
     } finally {
@@ -748,6 +750,7 @@
       label.appendChild(check);
       const text = document.createElement("span");
       text.textContent = remakeLabel(name);
+      text.style.color = "#ffffff"; // UXP 的 span 不會繼承 label 的顏色
       text.setAttribute("data-remake-name", name);
       label.appendChild(text);
       box.appendChild(label);
@@ -2134,7 +2137,7 @@
           false,
         );
       }, "工具：讀取文字");
-    });
+    }, { edits: false });
     if (!texts.length) {
       const info = view.info[id];
       await app.showAlert(`${info ? info.name : "這個圖層"} 沒有文字可以編輯`);
@@ -2633,6 +2636,7 @@
     layoutCheck.base = buildLayoutJson();
     layoutCheck.on = false;
     renderLayoutCheck();
+    resetVersions();
   }
 
   function renderLayoutCheck() {
@@ -2703,7 +2707,8 @@
 
   // ----- 儲存／還原預設值：用 Photoshop 的快照 -----
 
-  async function saveSnapshot() {
+  // 記住目前整份 PSD 的狀態（畫布、圖層、調黑），回傳給 restoreSnapshot 用的記錄
+  async function makeSnapshot() {
     view.snapshotCount += 1;
     const name = `${SNAPSHOT_PREFIX}${view.snapshotCount}`;
     await runModal(async () => {
@@ -2721,50 +2726,219 @@
         ],
         { synchronousExecution: true },
       );
-    }, "工具：儲存預設值");
-    view.snapshot = {
+    }, "工具：記住目前狀態");
+    return {
       name,
       blackout: new Map(toolStore.blackout),
       blackoutAll: toolStore.blackoutAll,
       blocks: new Map(toolStore.blocks),
       rotation: { ...view.rotation },
+      images: { ...view.images }, // 預覽圖一起記，切回來不用重新擷取
     };
   }
 
-  $("btn-tool-save-defaults").addEventListener("click", () =>
-    task("儲存預設值", async () => {
-      await saveSnapshot();
-      await showToast("已儲存預設值");
-    }),
+  async function restoreSnapshot(snap) {
+    await runModal(async () => {
+      app.activeDocument = toolStore.doc;
+      await action.batchPlay(
+        [
+          {
+            _obj: "select",
+            _target: [{ _ref: "snapshotClass", _name: snap.name }],
+            _options: { dialogOptions: "dontDisplay" },
+          },
+        ],
+        { synchronousExecution: true },
+      );
+    }, "工具：還原狀態");
+    toolStore.blackout = new Map(snap.blackout);
+    toolStore.blackoutAll = snap.blackoutAll;
+    toolStore.blocks = new Map(snap.blocks);
+    view.rotation = { ...snap.rotation };
+    view.images = { ...snap.images };
+    view.imgCache = {};
+    refreshLayers();
+    const missing = view.layers.some((layer) => {
+      const b = view.info[layer.id].bounds;
+      return b && b.right - b.left >= 1 && b.bottom - b.top >= 1 && !view.images[layer.id];
+    });
+    await reload(missing ? "all" : null);
+  }
+
+  // 用不到的快照從 Photoshop 刪掉
+  async function dropSnapshot(snap) {
+    if (!snap || snap === view.snapshot) {
+      return;
+    }
+    await runModal(async () => {
+      app.activeDocument = toolStore.doc;
+      await action.batchPlay(
+        [
+          {
+            _obj: "delete",
+            _target: [{ _ref: "snapshotClass", _name: snap.name }],
+            _options: { dialogOptions: "dontDisplay" },
+          },
+        ],
+        { synchronousExecution: true },
+      );
+    }, "工具：刪除舊版本").catch(() => {}); // 刪不掉就留著
+  }
+
+  async function saveSnapshot() {
+    view.snapshot = await makeSnapshot();
+  }
+
+  // ----- 版本：每次匯入 AI 結果自動存一版，下拉切換比較 -----
+  // 第 0 版＝剛載入的原圖，不會被改掉。手動調整算在目前這一版，切走之前才存進去（view.dirty＝有還沒存的調整）
+  const versions = { list: [], index: 0, count: 0, quietUntil: 0 }; // list：{ label, snap }
+
+  function versionTime() {
+    const now = new Date();
+    return `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
+  }
+
+  function renderVersions() {
+    $("tool-version-row").style.display = versions.list.length > 1 ? "" : "none"; // 只有原圖時不用選
+    $("btn-tool-version-delete").style.display = versions.index > 0 ? "" : "none";
+    if (versions.list.length > 1) {
+      versions.quietUntil = Date.now() + 400; // 設定下拉時 sp-picker 也會發 change
+      fillPicker($("tool-version-picker"), versions.list.map((version) => version.label));
+      setPickerIndex($("tool-version-picker"), versions.index);
+    }
+  }
+
+  // 剛載入新圖層：只有原圖（用剛存好的預設值）
+  function resetVersions() {
+    versions.list = view.snapshot ? [{ label: "原圖", snap: view.snapshot }] : [];
+    versions.index = 0;
+    versions.count = 0;
+    view.dirty = false;
+    renderVersions();
+  }
+
+  // 目前的狀態存成新的一版並切過去
+  async function addVersion(kind) {
+    const snap = await makeSnapshot();
+    versions.count += 1;
+    versions.list.push({ label: `第 ${versions.count} 版（${kind} ${versionTime()}）`, snap });
+    versions.index = versions.list.length - 1;
+    view.dirty = false;
+    renderVersions();
+  }
+
+  // 離開目前這一版之前，把手動調整存進去；原圖不改，另存一版
+  async function keepEdits(dirty) {
+    const version = versions.list[versions.index];
+    if (!dirty || !version) {
+      return;
+    }
+    if (versions.index === 0) {
+      await addVersion("手動");
+      return;
+    }
+    const old = version.snap;
+    version.snap = await makeSnapshot();
+    view.dirty = false;
+    await dropSnapshot(old);
+  }
+
+  async function showVersion(index) {
+    await restoreSnapshot(versions.list[index].snap);
+    versions.index = index;
+    view.dirty = false;
+    layoutCheck.on = index > 0;
+    layoutCheck.off.clear();
+    renderLayoutCheck();
+    renderVersions();
+    if (typeof window.onLayerVersionChanged === "function") {
+      window.onLayerVersionChanged(); // 原圖尺寸、新圖尺寸跟著這一版
+    }
+  }
+
+  $("tool-version-picker").addEventListener("change", (event) => {
+    const index = readPickerIndex(event);
+    if (Date.now() < versions.quietUntil || index === versions.index || !versions.list[index]) {
+      return;
+    }
+    if (view.busy) {
+      renderVersions(); // 還在處理：下拉回到目前這一版
+      return;
+    }
+    const target = versions.list[index];
+    task(
+      "切換版本",
+      async (dirty) => {
+        await keepEdits(dirty);
+        await showVersion(versions.list.indexOf(target));
+      },
+      { edits: false },
+    );
+  });
+
+  $("btn-tool-version-add").addEventListener("click", () =>
+    task(
+      "儲存成新版本",
+      async (dirty) => {
+        if (dirty && versions.index > 0) {
+          // 調整過的留給新版本，原本那一版維持調整前的樣子
+          view.dirty = false;
+        }
+        await addVersion("手動");
+        await showToast(`已存成${versions.list[versions.index].label}`);
+      },
+      { edits: false },
+    ),
   );
 
+  $("btn-tool-version-delete").addEventListener("click", () =>
+    task(
+      "刪除版本",
+      async () => {
+        if (versions.index === 0) {
+          return;
+        }
+        const [removed] = versions.list.splice(versions.index, 1);
+        await showVersion(versions.index - 1);
+        await dropSnapshot(removed.snap);
+      },
+      { edits: false },
+    ),
+  );
+
+  $("btn-tool-save-defaults").addEventListener("click", () =>
+    task(
+      "儲存預設值",
+      async (dirty) => {
+        await keepEdits(dirty);
+        await saveSnapshot();
+        await showToast("已儲存預設值");
+      },
+      { edits: false },
+    ),
+  );
+
+  // 還原預設值：目前這一版沒存的調整會丟掉，已經存好的版本都還在
   $("btn-tool-reset-defaults").addEventListener("click", () =>
-    task("還原預設值", async () => {
-      const snap = view.snapshot;
-      if (!snap) {
-        await app.showAlert("還沒有預設值");
-        return;
-      }
-      await runModal(async () => {
-        app.activeDocument = toolStore.doc;
-        await action.batchPlay(
-          [
-            {
-              _obj: "select",
-              _target: [{ _ref: "snapshotClass", _name: snap.name }],
-              _options: { dialogOptions: "dontDisplay" },
-            },
-          ],
-          { synchronousExecution: true },
-        );
-      }, "工具：還原預設值");
-      toolStore.blackout = new Map(snap.blackout);
-      toolStore.blackoutAll = snap.blackoutAll;
-      toolStore.blocks = new Map(snap.blocks);
-      view.rotation = { ...snap.rotation };
-      layoutCheck.on = false;
-      await reload("all");
-    }),
+    task(
+      "還原預設值",
+      async () => {
+        const snap = view.snapshot;
+        if (!snap) {
+          await app.showAlert("還沒有預設值");
+          return;
+        }
+        let index = versions.list.findIndex((version) => version.snap === snap);
+        if (index < 0) {
+          versions.list.push({ label: `預設值（${versionTime()}）`, snap });
+          index = versions.list.length - 1;
+        }
+        await showVersion(index);
+        layoutCheck.on = false;
+        renderLayoutCheck();
+      },
+      { edits: false },
+    ),
   );
 
   // ----- 下載 -----
@@ -2828,7 +3002,7 @@
         }
       }, "工具：下載圖檔");
       await showToast(`已下載：${saved.join("、")}`);
-    });
+    }, { edits: false });
   });
 
   // ----- 下載版面.json：每個圖層的位置大小（% ＝ 佔畫布寬／高的百分比，同 Resize 模板的格式） -----
@@ -3341,7 +3515,8 @@
 
   // 套用版面.json：{ width, height, elements }。preset：{ width, height } 直接用這個版面尺寸，不跳「版面尺寸」視窗
   // （AI 重排回傳後自動匯入用）；回傳 true＝有套用
-  async function importLayoutData(data, preset) {
+  // kind：版本名稱上的來源（AI／匯入）
+  async function importLayoutData(data, preset, kind = "匯入") {
     const jsonW = Math.round(Number(data && data.width));
     const jsonH = Math.round(Number(data && data.height));
     const elements = data && data.elements;
@@ -3379,7 +3554,8 @@
     const sx = W / jsonW;
     const sy = H / jsonH;
     closeTextEditor();
-    await task("匯入版面.json", async () => {
+    await task("匯入版面.json", async (dirty) => {
+      await keepEdits(dirty); // 匯入前的樣子留在原本那一版
       refreshLayers();
       const { matched, missing } = matchJsonLayers(elements);
       const failed = [];
@@ -3461,6 +3637,11 @@
       layoutCheck.on = true; // 重新載入時一起檢查
       layoutCheck.off.clear();
       await reload("all");
+      try {
+        await addVersion(kind);
+      } catch (_error) {
+        // 存不了版本不影響匯入結果
+      }
       const lines = [`已套用 ${matched.length} 個圖層，版面 ${W}×${H}`];
       if (missing.length)
         lines.push(`json 有、PSD 找不到：${missing.join("、")}`);
@@ -3484,7 +3665,7 @@
     if (!docOpen()) {
       throw new Error("圖層重製還沒有圖檔：請先上傳 PSD");
     }
-    return importLayoutData(data, preset);
+    return importLayoutData(data, preset, "AI");
   };
   window.getToolLayerAiInfo = () =>
     docOpen()

@@ -1745,13 +1745,19 @@
       <div class="split-col split-col-resize">
         <div class="split-title">Resize面板</div>
         <div class="field" id="main-view-resize">
-          <div id="start-screen" class="start-screen">
+          <!-- 第一次用（還沒選存取資料夾）才會顯示，平常直接進面板（startup.js） -->
+          <div id="start-screen" class="start-screen" style="display: none">
             <span class="picker-title">選擇功能</span>
             <sp-picker id="start-mode-picker" size="m">
               <sp-menu slot="options"></sp-menu>
             </sp-picker>
           </div>
-          <sp-button id="btn-resize-1200x629" variant="cta">開始執行</sp-button>
+          <sp-button
+            id="btn-resize-1200x629"
+            variant="cta"
+            style="display: none"
+            >開始執行</sp-button
+          >
 
           <div id="resize-settings-panel" style="display: none; width: 100%">
             <div class="preview-bar module-folder-bar" style="margin: 0 0 6px">
@@ -2752,9 +2758,6 @@
                 <sp-button data-role="btn-start-generate" variant="cta"
                   >下載圖檔</sp-button
                 >
-                <sp-button data-role="btn-cancel-settings" variant="secondary"
-                  >取消</sp-button
-                >
               </div>
             </div>
 
@@ -3570,9 +3573,6 @@
                 <sp-button data-role="btn-start-generate" variant="cta"
                   >產出套圖</sp-button
                 >
-                <sp-button data-role="btn-cancel-settings" variant="secondary"
-                  >取消</sp-button
-                >
               </div>
             </div>
           </div>
@@ -3971,7 +3971,7 @@
             <div id="tool-remake-pick" style="margin: 6px 0 10px">
               <div style="display: flex; align-items: center; gap: 10px">
                 <span class="prompt-label"
-                  >要重製的圖層（勾選後在下面的選單切換）：</span
+                  >重製圖層（勾選後在下面的選單切換）：</span
                 >
                 <label
                   class="prompt-unit"
@@ -4031,6 +4031,33 @@
               <sp-picker id="tool-layer-picker" size="m" style="width: 100%">
                 <sp-menu slot="options"></sp-menu>
               </sp-picker>
+              <!-- 版本：每次匯入 AI 結果自動存一版（匯入過才顯示） -->
+              <div id="tool-version-row" style="display: none; width: 100%">
+                <div class="picker-title-row">
+                  <span class="picker-title">版本</span>
+                  <div class="title-buttons">
+                    <button
+                      type="button"
+                      class="small-btn"
+                      id="btn-tool-version-add"
+                      title="把目前的樣子另存一版，原本那一版維持調整前的樣子"
+                    >
+                      儲存成新版本
+                    </button>
+                    <button
+                      type="button"
+                      class="small-btn"
+                      id="btn-tool-version-delete"
+                      title="刪除目前選的這一版"
+                    >
+                      刪除版本
+                    </button>
+                  </div>
+                </div>
+                <sp-picker id="tool-version-picker" size="m" style="width: 100%">
+                  <sp-menu slot="options"></sp-menu>
+                </sp-picker>
+              </div>
 
               <div class="preview-viewport">
                 <div class="preview-stage" id="tool-stage"></div>
@@ -4162,7 +4189,11 @@
                   title="在每個圖層外圍畫黑框、左上角標名稱（只在預覽）"
                 >
                   <input type="checkbox" id="tool-outline-check" />
-                  <span class="outline-check-text">邊界線</span>
+                  <span
+                    class="outline-check-text"
+                    style="color: #ffffff; font-size: 11px; margin-left: 3px"
+                    >邊界線</span
+                  >
                 </label>
                 <label class="grid-check-label" title="顯示格線">
                   <input type="checkbox" id="tool-grid-check" />
@@ -5466,5 +5497,6 @@
     <script src="claude.js"></script>
     <script src="layerai.js"></script>
     <script src="renametool.js"></script>
+    <script src="startup.js"></script>
   </body>
 </html>

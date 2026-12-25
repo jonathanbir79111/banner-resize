@@ -2596,10 +2596,21 @@ function resizeViewHidden() {
   return resizePreviewPaused || Boolean(view && view.style.display === "none");
 }
 
-async function ensureModuleStore() {
+// 同時有好幾個地方要用（一開啟就載入、AI工具匯入…）：共用同一次載入
+let moduleStoreLoading = null;
+function ensureModuleStore() {
   if (moduleStore.ready) {
-    return;
+    return Promise.resolve();
   }
+  if (!moduleStoreLoading) {
+    moduleStoreLoading = loadInitialModuleStore().finally(() => {
+      moduleStoreLoading = null;
+    });
+  }
+  return moduleStoreLoading;
+}
+
+async function loadInitialModuleStore() {
   await loadStoredMaterials(); // 上次收起來的素材，選到尺寸前要先準備好
   let folder = await restoreModuleFolder();
   if (!folder) {
@@ -4426,7 +4437,9 @@ async function exportLayerPreviewPng(master, layer, file, name, prepare) {
     const rawWidth = b.right - b.left;
     const rawHeight = b.bottom - b.top;
     if (!(rawWidth >= 1 && rawHeight >= 1)) {
-      throw new Error(`${name} 讀不到圖層範圍，無法產生預覽`);
+      const error = new Error(`${name} 讀不到圖層範圍，無法產生預覽`);
+      error.emptyLayer = true; // 沒有內容的圖層
+      throw error;
     }
     const width = Math.round(rawWidth);
     const height = Math.round(rawHeight);
@@ -4539,7 +4552,11 @@ async function buildPreviewCache(
         };
       } catch (error) {
         firstError = firstError || error;
-        failed.push(`${name}：${error.message || error}`);
+        // 空圖層（例如留著沒用的 $KV）本來就沒有圖，不算失敗：
+        // 算失敗的話每次都會重抓一次，複本也會一直等「擷取完整」而不關
+        if (!error || !error.emptyLayer) {
+          failed.push(`${name}：${error.message || error}`);
+        }
       }
     }
     // 某一層匯出失敗時暫存文件可能沒關掉，擷取完再全部關一次
@@ -4811,7 +4828,8 @@ const newRealMaterial = () => ({
   opening: null,
   parkFailed: false,
   discarded: false,
-  cache: null, // 擷取好的預覽
+  cache: null, // 擷取好的預覽（有圖層沒擷取到就不記，下次重抓）
+  captured: false, // 這次的內容已經擷取過，可以收起來了
   sizes: {}, // 收起來時記的圖層大小：名稱 → { w, h }
   layerNames: {}, // 收起來時記的調黑圖層：id → 名稱
   fileName: "",
@@ -4944,6 +4962,7 @@ async function withRealMaterial(template, task) {
 function markMaterialChanged(material) {
   material.dirty = true;
   material.cache = null;
+  material.captured = false;
   material.parkFailed = false;
 }
 
@@ -5065,7 +5084,7 @@ async function parkRealMaterials() {
       material.holds > 0 ||
       material.parkFailed ||
       !isDocumentOpen(material.doc) ||
-      (material === current && !material.cache)
+      (material === current && !material.captured)
     ) {
       continue;
     }
@@ -9559,6 +9578,7 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
     if (material) {
       if (force) {
         material.cache = null;
+        material.captured = false;
       }
       if (material.cache) {
         await showMaterialPreview(material, material.cache, false); // 複本收起來了也有記住的預覽
@@ -9644,6 +9664,7 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
           if (!(cache.failed && cache.failed.length)) {
             material.cache = cache;
           }
+          material.captured = true;
           await showMaterialPreview(material, cache, force);
         }
         return;
@@ -12499,10 +12520,6 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
       renderExportList();
     });
   }
-
-  el("btn-cancel-settings").addEventListener("click", () => {
-    closeResizeSettingsPanel();
-  });
 
   // Resize 面板沒在畫面上（切到 Prompt模板／工具分頁）時不重排：那邊的版面變動（例如產生 prompt 後出現捲軸）
   // 也會觸發 resize，重排時會在背景重開已經關掉的樣板複本。切回 Resize 面板時再重排一次
@@ -15683,15 +15700,35 @@ async function openResizeSettingsPanel() {
   selectTab(activeTab);
 }
 
-function closeResizeSettingsPanel() {
-  document.getElementById("resize-settings-panel").style.display = "none";
-  document.getElementById("btn-resize-1200x629").style.display = "";
-  document.getElementById("start-screen").style.display = "";
+document.getElementById("btn-resize-1200x629").addEventListener("click", () => {
+  openWorkspaceOnce();
+});
+
+let workspaceOpening = null;
+function openWorkspaceOnce() {
+  if (!workspaceOpening) {
+    workspaceOpening = openResizeSettingsPanel().finally(() => {
+      workspaceOpening = null;
+    });
+  }
+  return workspaceOpening;
 }
 
-document.getElementById("btn-resize-1200x629").addEventListener("click", () => {
-  openResizeSettingsPanel();
-});
+// 外掛一開啟就直接進 Resize 面板（startup.js 在所有程式載入後呼叫）。
+// 還沒選過存取資料夾（第一次用），或開啟失敗：顯示「開始執行」，由使用者按了才跳選資料夾的視窗
+window.startResizePanel = async () => {
+  try {
+    if (moduleStore.ready || (await restoreModuleFolder())) {
+      activeTab = "resize"; // 固定從 Resize 開始，要套圖再點上方分頁
+      await openWorkspaceOnce();
+      return;
+    }
+  } catch (_error) {
+    // 改顯示「開始執行」
+  }
+  document.getElementById("btn-resize-1200x629").style.display = "";
+  document.getElementById("start-screen").style.display = "";
+};
 
 // 給 claude.js（AI工具）：匯入前確定 Resize 工作區已經開好——
 // 還在啟動畫面就等同按「開始執行」（會先載入 module.json），停在「套圖」分頁就切回 Resize
@@ -15699,7 +15736,7 @@ window.openResizeWorkspace = async () => {
   const panel = document.getElementById("resize-settings-panel");
   if (!panel || panel.style.display !== "block") {
     activeTab = "resize";
-    await openResizeSettingsPanel();
+    await openWorkspaceOnce();
   } else if (activeTab !== "resize") {
     selectTab("resize");
   }
