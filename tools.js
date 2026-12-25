@@ -56,6 +56,9 @@
     selection: null,
   };
 
+  // base：剛載入時的版面；off：使用者取消勾選的問題
+  const layoutCheck = { on: false, base: null, issues: [], off: new Set() };
+
   // ----- 選工具 -----
 
   // 選單順序：0＝AI工具（claude.js）、1＝圖層製作、2＝將KV轉換Product（renametool.js）
@@ -280,6 +283,7 @@
     render();
     syncButtons();
     showFields();
+    renderLayoutCheck();
   }
 
   // 跑一段 Photoshop 動作；期間按鈕不能重複按
@@ -318,6 +322,9 @@
   }
 
   function resetAll() {
+    layoutCheck.on = false;
+    layoutCheck.base = null;
+    $("tool-check").style.display = "none";
     toolStore.doc = null;
     toolStore.fileName = "";
     toolStore.blackout = new Map();
@@ -428,6 +435,7 @@
     setStatus("");
     await saveSnapshot();
     // 通知 AI 重排區塊（layerai.js）帶入原圖尺寸、新圖尺寸、圖層
+    rememberBaseLayout();
     if (typeof window.onLayerToolLoaded === "function") {
       try {
         window.onLayerToolLoaded();
@@ -925,6 +933,7 @@
       await reload("all");
       setStatus("");
       await saveSnapshot();
+      rememberBaseLayout();
       if (typeof window.onLayerToolLoaded === "function") {
         try {
           window.onLayerToolLoaded();
@@ -2552,6 +2561,82 @@
     }),
   );
 
+  // ----- 匯入版面後的自動檢查（規則在 layoutcheck.js） -----
+  // 匯入後開始檢查，之後每次移動圖層都重算；按「忽略」或換圖層就關掉
+
+  // 剛載入的版面＝檢查的標準
+  function rememberBaseLayout() {
+    layoutCheck.base = buildLayoutJson();
+    layoutCheck.on = false;
+    renderLayoutCheck();
+  }
+
+  function renderLayoutCheck() {
+    const box = $("tool-check");
+    // 背景／插圖：本來就會超出畫布、互相重疊，不檢查
+    const active = layoutCheck.on && layoutCheck.base && docOpen() && !$("tool-ai-overlap").checked;
+    box.style.display = active ? "" : "none";
+    if (!active) {
+      return;
+    }
+    const stretchy = typeof window.isToolStretchLayer === "function" ? window.isToolStretchLayer : () => false;
+    layoutCheck.issues = window.layoutCheck.find(
+      layoutCheck.base,
+      buildLayoutJson(),
+      (name) => stretchy(name.replace(/ #\d+$/, "")),
+    );
+    const { issues } = layoutCheck;
+    $("tool-check-title").textContent = issues.length
+      ? `⚠️ 版面檢查：發現 ${issues.length} 個問題`
+      : "✅ 版面檢查：沒有發現問題";
+    const list = $("tool-check-list");
+    list.innerHTML = "";
+    issues.forEach((issue) => {
+      const row = document.createElement("label");
+      row.className = "tool-check-row";
+      if (issue.apply) {
+        const check = document.createElement("input");
+        check.type = "checkbox";
+        check.checked = !layoutCheck.off.has(issue.id);
+        check.addEventListener("change", () => {
+          layoutCheck.off[check.checked ? "delete" : "add"](issue.id);
+        });
+        row.appendChild(check);
+      }
+      row.appendChild(document.createTextNode(issue.apply ? ` ${issue.text}` : `・${issue.text}（請自己調整）`));
+      list.appendChild(row);
+    });
+    $("btn-tool-check-fix").style.display = issues.some((issue) => issue.apply) ? "" : "none";
+  }
+
+  $("btn-tool-check-ignore").addEventListener("click", () => {
+    layoutCheck.on = false;
+    renderLayoutCheck();
+  });
+
+  $("btn-tool-check-fix").addEventListener("click", () =>
+    task("自動對齊", async () => {
+      const now = buildLayoutJson();
+      const changed = window.layoutCheck.fix(
+        now,
+        layoutCheck.issues.filter((issue) => !layoutCheck.off.has(issue.id)),
+      );
+      const targets = matchJsonLayers(now.elements).matched.filter(
+        ({ key, layer }) => changed.has(key) && !layer.isBackgroundLayer,
+      );
+      if (!targets.length) {
+        return;
+      }
+      await runModal(async () => {
+        for (const { key, layer } of targets) {
+          await setLayerBounds(layer, changed.get(key));
+        }
+      }, "工具：自動對齊");
+      await reload(targets.map(({ layer }) => layer.id));
+      await showToast(`已調整 ${targets.length} 個圖層`);
+    }),
+  );
+
   // ----- 儲存／還原預設值：用 Photoshop 的快照 -----
 
   async function saveSnapshot() {
@@ -2613,6 +2698,7 @@
       toolStore.blackoutAll = snap.blackoutAll;
       toolStore.blocks = new Map(snap.blocks);
       view.rotation = { ...snap.rotation };
+      layoutCheck.on = false;
       await reload("all");
     }),
   );
@@ -2919,6 +3005,29 @@
     ];
   }
 
+  // 以圖層中心縮放，同時移動 dx、dy（一次做完，不會因為分兩次重算變模糊）
+  async function transformPiece(layer, scaleX, scaleY, dx, dy) {
+    await prepareLayerForTransform(layer);
+    const px = (value) => ({ _unit: "pixelsUnit", _value: value });
+    const done = await playSync([
+      {
+        _obj: "transform",
+        _target: [{ _ref: "layer", _id: layer.id }],
+        freeTransformCenterState: {
+          _enum: "quadCenterState",
+          _value: "QCSAverage",
+        },
+        offset: { _obj: "offset", horizontal: px(dx), vertical: px(dy) },
+        width: { _unit: "percentUnit", _value: scaleX * 100 },
+        height: { _unit: "percentUnit", _value: scaleY * 100 },
+        linked: false,
+      },
+    ]);
+    if (batchPlayFailed(done)) {
+      throw new Error(`${layer.name} 九宮格縮放失敗`);
+    }
+  }
+
   // 九宮格拉伸（在 modal 裡呼叫）：四角原尺寸；上下邊只拉寬、左右邊只拉高；
   // 上下邊中間一段（例如「即日起 - 10/31」）也維持原寬度，不會被拉扁
   async function nineSliceLayer(layer, target) {
@@ -3031,11 +3140,18 @@
         }
         const scaleX = (dx1 - dx0) / (sx1 - sx0);
         const scaleY = (dy1 - dy0) / (sy1 - sy0);
-        if (Math.abs(scaleX - 1) > 0.001 || Math.abs(scaleY - 1) > 0.001) {
-          await scaleLayerXY(piece, scaleX, scaleY);
-        }
+        // 位置用縮放前的範圍算，不能縮完再量：壓窄時角落那兩個 1% 的點會消失，
+        // 範圍只剩邊框那一條，下邊框就會被當成在這一塊的頂端、整段往上跑
         const nb = readLayerBounds(piece);
-        await translateLayer(piece, tl + dx0 - nb.left, tt + dy0 - nb.top);
+        const cx = (nb.left + nb.right) / 2;
+        const cy = (nb.top + nb.bottom) / 2;
+        await transformPiece(
+          piece,
+          scaleX,
+          scaleY,
+          tl + dx0 - cx + (cx - L) * scaleX,
+          tt + dy0 - cy + (cy - T) * scaleY,
+        );
         pieces.push(piece.id);
       }
     }
@@ -3278,6 +3394,8 @@
         }
       }, "工具：匯入版面.json");
       view.imgCache = {};
+      layoutCheck.on = true; // 重新載入時一起檢查
+      layoutCheck.off.clear();
       await reload("all");
       const lines = [`已套用 ${matched.length} 個圖層，版面 ${W}×${H}`];
       if (missing.length)

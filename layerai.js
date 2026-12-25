@@ -516,6 +516,7 @@
   }
 
   const isStretchLayer = (name) => stretchSet.has(String(name).toLowerCase());
+  window.isToolStretchLayer = isStretchLayer; // 版面檢查用：勾成可變形的不檢查
   const isBgTarget = (info) => {
     const name = (info && ((info.kvTarget && info.kvTarget.layerName) || info.expandName)) || "";
     return /^\$?bg$/i.test(String(name).trim());

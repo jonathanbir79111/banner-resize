@@ -281,6 +281,28 @@
         border-top-width: 1px;
       }
 
+      .tool-check {
+        width: 100%;
+        box-sizing: border-box;
+        margin: 8px 0;
+        padding: 8px 10px;
+        border: 1px solid #6a6a6a;
+        background: #3a3a3a;
+        font-size: 12px;
+        color: #ffffff;
+      }
+
+      .tool-check-title {
+        margin-bottom: 4px;
+        font-weight: bold;
+      }
+
+      .tool-check-row {
+        display: block;
+        margin: 4px 0;
+        color: #ffffff;
+      }
+
       .preview-tools-row {
         display: flex;
         flex-direction: row;
@@ -4116,6 +4138,24 @@
                   </div>
                 </div>
               </dialog>
+              <!-- 匯入版面後的自動檢查（tools.js、layoutcheck.js） -->
+              <div id="tool-check" class="tool-check" style="display: none">
+                <div id="tool-check-title" class="tool-check-title"></div>
+                <div id="tool-check-list"></div>
+                <div class="title-buttons">
+                  <button
+                    type="button"
+                    class="small-btn"
+                    id="btn-tool-check-fix"
+                    title="只調整有勾的項目"
+                  >
+                    自動對齊
+                  </button>
+                  <button type="button" class="small-btn" id="btn-tool-check-ignore">
+                    忽略
+                  </button>
+                </div>
+              </div>
               <div class="preview-tools-row">
                 <label
                   class="grid-check-label outline-check-label"
@@ -5421,6 +5461,7 @@
     <script src="prompttemplates.js"></script>
     <script src="prompt.js"></script>
     <script src="excelsizes.js"></script>
+    <script src="layoutcheck.js"></script>
     <script src="tools.js"></script>
     <script src="claude.js"></script>
     <script src="layerai.js"></script>
