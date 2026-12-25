@@ -3024,6 +3024,17 @@ async function applyResizeVariantLayout(
       // 樣板沒有設定的圖層（例如真實素材多了 $URL）：預覽看不到，產出也隱藏，不會原尺寸蓋在畫面上
       spec = { hidden: true };
     }
+    // 「上傳圖層psd」換上、超出原 PSD 畫布的圖層：只拿原畫布那塊排版，超出的部分用遮色片藏起來
+    const overflow = options.overflowOf ? options.overflowOf(name) : null;
+    if (overflow && !spec.hidden) {
+      const frame = { left: 0, top: 0, right: canvasW, bottom: canvasH };
+      await layoutInFrame(layers[name], frame, spec, name, overflow);
+      if (!isCovered(name, spec)) {
+        const visible = visibleBoxOf(boundsBox(layers[name]), overflow);
+        await addRectMask(layers[name], visible);
+      }
+      continue;
+    }
     await layoutSmartByPercents(layers[name], canvasW, canvasH, spec, name);
   }
 }
@@ -3873,7 +3884,13 @@ function findLayerWhere(container, test) {
 // 單一圖層在 PSD 版面上的位置大小（%），算法同 measureLayerFrames／originalVariantFor
 // $BG 只算畫布（或工作區域）內看得到的部分：背景常有超出畫布的天空、沙灘、裝飾，
 // 預覽擷取和產出也只取畫布內，量位置要一致，不然框會比畫布大、背景被放大只剩中間一塊
-function clipBackgroundBounds(name, b, frame) {
+function clipBackgroundBounds(name, b, frame, doc) {
+  // 「上傳圖層psd」換上的圖層：只算原 PSD 畫布那塊（見 realMaterial.overflows）
+  const overflow = b ? uploadedOverflow(doc, name) : null;
+  if (overflow) {
+    const visible = visibleBoxOf(boundsToBox(b), overflow);
+    b = { left: visible.left, top: visible.top, right: visible.right, bottom: visible.bottom };
+  }
   if (!sameLayerName(name, "$BG") || !b || !frame) {
     return b;
   }
@@ -3899,7 +3916,7 @@ function layerFrameIn(doc, layer, name) {
       : readLayerBounds(container);
   const width = Math.max(frame.right - frame.left, 1);
   const height = Math.max(frame.bottom - frame.top, 1);
-  const b = clipBackgroundBounds(name, readLayerBounds(layer), frame);
+  const b = clipBackgroundBounds(name, readLayerBounds(layer), frame, doc);
   const spec = {
     leftPercent: roundTo(((b.left - frame.left) / width) * 100, 2),
     topPercent: roundTo(((b.top - frame.top) / height) * 100, 2),
@@ -4020,7 +4037,8 @@ async function buildResizeVariantDocument(
     app.activeDocument = newDoc;
   }
   await applyResizeVariantLayout(newDoc, variant, canvasW, canvasH, {
-    bgOverflow: canvasOverflowOf(master, sourceLayers.$BG),
+    bgOverflow: uploadedOverflow(master, "$BG") || canvasOverflowOf(master, sourceLayers.$BG),
+    overflowOf: (layerName) => uploadedOverflow(master, layerName),
   });
   await rasterizeBlackedOutLayers(newDoc, master);
   return newDoc;
@@ -4381,6 +4399,12 @@ async function exportLayerPreviewPng(master, layer, file, name, prepare) {
     if (!(b.right - b.left >= 1 && b.bottom - b.top >= 1)) {
       // DOM 讀不到時改用 batchPlay 直接向 Photoshop 查詢
       b = (await readLayerBoundsByIds(temp.id, copy.id)) || b;
+    }
+    // 「上傳圖層psd」換上的圖層：只取原 PSD 畫布那塊（超出的雲、草等不算），跟量位置、產出一致
+    const uploaded = uploadedOverflow(master, name);
+    if (uploaded) {
+      const visible = visibleBoxOf(boundsToBox(b), uploaded);
+      b = { left: visible.left, top: visible.top, right: visible.right, bottom: visible.bottom };
     }
     if (name === "$BG") {
       // 背景只取畫布內看得到的部分（畫布外的描邊等不算），跟產出一致
@@ -4779,8 +4803,26 @@ const realMaterial = {
   // 用「上傳圖層psd」換過的圖層（layerNameKey）：一律顯示真實素材，不做比例檢查
   // （比例不符時用假圖的判斷是每次依目前 layout 重算，見 withAliasImages）
   accepted: new Set(),
+  // 用「上傳圖層psd」換上的圖層，超出原 PSD 畫布的比例（layerNameKey → { left, top, right, bottom }，佔圖層寬高幾成）。
+  // 例：重做好的 $BG 是 1200x628，但雲、島、草超出畫布 → 群組範圍 1571x655。
+  // 預覽、量位置、產出都只取原畫布那塊，不然整個背景會被縮小、露出空白。比例不受縮放、移動影響
+  overflows: new Map(),
 };
 const realMaterialListeners = new Set();
+
+// 這份文件（真實素材）裡用「上傳圖層psd」換上的圖層，超出原 PSD 畫布的比例；沒有回傳 null
+function uploadedOverflow(doc, name) {
+  const real = activeRealMaterial();
+  if (!real || !doc || doc.id !== real.id) {
+    return null;
+  }
+  return realMaterial.overflows.get(layerNameKey(name)) || null;
+}
+
+// { left, top, right, bottom } 加上寬高 → visibleBoxOf 用的格式
+function boundsToBox(b) {
+  return { ...b, width: b.right - b.left, height: b.bottom - b.top };
+}
 
 // 已上傳且還開著才算數（使用者關掉那份 PSD 就回到用假圖）
 function activeRealMaterial() {
@@ -5171,6 +5213,7 @@ async function askMissingLayerFiles(missing, options = {}) {
 // keepGroup：保留圖層，不包成智慧型物件——檔案裡只有一個群組就直接複製那個群組；
 // 有好幾個圖層（例如圖層重製下載的 Tablet、Title1…Border）就先包成一個群組再複製
 async function placeFileAsLayer(doc, file, keepGroup = false) {
+  placeFileAsLayer.lastOverflow = null;
   const before = allLayerIdsIn(doc);
   const findNew = () =>
     findLayerWhere(doc, (item) => !before.has(item.id)) ||
@@ -5232,6 +5275,8 @@ async function placeFileAsLayer(doc, file, keepGroup = false) {
     const packed = asGroup
       ? groupLayer
       : (src.activeLayers && src.activeLayers[0]) || listLayers(src)[0];
+    // 圖層超出這份 PSD 畫布的比例（例如背景的雲、草超出畫布）：放進去後只拿畫布那塊當大小和位置
+    placeFileAsLayer.lastOverflow = canvasOverflowOf(src, packed);
     const copied = await packed.duplicate(doc);
     if (copied && copied.id && !before.has(copied.id)) {
       layer = copied;
@@ -5320,6 +5365,7 @@ async function deleteLayerDeep(doc, layer) {
 async function placeMissingLayers(doc, files, missing, replace = false) {
   const placed = [];
   const failed = [];
+  const overflows = {}; // 圖層名稱 → 超出原 PSD 畫布的比例（沒有超出就沒有這個 key）
   await runModal(async () => {
     app.activeDocument = doc;
     for (const name of Object.keys(files)) {
@@ -5343,6 +5389,10 @@ async function placeMissingLayers(doc, files, missing, replace = false) {
         const container = getMcdSourceContainer(doc, [], dollarLayerNames(doc));
         // 「上傳圖層psd」換圖（或舊的是群組）：PSD 裡的圖層保留成群組，之後「AI圖層重製」才看得到子圖層
         const layer = await placeFileAsLayer(doc, files[name], replace || wasGroup);
+        const overflow = placeFileAsLayer.lastOverflow;
+        if (overflow) {
+          overflows[name] = overflow;
+        }
         layer.name = name;
         if (anchor && typeof layer.move === "function") {
           try {
@@ -5356,7 +5406,7 @@ async function placeMissingLayers(doc, files, missing, replace = false) {
         }
         const info = missing[name] || {};
         if (info.width > 0) {
-          const box = boundsBox(layer);
+          const box = visibleBoxOf(boundsBox(layer), overflow);
           const scale =
             info.height > 0
               ? Math.min(info.width / box.width, info.height / box.height)
@@ -5375,11 +5425,11 @@ async function placeMissingLayers(doc, files, missing, replace = false) {
                 bottom: unitNumber(doc.height),
               }
             : readLayerBounds(container);
-        const fitted = boundsBox(layer);
+        const fitted = visibleBoxOf(boundsBox(layer), overflow);
         await translateLayer(
           layer,
-          (frame.left + frame.right) / 2 - fitted.centerX,
-          (frame.top + frame.bottom) / 2 - fitted.centerY,
+          (frame.left + frame.right) / 2 - (fitted.left + fitted.right) / 2,
+          (frame.top + frame.bottom) / 2 - (fitted.top + fitted.bottom) / 2,
         );
         placed.push(name);
       } catch (error) {
@@ -5387,7 +5437,7 @@ async function placeMissingLayers(doc, files, missing, replace = false) {
       }
     }
   }, "放入缺少的圖層");
-  return { placed, failed };
+  return { placed, failed, overflows };
 }
 
 // 真實素材一律用複本：開啟（已開著就直接用）→ 複製成一份新文件 → 原檔是外掛開的就關掉（不存檔）。
@@ -5534,12 +5584,20 @@ async function uploadRealLayer(name, template) {
     if (realMaterial.blocks.has(String(name).toLowerCase())) {
       await unblockLayer(doc, name); // 圖層調黑中：先換回原圖層，換圖時一起取代
     }
-    const { placed, failed } = await placeMissingLayers(
+    const { placed, failed, overflows } = await placeMissingLayers(
       doc,
       files,
       { [name]: info },
       true,
     );
+    if (placed.length) {
+      // 新圖層超出原 PSD 畫布：記下比例，預覽、量位置、產出都只取原畫布那塊
+      if (overflows[name]) {
+        realMaterial.overflows.set(layerNameKey(name), overflows[name]);
+      } else {
+        realMaterial.overflows.delete(layerNameKey(name));
+      }
+    }
     if (realMaterial.blackoutAll) {
       await applyBlackout(doc); // psd調黑中換上的新圖層也蓋黑
     }
@@ -5569,6 +5627,7 @@ function clearRealMaterial() {
   realMaterial.blackout = new Map();
   realMaterial.blackoutAll = false;
   realMaterial.blocks = new Map();
+  realMaterial.overflows = new Map();
   notifyRealMaterialChanged(true); // 回到樣板：重新擷取，不沿用可能不完整的舊預覽
 }
 
@@ -13017,7 +13076,7 @@ function measureLayerFrames(
   const height = Math.max(frame.bottom - frame.top, 1);
   const frames = {};
   for (const name of Object.keys(layers)) {
-    const b = clipBackgroundBounds(name, readLayerBounds(layers[name]), frame);
+    const b = clipBackgroundBounds(name, readLayerBounds(layers[name]), frame, master);
     frames[name] = {
       left: ((b.left - frame.left) / width) * 100,
       top: ((b.top - frame.top) / height) * 100,
