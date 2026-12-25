@@ -558,6 +558,7 @@
             canvasH: info.canvasH,
             templateName: info.templateName,
             variantName: info.variantName,
+            sourceName: info.sourceName,
           };
           // 下載檔名＝尺寸模板_layout_重製圖層（例：1200x628_AI_1223-1656_1200x628_1_$BG）；檔名不能用的字元換成 -
           const nameParts = [info.templateName, info.variantName, info.layerName]

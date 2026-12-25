@@ -5425,6 +5425,8 @@ function remakeInfoFor(doc, template, variant, name) {
     canvasH: canvas.height,
     templateName: template.name || "",
     variantName: variant.outputDocument || "",
+    // 原本的 KV 檔名（複本的名稱帶有尺寸，不同尺寸會不一樣）：記住圖層說明用
+    sourceName: ((materialOfDoc(doc) || {}).fileName || String(doc.name)).replace(/（複本）$/, ""),
   };
 }
 

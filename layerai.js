@@ -559,6 +559,52 @@
     return info;
   }
 
+  // ----- 記住圖層說明：同一份 KV、同一個 $ 圖層、子圖層名稱都一樣，做別的尺寸時直接帶入 -----
+  const DESC_STORE_KEY = "layerAiDescriptions";
+  const DESC_STORE_MAX = 60; // 最多記幾組，超過就丟掉最久沒用的
+
+  function readDescStore() {
+    try {
+      const list = JSON.parse(shared().readPref(DESC_STORE_KEY, "[]"));
+      return Array.isArray(list) ? list : [];
+    } catch (_error) {
+      return [];
+    }
+  }
+
+  function descKey(info) {
+    const target = info.kvTarget || {};
+    const names = layerNames(info.layout)
+      .map((name) => name.toLowerCase())
+      .sort();
+    return JSON.stringify([target.sourceName || info.fileName || "", target.layerName || info.expandName || "", names]);
+  }
+
+  function rememberDescriptions() {
+    const info = typeof window.getToolLayerAiInfo === "function" ? window.getToolLayerAiInfo() : null;
+    const written = [...descriptions()].filter(([, desc]) => desc);
+    if (!shared() || !info || !written.length) {
+      return;
+    }
+    const key = descKey(info);
+    const others = readDescStore().filter((item) => item.key !== key);
+    shared().writePref(DESC_STORE_KEY, JSON.stringify([{ key, written }, ...others].slice(0, DESC_STORE_MAX)));
+  }
+
+  // 帶入上次的說明；有帶到回傳 true
+  function recallDescriptions(info) {
+    const saved = readDescStore().find((item) => item.key === descKey(info));
+    if (!saved) {
+      return false;
+    }
+    const known = new Map(saved.written);
+    layersBox.value = layerNames(info.layout)
+      .map((name) => `- ${name}：${known.get(name.toLowerCase()) || ""}`)
+      .join("\n");
+    return true;
+  }
+
+  layersBox.addEventListener("change", rememberDescriptions);
   $("btn-tool-ai-fill").addEventListener("click", () => fillFromTool(false));
   // 圖層製作載入新圖檔（上傳、或從 Resize 帶 $Product 過來）時自動帶入；新圖尺寸換成 Resize 的 $Product 框
   // 換成新的圖層＝重新開始：上一個圖層的 prompt、版面規則、Demo圖、可變形勾選、回傳記錄都回到預設
@@ -589,7 +635,11 @@
 
   window.onLayerToolLoaded = () => {
     resetForNewLayer();
-    if (fillFromTool(true)) {
+    const info = fillFromTool(true);
+    if (info) {
+      if (recallDescriptions(info)) {
+        $("tool-ai-layers-status").textContent += "；✅ 已帶入這份 KV 上次的圖層說明（圖裡的文字有改的話，請重新按「圖層配對」）";
+      }
       capturePreviews().catch(() => {});
     }
   };
@@ -807,6 +857,7 @@
   function updatePrompt() {
     promptBox.value = buildPrompt();
     builtPrompt = text(promptBox);
+    rememberDescriptions();
   }
 
   $("btn-tool-ai-build").addEventListener("click", () => {
@@ -1415,6 +1466,7 @@
         .map((name) => `- ${name}：${match.picks.get(name.toLowerCase()) || ""}`)
         .join("\n");
       $("tool-ai-layers-status").textContent = "";
+      rememberDescriptions();
     },
   });
 
@@ -1603,6 +1655,7 @@
       const kept = descriptions();
       const descOf = (name) => kept.get(name.toLowerCase()) || found.get(name.toLowerCase()) || "";
       layersBox.value = context.names.map((name) => `- ${name}：${descOf(name)}`).join("\n");
+      rememberDescriptions(); // 後面的步驟失敗也不用重新配對
       const missed = context.names.filter((name) => !descOf(name));
       if (missed.length) {
         log(`⚠️ AI 沒有寫出說明：${missed.join("、")}（照樣繼續）`);
