@@ -5558,14 +5558,17 @@ window.resizeRemakeApi = {
   }),
 };
 
+// 比例差很多、建議重製的圖層；背景排最後：先做一定要處理的
+function remakeCandidates(doc) {
+  const list = ratioMismatches(materialOfDoc(doc), RATIO_DIALOG);
+  const background = backgroundMismatch(doc);
+  return background ? [...list, background] : list;
+}
+
 // 上傳真實素材的最後一步：比例差 ≥ 2 倍的圖層跳窗（要在擷取預覽之前），再更新預覽；
 // 按「跳轉AI圖層重製」就帶著勾選的圖層到 AI面板 → 圖層重製
 async function finishRealMaterialUpload(doc) {
-  const list = ratioMismatches(materialOfDoc(doc), RATIO_DIALOG);
-  const background = backgroundMismatch(doc);
-  if (background) {
-    list.push(background); // 背景排最後：先做一定要處理的
-  }
+  const list = remakeCandidates(doc);
   const picked = list.length ? await askRemakeLayers(list) : null;
   const remake = Boolean(picked && picked.length);
   if (remake) {
@@ -5637,6 +5640,13 @@ function describeMissingSize(info) {
     : `寬:${info.width}px`;
 }
 
+// 選一個圖檔或 PSD 當圖層（取消回傳 null）
+function pickLayerFile() {
+  return localFileSystem.getFileForOpening({
+    types: ["png", "jpg", "jpeg", "psd", "psb", "webp", "gif", "tif", "tiff"],
+  });
+}
+
 // 跳窗列出缺少的圖層，每個可以選一個檔案（png／jpg／psd…）；按「套用」回傳 { 名稱: 檔案 }，略過回傳 null。
 // 注意：對話框開著時不能執行 Photoshop 指令，所以只在這裡選檔，關掉後才放進文件
 // options：title 視窗標題、text 說明文字、skip／apply 兩個按鈕的字（沒給就用「上傳缺少的圖層」的預設）
@@ -5680,19 +5690,7 @@ async function askMissingLayerFiles(missing, options = {}) {
     fileLabel.textContent = "尚未選擇檔案";
     button.addEventListener("click", async () => {
       try {
-        const file = await localFileSystem.getFileForOpening({
-          types: [
-            "png",
-            "jpg",
-            "jpeg",
-            "psd",
-            "psb",
-            "webp",
-            "gif",
-            "tif",
-            "tiff",
-          ],
-        });
+        const file = await pickLayerFile();
         if (file) {
           chosen[name] = file;
           fileLabel.textContent = `✓ 已選擇：${file.name}`;
@@ -6030,7 +6028,40 @@ async function applyActivePsd() {
   await applyRealMaterial(source.name, template, () => openRealMaterialCopy(null, template, source));
 }
 
-// 「上傳kv.psd」「套用工作區psd」共用：openCopy 開好複本 → 檢查 $ 圖層 → 問缺少的圖層 → 更新預覽
+// 素材健檢跳窗裡選的檔案放進素材複本；empty：原本是空的圖層，用取代的
+async function placeCheckedLayers(doc, material, files, sizes, empty) {
+  const placed = [];
+  const failed = [];
+  for (const replace of [false, true]) {
+    const part = {};
+    Object.keys(files)
+      .filter((name) => empty.includes(name) === replace)
+      .forEach((name) => {
+        part[name] = files[name];
+      });
+    if (!Object.keys(part).length) {
+      continue;
+    }
+    const done = await placeMissingLayers(doc, part, sizes, replace);
+    placed.push(...done.placed);
+    failed.push(...done.failed);
+    Object.keys(done.overflows).forEach((name) => {
+      material.overflows.set(layerNameKey(name), done.overflows[name]);
+    });
+  }
+  if (!placed.length && !failed.length) {
+    return;
+  }
+  material.names = dollarLayerNames(doc);
+  markMaterialChanged(material);
+  if (failed.length) {
+    await app.showAlert(`放入失敗：\n${failed.join("\n")}`);
+  } else {
+    await showToast(`已放入：${placed.join("、")}（只加在真實素材的複本裡，原本的素材檔不會改到）`);
+  }
+}
+
+// 「上傳kv.psd」「套用工作區psd」共用：openCopy 開好複本 → 素材健檢（缺的圖層可以在跳窗裡上傳）→ 比例不符的要不要重製 → 更新預覽
 async function applyRealMaterial(sourceName, template, openCopy) {
   let material = null;
   try {
@@ -6047,42 +6078,29 @@ async function applyRealMaterial(sourceName, template, openCopy) {
     // 全新的一份：調黑、換過的圖層、裁切範圍都不沿用上一份素材的
     material = { ...newRealMaterial(), holds: 1, doc, fileName: `${sourceName}（複本）`, names };
     setRealMaterial(template, material);
-    // 先問缺少的圖層、再重新擷取預覽：對話框開著時 Photoshop 不能擷取，
+    // 先健檢、再重新擷取預覽：對話框開著時 Photoshop 不能擷取，
     // 兩個同時進行會讓擷取卡住（留下 preview-temp、預覽一片空白）
+    document.getElementById("real-material-label").textContent = `素材健檢中…（${sourceName}）`;
+    const variant = currentResizeVariant ? currentResizeVariant() : null;
     const missing = missingRealLayers(names, template);
-    if (!Object.keys(missing).length) {
+    const result = await window.kvCheck.inspect(doc, template, variant);
+    const health = window.kvCheck.healthLines({
+      missing: Object.keys(missing),
+      result,
+      ratios: remakeCandidates(doc),
+      hasFake: Boolean(template.source),
+    });
+    if (health.show) {
+      const withoutEmpty = names.filter((name) => !result.empty.includes(name));
+      const sizes = { ...missingRealLayers(withoutEmpty, template), ...missing };
+      result.empty.forEach((name) => {
+        sizes[name] = sizes[matchLayerName(Object.keys(sizes), name)] || {}; // 素材和模板的大小寫可能不同
+      });
+      const files = await window.kvCheck.show(`素材健檢：${template.name}`, health.lines, sizes);
+      await placeCheckedLayers(doc, material, files, sizes, result.empty);
+    } else {
       // 先顯示提示、關掉後才重新擷取預覽：提示開著時擷取會被打斷（少圖層、留下 preview-temp）
       await showToast(`已套用到 ${template.name}（其他尺寸不受影響）`);
-      await finishRealMaterialUpload(doc);
-      return;
-    }
-    const files = await askMissingLayerFiles(missing);
-    if (!files) {
-      await finishRealMaterialUpload(doc);
-      return; // 略過：照舊，缺的圖層產出時少這一塊
-    }
-    const { placed, failed } = await placeMissingLayers(doc, files, missing);
-    material.names = dollarLayerNames(doc);
-    markMaterialChanged(material);
-    const still = Object.keys(missingRealLayers(material.names, template));
-    const lines = [];
-    if (placed.length) {
-      lines.push(
-        `已放入：${placed.join("、")}（只加在真實素材的複本裡，原本的素材檔不會改到）`,
-      );
-    }
-    if (failed.length) {
-      lines.push(`放入失敗：\n${failed.join("\n")}`);
-    }
-    if (still.length) {
-      lines.push(
-        `仍缺少：${still.join("、")}，預覽先用母版的假色圖代替，產出時會少這一塊`,
-      );
-    }
-    if (failed.length || still.length) {
-      await app.showAlert(lines.join("\n\n"));
-    } else {
-      await showToast(lines.join(""));
     }
     await finishRealMaterialUpload(doc); // 提示關掉後才重新擷取預覽
   } catch (error) {
@@ -7358,7 +7376,7 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
     if (fallback && fallback.images) {
       const fallbackNames = Object.keys(fallback.images);
       wanted.forEach((name) => {
-        if (out.images[name] || name === "$BG") {
+        if (out.images[name]) {
           return;
         }
         const from = matchLayerName(fallbackNames, name);

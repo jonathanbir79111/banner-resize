@@ -120,6 +120,29 @@
         font-size: 12px;
       }
 
+      /* 素材健檢 */
+      #kv-health-list {
+        max-height: 420px;
+        overflow-y: auto;
+        margin-bottom: 12px;
+      }
+      .kv-health-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        margin: 6px 0;
+      }
+      .kv-health-text {
+        flex: 1;
+        min-width: 0;
+        color: #ffffff;
+        font-size: 13px;
+      }
+      .kv-health-note {
+        margin: 0 0 8px 22px;
+        font-size: 12px;
+        color: #aaaaaa;
+      }
       .settings-field-row {
         display: flex;
         flex-direction: row;
@@ -1866,6 +1889,19 @@
                   <sp-button id="btn-missing-layers-apply" variant="cta"
                     >套用</sp-button
                   >
+                </div>
+              </div>
+            </dialog>
+
+            <!-- 素材健檢：上傳 KV 後列出缺圖層、空圖層、缺字型、解析度不足（kvcheck.js） -->
+            <dialog id="kv-health-dialog">
+              <div class="dialog-body" style="min-width: 420px; max-width: 560px">
+                <div id="kv-health-list"></div>
+                <p id="kv-health-hint" class="dialog-text" style="text-align: left; font-size: 12px">
+                  假圖只用在預覽，產出時會少這一塊；有檔案可以按「上傳」補上。
+                </p>
+                <div class="settings-row">
+                  <sp-button id="btn-kv-health-ok" variant="cta">確認</sp-button>
                 </div>
               </div>
             </dialog>
@@ -5681,6 +5717,7 @@
       </div>
     </dialog>
     <script src="index.js"></script>
+    <script src="kvcheck.js"></script>
     <script src="prompttemplates.js"></script>
     <script src="prompt.js"></script>
     <script src="excelsizes.js"></script>
