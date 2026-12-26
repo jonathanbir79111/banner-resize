@@ -382,7 +382,7 @@
         margin-right: 6px;
       }
 
-      /* 「圖層」那欄按鈕多（邊界線、格線、看實際尺寸、同步圖層大小）：比左邊「選擇 Resize 樣板」寬一些 */
+      /* 「圖層」那欄按鈕多（邊界線、格線、看實際尺寸、同步大小）：比左邊「選擇 Resize 樣板」寬一些 */
       .picker-col.layer-col {
         flex: 1.6;
       }
@@ -720,6 +720,42 @@
 
       .picker-title-row .prompt-label + .title-buttons {
         flex: 0 0 auto;
+      }
+
+      /* 原生 button 左右的留白改不掉，按鈕多的那一列用 div 做成一樣的外觀 */
+      .pill-btn {
+        flex: 0 0 auto;
+        height: 20px;
+        padding: 0 9px;
+        line-height: 20px;
+        font-size: 11px;
+        font-weight: bold;
+        white-space: nowrap;
+        text-align: center;
+        color: #ffffff;
+        background: #6e6e6e;
+        border: 1px solid #858585;
+        border-radius: 11px;
+        cursor: pointer;
+      }
+
+      .pill-btn:hover {
+        background: #828282;
+      }
+
+      .pill-btn:active {
+        background: #5a5a5a;
+      }
+
+      /* 按鈕多時換行，不要被擠到看不見 */
+      .picker-title-row.is-wrap {
+        height: auto;
+        min-height: 24px;
+      }
+
+      .picker-title-row.is-wrap .title-buttons {
+        flex-wrap: wrap;
+        justify-content: flex-end;
       }
 
       .picker-title-row .small-btn {
@@ -2286,7 +2322,7 @@
               </div>
               <p class="name-error" data-role="variant-name-error"></p>
 
-              <div class="settings-row">
+              <div class="settings-row" style="align-items: flex-end">
                 <div class="picker-col">
                   <div class="picker-title-row">
                     <span class="picker-title">選擇layout</span>
@@ -2313,9 +2349,13 @@
                   </sp-picker>
                 </div>
                 <div class="picker-col layer-col">
-                  <div class="picker-title-row">
+                  <div class="picker-title-row is-wrap">
                     <span class="picker-title">圖層</span>
                     <div class="title-buttons">
+                      <div class="pill-btn" data-role="btn-sync-layer" title="把目前選的圖層換成 Photoshop 目前開著的 PSD 裡的同名圖層（含還沒存檔的修改），其他圖層不動；你的檔案不會被改到">同步素材</div>
+                      <div class="pill-btn" data-role="btn-sync-sizes">同步大小</div>
+                      <div class="pill-btn" data-role="btn-ai-remake" title="把目前選的圖層（含裡面的子圖層）帶到「AI面板 → 圖層重製」，目標尺寸＝這個 layout 裡它的框">AI重製</div>
+                      <div class="pill-btn" data-role="btn-upload-layer" title="選一個檔案（psd／png／jpg…）放進真實素材，取代目前選的圖層">上傳.psd</div>
                       <button
                         type="button"
                         class="small-btn"
@@ -2324,29 +2364,6 @@
                         title="把目前選的圖層（真實素材）蓋成黑色剪影；再按一次還原"
                       >
                         圖層調黑
-                      </button>
-                      <button
-                        type="button"
-                        class="small-btn"
-                        data-role="btn-ai-remake"
-                        title="把目前選的圖層（含裡面的子圖層）帶到「AI面板 → 圖層重製」，目標尺寸＝這個 layout 裡它的框"
-                      >
-                        AI圖層重製
-                      </button>
-                      <button
-                        type="button"
-                        class="small-btn"
-                        data-role="btn-sync-sizes"
-                      >
-                        同步圖層大小
-                      </button>
-                      <button
-                        type="button"
-                        class="small-btn"
-                        data-role="btn-upload-layer"
-                        title="選一個檔案（psd／png／jpg…）放進真實素材，取代目前選的圖層"
-                      >
-                        上傳圖層psd
                       </button>
                     </div>
                   </div>
@@ -4266,7 +4283,7 @@
             </dialog>
 
             <!-- 要重製的圖層：上傳圖層psd／上傳kv.psd 後列出 $ 圖層 → 勾選 → 下拉選一個帶進來
-             （Resize 的「AI圖層重製」按鈕、比例不符跳窗「跳轉AI圖層重製」會自動勾好） -->
+             （Resize 的「AI重製」按鈕、比例不符跳窗「跳轉AI圖層重製」會自動勾好） -->
             <div id="tool-remake-pick" style="margin: 6px 0 10px">
               <div style="display: flex; align-items: center; gap: 10px">
                 <span class="prompt-label"
@@ -5520,8 +5537,8 @@
               </div>
               <span
                 class="prompt-label"
-                title="例：$Subhead 是 8 個圓圈字組成的群組，方形是兩直排、橫幅想改成一列。勾了，AI 可以給它不同形狀的框；裡面的子圖層之後在 Resize 選這個圖層按「AI圖層重製」重排"
-                >可改比例的圖層（群組裡的子圖層之後用「AI圖層重製」重排；例：$Subhead
+                title="例：$Subhead 是 8 個圓圈字組成的群組，方形是兩直排、橫幅想改成一列。勾了，AI 可以給它不同形狀的框；裡面的子圖層之後在 Resize 選這個圖層按「AI重製」重排"
+                >可改比例的圖層（群組裡的子圖層之後用「AI重製」重排；例：$Subhead
                 兩直排 → 一列）：</span
               >
               <div id="ai-free-ratio-checks" class="ai-layer-checks">

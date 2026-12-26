@@ -5371,7 +5371,8 @@ function renderRealMaterialLabel() {
     : "none";
   const blackout = document.getElementById("btn-blackout-real-material");
   if (blackout) {
-    blackout.style.display = active ? "" : "none";
+    // 「psd調黑」目前用不到，先隱藏；之前就調黑的素材還是要能還原
+    blackout.style.display = active && material.blackoutAll ? "" : "none";
     blackout.textContent = material.blackoutAll ? "psd原色" : "psd調黑";
   }
 }
@@ -6232,13 +6233,18 @@ function isPluginCopy(doc) {
 // 作用中的是外掛的複本時，改用使用者自己開的那一份；有好幾份就請使用者先點要用的
 async function applyActivePsd() {
   const template = await templateForMaterial();
-  if (!template) {
-    return;
+  const source = template ? await pickActivePsd() : null;
+  if (source) {
+    await applyRealMaterial(source.name, template, () => openRealMaterialCopy(null, template, source));
   }
+}
+
+// 目前工作區的 PSD；沒有或分不出是哪一份就提醒，回傳 null
+async function pickActivePsd() {
   const own = Array.from(app.documents || []).filter((doc) => !isPluginCopy(doc));
   if (!own.length) {
     await app.showAlert("Photoshop 目前沒有開著的 PSD，請先開啟 KV，或按「上傳kv.psd」選檔案。");
-    return;
+    return null;
   }
   const active = app.activeDocument;
   const source = own.find((doc) => active && doc.id === active.id) || (own.length === 1 ? own[0] : null);
@@ -6246,9 +6252,86 @@ async function applyActivePsd() {
     await app.showAlert(
       `目前在前面的是外掛的複本。請先在 Photoshop 點一下要套用的 PSD 分頁，再按一次：\n${own.map((doc) => `・${doc.name}`).join("\n")}`,
     );
+    return null;
+  }
+  return source;
+}
+
+// 「同步素材」：只把選的這個圖層換成目前工作區 PSD 裡的同名圖層，其他圖層不動
+async function syncLayerFromPsd(name, template) {
+  if (!name) {
+    await app.showAlert("請先在「圖層」選擇要換的圖層。");
     return;
   }
-  await applyRealMaterial(source.name, template, () => openRealMaterialCopy(null, template, source));
+  if (!template || !hasRealMaterial(template)) {
+    await app.showAlert("這個尺寸還沒套用素材：請先按「套用工作區psd」，之後才能單獨換一個圖層。");
+    return;
+  }
+  const source = await pickActivePsd();
+  if (!source) {
+    return;
+  }
+  const busy = startBusy(`從 ${source.name} 換上 ${name}…`);
+  try {
+    await busy.ready;
+    const layer = findRealLayerFor(source, name);
+    if (!layer) {
+      await app.showAlert(`${source.name} 裡找不到圖層 ${name}`);
+      return;
+    }
+    const file = await saveLayerAsPsd(source, layer, name);
+    await replaceRealLayer(template, name, () => ({ [name]: file }));
+  } catch (error) {
+    await app.showAlert(`換圖層失敗：${describeModalError(error)}`);
+  } finally {
+    busy.done();
+  }
+}
+
+// 把 doc 的一個圖層單獨存成暫存 PSD（畫布跟原本一樣大、圖層在原本的位置），doc 不會改到
+async function saveLayerAsPsd(doc, layer, name) {
+  const folder = await localFileSystem.getTemporaryFolder();
+  const file = await folder.createFile(`sync-${name.replace(/[\\/:*?"<>|$]/g, "") || "layer"}.psd`, { overwrite: true });
+  await runModal(async () => {
+    app.activeDocument = doc;
+    const container = getMcdSourceContainer(doc, [], dollarLayerNames(doc));
+    const frame =
+      container === doc
+        ? { left: 0, top: 0, right: unitNumber(doc.width), bottom: unitNumber(doc.height) }
+        : readLayerBounds(container);
+    const from = readLayerBounds(layer);
+    if (!(from.right - from.left >= 1 && from.bottom - from.top >= 1)) {
+      throw new Error(`${doc.name} 的 ${name} 是空的`);
+    }
+    const temp = await createPreviewTempDocument({ width: frame.right - frame.left, height: frame.bottom - frame.top });
+    try {
+      const blank = new Set(listLayers(temp).map((item) => item.id));
+      app.activeDocument = doc;
+      await doc.duplicateLayers([layer], temp);
+      app.activeDocument = temp;
+      const copy = listLayers(temp).find((item) => !blank.has(item.id));
+      if (!copy) {
+        throw new Error(`${name} 複製失敗（若正在編輯文字，請先按 Enter 或 Esc 結束編輯）`);
+      }
+      copy.visible = true;
+      for (const item of listLayers(temp)) {
+        if (blank.has(item.id)) {
+          await item.delete(); // 新文件自帶的空白圖層
+        }
+      }
+      const now = readLayerBounds(copy);
+      const dx = from.left - frame.left - now.left;
+      const dy = from.top - frame.top - now.top;
+      if (Math.abs(dx) >= 0.5 || Math.abs(dy) >= 0.5) {
+        await translateLayer(copy, dx, dy);
+      }
+      await temp.saveAs.psd(file, { embedColorProfile: true, maximizeCompatibility: true }, true);
+    } finally {
+      await closeDocumentQuietly(temp);
+      app.activeDocument = doc;
+    }
+  }, `複製 ${name}`);
+  return file;
 }
 
 // 素材健檢跳窗裡選的檔案放進素材複本；empty：原本是空的圖層，用取代的
@@ -6357,7 +6440,7 @@ async function uploadRealLayer(name, template) {
     askMissingLayerFiles(
       { [name]: info },
       {
-        title: "上傳圖層psd",
+        title: "上傳圖層",
         text: exists
           ? `選擇檔案後按「確認」，會取代真實素材裡的 ${name}`
           : `選擇檔案後按「確認」，會放進真實素材當成 ${name}`,
@@ -9203,7 +9286,7 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
     el("sync-dialog-text").textContent = skipped.length
       ? `請問要同步全部的圖層大小嗎?（獨立樣板 ${skipped.map(variantLabel).join("、")} 不會同步）`
       : "請問要同步全部的圖層大小嗎?";
-    if (!(await showDialog(el("sync-dialog"), "同步圖層大小"))) {
+    if (!(await showDialog(el("sync-dialog"), "同步大小"))) {
       return;
     }
     commitFields();
@@ -9381,8 +9464,9 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
       return;
     }
     const name = realLayerForSelection();
-    button.style.display = name ? "" : "none";
-    button.textContent = name && isLayerBlackedOut({ name }) ? "圖層原色" : "圖層調黑";
+    // 「圖層調黑」目前用不到，先隱藏；之前就調黑的圖層還是要能還原
+    button.style.display = name && isLayerBlackedOut({ name }) ? "" : "none";
+    button.textContent = "圖層原色";
   }
 
   function renderPreview() {
@@ -10100,7 +10184,7 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
 
   if (!isApply) {
     // AI面板選了圖層 → Resize 也選它；Resize 沒有這個圖層回傳 false。
-    // 只有這個方向會同步：在 Resize 點圖層只是看或調整，要按「AI圖層重製」右邊才會換
+    // 只有這個方向會同步：在 Resize 點圖層只是看或調整，要按「AI重製」右邊才會換
     window.resizeSelectLayer = (name) => {
       const target = editableNames().find((item) => sameLayerName(item, name));
       if (!target) {
@@ -12219,7 +12303,7 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
         window.resizeSelectLayer(name);
       }
       if (status === "missing") {
-        setStatus(`${name} 缺圖層或是空的：按「上傳圖層psd」補上`);
+        setStatus(`${name} 缺圖層或是空的：按「同步素材」或「上傳.psd」補上`);
       }
       if (remake) {
         await window.openLayerRemake({ template, variant, layers: [name], keep: true });
@@ -12405,6 +12489,22 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
       }
       // 跟比例不符跳窗按「跳轉AI圖層重製」一樣：帶著模板、layout、這個圖層到 AI面板 → 圖層重製
       await window.openLayerRemake({ template, variant, layers: [name] });
+    });
+  }
+  // Resize：把選的圖層換成目前工作區 PSD 裡的同名圖層
+  if (el("btn-sync-layer")) {
+    el("btn-sync-layer").addEventListener("click", async () => {
+      const button = el("btn-sync-layer");
+      if (state.drag || button.disabled) {
+        return;
+      }
+      button.disabled = true;
+      try {
+        commitFields();
+        await syncLayerFromPsd(state.elementName, currentTemplate());
+      } finally {
+        button.disabled = false;
+      }
     });
   }
   // Resize：把選的圖層換成上傳的檔案（放進真實素材）
