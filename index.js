@@ -1739,7 +1739,23 @@ function frameRectOf(spec) {
   };
 }
 
+// $BG 的設定是不是「當時為了鋪滿畫布自動算出來的放大」：比 100% 寬、左右置中、貼齊上緣。
+// 倍率是跟著當時那張背景的比例算的，換了背景就不對（例如 640x100 的背景在 300x600 會存成 1280%，
+// 換成 300x600 的背景還放大 12.8 倍，只看得到中間一小塊）→ 當成沒調過，每次依目前的背景重算
+function isAutoCoverSpec(spec) {
+  return (
+    spec.widthPercent > 100 &&
+    Math.abs(spec.topPercent) < 0.02 &&
+    Math.abs(spec.leftPercent - (100 - spec.widthPercent) / 2) < 0.02
+  );
+}
+
+const AUTO_COVER = { leftPercent: 0, topPercent: 0, widthPercent: 100 };
+
 function fitInFrame(name, spec, aspectPercent) {
+  if (name === "$BG" && isAutoCoverSpec(spec)) {
+    spec = { ...spec, ...AUTO_COVER };
+  }
   if (isStretched(name, spec)) {
     return frameRectOf(spec);
   }
@@ -3908,7 +3924,7 @@ function clipBackgroundBounds(name, b, frame, doc) {
   const overflow = b ? uploadedOverflow(doc, name) : null;
   if (overflow) {
     const visible = visibleBoxOf(boundsToBox(b), overflow);
-    b = { left: visible.left, top: visible.top, right: visible.right, bottom: visible.bottom };
+    return { left: visible.left, top: visible.top, right: visible.right, bottom: visible.bottom };
   }
   if (!sameLayerName(name, "$BG") || !b || !frame) {
     return b;
@@ -4423,7 +4439,7 @@ async function exportLayerPreviewPng(master, layer, file, name, prepare) {
       const visible = visibleBoxOf(boundsToBox(b), uploaded);
       b = { left: visible.left, top: visible.top, right: visible.right, bottom: visible.bottom };
     }
-    if (name === "$BG") {
+    if (name === "$BG" && !uploaded) {
       // 背景只取畫布內看得到的部分（畫布外的描邊等不算），跟產出一致
       const docW = unitNumber(temp.width);
       const docH = unitNumber(temp.height);
@@ -4812,6 +4828,9 @@ function releaseDialog() {
 
 // 「產出Resize圖」上方勾選的模板（記在這台電腦）
 const EXPORT_MODULES_KEY = "bannerResizer.exportModules";
+// 只勾其中幾個 layout 的模板：{ 模板名稱: [layout 名稱] }；沒列在這裡的＝全部 layout
+const EXPORT_LAYOUTS_KEY = "bannerResizer.exportLayouts";
+const expandedExports = new Set(); // 下載清單裡展開 layout 的模板名稱（只記在這次）
 
 // blackout：已調黑的圖層（layer id → 原本的圖層樣式；原本沒有＝null），還原時放回去
 // blackoutAll：按了「psd調黑」（整份調黑中，之後上傳的新圖層也會蓋黑）
@@ -5615,12 +5634,10 @@ function missingRealLayers(names, only) {
             missing[name] ||
             (missing[name] = { count: 0, width: 0, height: 0 });
           info.count += 1;
-          const w = Math.round(
-            ((Number(spec.widthPercent) || 0) / 100) * canvasW,
-          );
-          const h = Math.round(
-            ((Number(spec.heightPercent) || 0) / 100) * canvasH,
-          );
+          // $BG 鋪滿畫布，大小就是畫布（模板裡的寬可能是舊背景的放大倍率）
+          const isBackground = sameLayerName(name, "$BG");
+          const w = isBackground ? canvasW : Math.round(((Number(spec.widthPercent) || 0) / 100) * canvasW);
+          const h = isBackground ? canvasH : Math.round(((Number(spec.heightPercent) || 0) / 100) * canvasH);
           if (w * Math.max(h, 1) > info.width * Math.max(info.height, 1)) {
             info.width = w;
             info.height = h;
@@ -5867,7 +5884,7 @@ async function deleteLayerDeep(doc, layer) {
 async function placeMissingLayers(doc, files, missing, replace = false) {
   const placed = [];
   const failed = [];
-  const overflows = {}; // 圖層名稱 → 超出原 PSD 畫布的比例（沒有超出就沒有這個 key）
+  const overflows = {}; // 圖層名稱 → 超出原 PSD 畫布的比例（沒有超出就沒有這個 key，$BG 一定有）
   await runModal(async () => {
     app.activeDocument = doc;
     for (const name of Object.keys(files)) {
@@ -5892,8 +5909,9 @@ async function placeMissingLayers(doc, files, missing, replace = false) {
         // 「上傳圖層psd」換圖（或舊的是群組）：PSD 裡的圖層保留成群組，之後「AI圖層重製」才看得到子圖層
         const layer = await placeFileAsLayer(doc, files[name], replace || wasGroup);
         const overflow = placeFileAsLayer.lastOverflow;
-        if (overflow) {
-          overflows[name] = overflow;
+        if (overflow || sameLayerName(name, "$BG")) {
+          // $BG 沒超出也要記：換上的背景可能比 KV 的畫布大，有記錄才不會再被 KV 畫布裁一次
+          overflows[name] = overflow || { left: 0, top: 0, right: 0, bottom: 0 };
         }
         layer.name = name;
         if (anchor && typeof layer.move === "function") {
@@ -8011,6 +8029,9 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
     delete target.alignX;
     delete target.alignY;
     Object.assign(target, next);
+    if (state.elementName === "$BG" && isAutoCoverSpec(target)) {
+      Object.assign(target, AUTO_COVER); // 欄位顯示的是鋪滿後的大小，不要把倍率存進模板
+    }
   }
 
   function naturalHeightPercent(name, spec) {
@@ -12266,7 +12287,7 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
     }
   }
 
-  // ----- 產出：勾選的模板（勾一個＝產出它全部的樣板） -----
+  // ----- 產出：勾選的模板（勾一個＝產出它全部的樣板，展開可以只勾幾個） -----
 
   function readExportNames() {
     try {
@@ -12283,7 +12304,75 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
     } catch (_error) {
       // 存不了就只在這次使用
     }
+    // 取消勾選的模板：之前只勾幾個 layout 的記錄一起清掉，下次勾回來是全部
+    const layouts = readExportLayouts();
+    Object.keys(layouts)
+      .filter((name) => !names.has(name))
+      .forEach((name) => delete layouts[name]);
+    writeExportLayouts(layouts);
   }
+
+  function readExportLayouts() {
+    try {
+      const saved = JSON.parse(localStorage.getItem(EXPORT_LAYOUTS_KEY));
+      return saved && typeof saved === "object" && !Array.isArray(saved) ? saved : {};
+    } catch (_error) {
+      return {};
+    }
+  }
+
+  function writeExportLayouts(layouts) {
+    try {
+      localStorage.setItem(EXPORT_LAYOUTS_KEY, JSON.stringify(layouts));
+    } catch (_error) {
+      // 存不了就只在這次使用
+    }
+  }
+
+  // 有名稱、可以產出的 layout
+  function namedVariants(template) {
+    return template.values.variants.filter((variant) => variant.outputDocument);
+  }
+
+  // 這個模板勾了哪些 layout；模板沒勾回傳空的
+  function exportVariants(template) {
+    if (!readExportNames().has(template.name)) {
+      return [];
+    }
+    const picked = readExportLayouts()[template.name];
+    const all = namedVariants(template);
+    return Array.isArray(picked) ? all.filter((variant) => picked.includes(variant.outputDocument)) : all;
+  }
+
+  // 勾選／取消整個模板（全部 layout）
+  function setExportTemplates(list, on) {
+    const layouts = readExportLayouts();
+    const names = readExportNames();
+    list.forEach((template) => {
+      delete layouts[template.name];
+      names[on ? "add" : "delete"](template.name);
+    });
+    writeExportLayouts(layouts);
+    writeExportNames(names);
+    renderExportList();
+  }
+
+  // 勾選／取消一個 layout：全勾＝整個模板，全取消＝模板也取消
+  function setExportVariant(template, variant, on) {
+    const picked = new Set(exportVariants(template).map((item) => item.outputDocument));
+    picked[on ? "add" : "delete"](variant.outputDocument);
+    const all = namedVariants(template);
+    if (!picked.size || all.every((item) => picked.has(item.outputDocument))) {
+      setExportTemplates([template], picked.size > 0);
+      return;
+    }
+    const layouts = readExportLayouts();
+    layouts[template.name] = [...picked];
+    writeExportLayouts(layouts);
+    writeExportNames(readExportNames().add(template.name));
+    renderExportList();
+  }
+
 
   // 「下載圖檔」清單預先勾選這些模板（名稱）
   function preCheckExportNames(list) {
@@ -12311,8 +12400,7 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
   }
 
   function exportTemplates() {
-    const names = readExportNames();
-    return exportableTemplates().filter((template) => names.has(template.name));
+    return exportableTemplates().filter((template) => exportVariants(template).length);
   }
 
   // 要存的格式（PSD／PNG／JPG 可複選）；勾選記在這台電腦
@@ -12357,14 +12445,8 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
     });
   })();
 
-  function namedVariantCount(list) {
-    return list.reduce(
-      (sum, template) =>
-        sum +
-        template.values.variants.filter((variant) => variant.outputDocument)
-          .length,
-      0,
-    );
+  function exportCount(list) {
+    return list.reduce((sum, template) => sum + exportVariants(template).length, 0);
   }
 
   function renderExportList() {
@@ -12372,37 +12454,70 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
     if (!list) {
       return;
     }
-    const names = readExportNames();
     const all = exportableTemplates();
+    const isFull = (template) => {
+      const count = exportVariants(template).length;
+      return count > 0 && count === namedVariants(template).length;
+    };
+    // 全部都勾了；還沒有 layout 的模板沒東西可勾，不算
+    const allFull = (group) => {
+      const usable = group.filter((template) => namedVariants(template).length);
+      return usable.length > 0 && usable.every(isFull);
+    };
+    const scroll = list.scrollTop; // 重畫後停在原本的位置
     list.innerHTML = "";
     // UXP：勾選框還沒放進畫面就設 checked，畫面上有時不會打勾 → 記下來，全部放進畫面後再設一次
     const wanted = [];
-    const makeItem = (template) => {
+    const makeCheck = (text, on, onChange) => {
       const label = document.createElement("label");
       const check = document.createElement("input");
       check.type = "checkbox";
-      check.checked = names.has(template.name);
-      wanted.push([check, check.checked]);
-      check.addEventListener("change", () => {
-        const next = readExportNames();
-        if (check.checked) {
-          next.add(template.name);
-        } else {
-          next.delete(template.name);
-        }
-        writeExportNames(next);
-        renderExportList();
-      });
+      check.checked = on;
+      wanted.push([check, on]);
+      check.addEventListener("change", () => onChange(check.checked));
       label.appendChild(check);
-      const count = template.values.variants.filter(
-        (variant) => variant.outputDocument,
-      ).length;
-      label.appendChild(
-        document.createTextNode(
-          `${template.name}（${count}）${!isApply && hasRealMaterial(template) ? "・已套素材" : ""}`,
+      label.appendChild(document.createTextNode(text));
+      return label;
+    };
+    const makeItem = (template) => {
+      const variants = namedVariants(template);
+      const picked = exportVariants(template);
+      const partial = picked.length > 0 && picked.length < variants.length;
+      const item = document.createElement("div");
+      const row = document.createElement("div");
+      row.className = "export-modules-row";
+      row.appendChild(
+        makeCheck(
+          `${template.name}（${partial ? `${picked.length}/` : ""}${variants.length}）${!isApply && hasRealMaterial(template) ? "・已套素材" : ""}`,
+          isFull(template),
+          (on) => setExportTemplates([template], on),
         ),
       );
-      return label;
+      item.appendChild(row);
+      if (variants.length < 2) {
+        return item; // 只有一個 layout：不用展開
+      }
+      const open = expandedExports.has(template.name);
+      const arrow = document.createElement("div");
+      arrow.className = "export-modules-arrow";
+      arrow.textContent = open ? "▲" : "▼";
+      arrow.title = open ? "收起" : "選擇要下載的 layout";
+      arrow.addEventListener("click", () => {
+        expandedExports[open ? "delete" : "add"](template.name);
+        renderExportList();
+      });
+      row.appendChild(arrow);
+      if (open) {
+        const box = document.createElement("div");
+        box.className = "export-modules-layouts";
+        variants.forEach((variant) =>
+          box.appendChild(
+            makeCheck(variant.outputDocument, picked.includes(variant), (on) => setExportVariant(template, variant, on)),
+          ),
+        );
+        item.appendChild(box);
+      }
+      return item;
     };
     const pinned = isApply
       ? []
@@ -12426,20 +12541,10 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
         const groupCheck = document.createElement("input");
         groupCheck.type = "checkbox";
         groupCheck.checked =
-          group.length > 0 &&
-          group.every((template) => names.has(template.name));
+          allFull(group);
         wanted.push([groupCheck, groupCheck.checked]);
         groupCheck.disabled = !group.length;
-        groupCheck.addEventListener("change", () => {
-          const next = readExportNames();
-          group.forEach((template) =>
-            groupCheck.checked
-              ? next.add(template.name)
-              : next.delete(template.name),
-          );
-          writeExportNames(next);
-          renderExportList();
-        });
+        groupCheck.addEventListener("change", () => setExportTemplates(group, groupCheck.checked));
         head.appendChild(groupCheck);
         head.appendChild(
           document.createTextNode(`${title}（${group.length}組）全選`),
@@ -12461,12 +12566,13 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
         }
       });
     applyWanted();
+    list.scrollTop = scroll;
     setTimeout(applyWanted, 0);
     const checked = exportTemplates();
     el("export-all-check").checked =
-      all.length > 0 && checked.length === all.length;
+      allFull(all);
     el("export-count").textContent = checked.length
-      ? `已勾 ${checked.length} 個模板，共 ${namedVariantCount(checked)} 張`
+      ? `已勾 ${checked.length} 個模板，共 ${exportCount(checked)} 張`
       : "沒勾：只產出目前的樣板";
   }
 
@@ -12549,7 +12655,8 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
     if (!folder) {
       return;
     }
-    const total = namedVariantCount(list);
+    const picked = new Map(list.map((template) => [template, exportVariants(template)])); // 產出中改勾選不影響這次
+    const total = exportCount(list);
     const formats = exportFormats();
     const errors = [];
     let finished = 0;
@@ -12561,7 +12668,7 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
           const source = await sourceForTemplate(template);
           const target = await subFolder(folder, safeFolderName(template.name));
           const result = await whilePhotoshopBusy(() =>
-            generateResizeDocuments(source, template.values, null, {
+            generateResizeDocuments(source, { ...template.values, variants: picked.get(template) }, null, {
               folder: target,
               formats,
               close: true,
@@ -12597,12 +12704,7 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
 
   if (el("export-all-check")) {
     el("export-all-check").addEventListener("change", () => {
-      writeExportNames(
-        el("export-all-check").checked
-          ? new Set(exportableTemplates().map((template) => template.name))
-          : new Set(),
-      );
-      renderExportList();
+      setExportTemplates(exportableTemplates(), el("export-all-check").checked);
     });
   }
 

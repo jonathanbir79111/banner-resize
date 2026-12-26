@@ -2684,26 +2684,46 @@
 
   $("btn-tool-check-fix").addEventListener("click", () =>
     task("自動對齊", async () => {
-      const now = buildLayoutJson();
-      const changed = window.layoutCheck.fix(
-        now,
-        layoutCheck.issues.filter((issue) => !layoutCheck.off.has(issue.id)),
-      );
-      const targets = matchJsonLayers(now.elements).matched.filter(
-        ({ key, layer }) => changed.has(key) && !layer.isBackgroundLayer,
-      );
-      if (!targets.length) {
-        return;
+      const count = await alignLayers(layoutCheck.issues.filter((issue) => !layoutCheck.off.has(issue.id)));
+      if (count) {
+        await showToast(`已調整 ${count} 個圖層`);
       }
-      await runModal(async () => {
-        for (const { key, layer } of targets) {
-          await setLayerBounds(layer, changed.get(key));
-        }
-      }, "工具：自動對齊");
-      await reload(targets.map(({ layer }) => layer.id));
-      await showToast(`已調整 ${targets.length} 個圖層`);
     }),
   );
+
+  // 照檢查結果移動圖層，回傳調整了幾個（在 task 裡呼叫）
+  async function alignLayers(issues) {
+    const now = buildLayoutJson();
+    const changed = window.layoutCheck.fix(now, issues);
+    const targets = matchJsonLayers(now.elements).matched.filter(
+      ({ key, layer }) => changed.has(key) && !layer.isBackgroundLayer,
+    );
+    if (!targets.length) {
+      return 0;
+    }
+    await runModal(async () => {
+      for (const { key, layer } of targets) {
+        await setLayerBounds(layer, changed.get(key));
+      }
+    }, "工具：自動對齊");
+    await reload(targets.map(({ layer }) => layer.id));
+    return targets.length;
+  }
+
+  // AI 排完自動對齊一次，另存一版（AI 原本的那一版還在，可以切回去比較）。回傳要接在提示後面的字
+  async function autoAlign() {
+    const box = $("tool-check");
+    const issues = box.style.display === "none" ? [] : layoutCheck.issues.filter((issue) => issue.apply);
+    if (!issues.length) {
+      return "";
+    }
+    const count = await alignLayers(issues);
+    if (!count) {
+      return "";
+    }
+    await addVersion("自動對齊");
+    return `，已自動對齊 ${count} 個圖層`;
+  }
 
   // ----- 儲存／還原預設值：用 Photoshop 的快照 -----
 
@@ -3637,12 +3657,21 @@
       layoutCheck.on = true; // 重新載入時一起檢查
       layoutCheck.off.clear();
       await reload("all");
+      let aligned = "";
       try {
         await addVersion(kind);
       } catch (_error) {
         // 存不了版本不影響匯入結果
       }
-      const lines = [`已套用 ${matched.length} 個圖層，版面 ${W}×${H}`];
+      if (kind === "AI") {
+        try {
+          aligned = await autoAlign(); // 上面先存好 AI 的原版才對齊
+        } catch (error) {
+          failed.push(`自動對齊：${describeModalError(error)}`);
+          await reload("all");
+        }
+      }
+      const lines = [`已套用 ${matched.length} 個圖層，版面 ${W}×${H}${aligned}`];
       if (missing.length)
         lines.push(`json 有、PSD 找不到：${missing.join("、")}`);
       if (untouched.length)

@@ -6,6 +6,7 @@
 (function setupLayoutCheck() {
   const ALIGN_LIMIT = 0.08; // 差在畫布的 8% 以內才當成「沒對齊」，更大就是刻意的
   const ALIGN_TOLERANCE = 1.5; // 這麼小的誤差看不出來，不提醒（px）
+  const BLOCK_LIMIT = 0.15; // 整組偏離正中間 15% 以內才當成沒置中
   const COVER = 0.8; // 寬、高都佔畫布 8 成以上＝背景、外框，不檢查
 
   // 版面 JSON → Map(名稱 → { left, top, w, h })，隱藏的不算
@@ -56,6 +57,61 @@
       })[0];
   }
 
+  const average = (list) => list.reduce((sum, n) => sum + n, 0) / list.length;
+
+  // 一排裡相鄰兩個的間距（負的＝疊到），list 已經由左到右排好
+  const gapsOf = (list) => list.slice(1).map((b, i) => b.left - right(list[i]));
+  const spreadOf = (gaps) => Math.max(...gaps) - Math.min(...gaps);
+
+  // 「一排字」：原圖裡大小差不多、跟同伴排在同一行的，現在 3 個以上排在同一行（原圖分成幾行都可以）。
+  // 回傳 [{ names（由左到右）, spread（原圖間距本來差多少，佔寬度的比例）, overlap（原圖本來疊多少）, level（原圖有沒有上下對齊） }]
+  function findRuns(names, before, after) {
+    const alike = (a, b) => near(a.w, b.w, Math.max(a.w, b.w) * 0.2) && near(a.h, b.h, Math.max(a.h, b.h) * 0.2);
+    const runs = [];
+    groupBy(names, (a, b) => alike(before.get(a), before.get(b))).forEach((family) => {
+      const rows = groupBy(family, (a, b) => sameRow(before.get(a), before.get(b)));
+      const lined = rows.flat();
+      const rowBoxes = rows.map((row) => row.map((name) => before.get(name)).sort((a, b) => a.left - b.left));
+      groupBy(lined, (a, b) => sameRow(after.get(a), after.get(b)))
+        .filter((run) => run.length >= 3)
+        .forEach((run) => {
+          run.sort((a, b) => after.get(a).left - after.get(b).left);
+          const boxes = run.map((name) => after.get(name));
+          const from = boxes[0].left;
+          const to = right(boxes[boxes.length - 1]);
+          // 中間夾著別的圖層：不是單純一排
+          const mixed = names.some((name) => {
+            const b = after.get(name);
+            return !run.includes(name) && sameRow(b, boxes[0]) && centerX(b) > from && centerX(b) < to;
+          });
+          if (mixed) {
+            return;
+          }
+          const width = average(run.map((name) => before.get(name).w));
+          const gaps = rowBoxes.map(gapsOf);
+          runs.push({
+            names: run,
+            spread: Math.max(...gaps.map(spreadOf)) / width,
+            overlap: Math.max(0, -Math.min(...gaps.flat())) / width,
+            level: rowBoxes.every((row) =>
+              row.every((b) => near(centerY(b), average(row.map(centerY)), Math.max(2, b.h * 0.08)))),
+          });
+        });
+    });
+    return runs;
+  }
+
+  // 全部內容合起來的範圍（背景、外框不算）；沒有內容回傳 null
+  function blockOf(boxes, layout) {
+    const list = [...boxes.values()].filter((b) => !isCover(b, layout));
+    if (!list.length) {
+      return null;
+    }
+    const left = Math.min(...list.map((b) => b.left));
+    const top = Math.min(...list.map((b) => b.top));
+    return { left, top, w: Math.max(...list.map(right)) - left, h: Math.max(...list.map(bottom)) - top };
+  }
+
   // base：原圖的版面；now：目前的版面；skip(name)：不檢查的圖層（例如勾成可變形的）
   // 回傳 [{ id, name, text, apply(box, boxes) }]；沒有 apply 的只提醒，不自動修
   function find(base, now, skip = () => false) {
@@ -69,6 +125,8 @@
     const add = (type, name, text, apply) => issues.push({ id: `${type}|${name}`, name, text, apply });
     const px = (n) => `${Math.max(1, Math.round(Math.abs(n)))}px`;
     const limitX = Math.max(8, now.width * ALIGN_LIMIT);
+    const runs = findRuns(names, before, after);
+    const inRun = new Set(runs.flatMap((run) => run.names));
 
     // 1. 變形
     names.forEach((name) => {
@@ -114,7 +172,7 @@
       const ref = pickReference(group, after, (a, b) => near(a.left, b.left, ALIGN_TOLERANCE));
       group.forEach((name) => {
         const diff = after.get(name).left - after.get(ref).left;
-        if (Math.abs(diff) > limitX || (name !== ref && sameRow(after.get(name), after.get(ref)))) {
+        if (inRun.has(name) || Math.abs(diff) > limitX || (name !== ref && sameRow(after.get(name), after.get(ref)))) {
           return; // 已經改成別的排法
         }
         inColumn.add(name);
@@ -136,7 +194,7 @@
         const a = after.get(ref);
         const b = after.get(name);
         const diff = centerY(b) - centerY(a);
-        if (name !== ref && sameRow(a, b) && Math.abs(diff) > rowTolerance(a, b)) {
+        if (name !== ref && !inRun.has(name) && sameRow(a, b) && Math.abs(diff) > rowTolerance(a, b)) {
           add("row", name, `${name} 跟 ${ref} 沒有上下置中對齊，差 ${px(diff)}`, (box, boxes) => {
             box.top = centerY(boxes.get(ref)) - box.h / 2;
           });
@@ -144,10 +202,56 @@
       });
     });
 
-    // 5. 原本在畫布水平正中間的
+    // 5. 一排字：上下對齊、間距平均（頭尾不動，中間平均分配）
+    runs.forEach((run) => {
+      const boxes = run.names.map((name) => after.get(name));
+      const label = `${run.names[0]}～${run.names[run.names.length - 1]}`;
+      const middle = (list) => average(list.map(centerY));
+      const uneven = Math.max(...boxes.map((b) => Math.abs(centerY(b) - middle(boxes))));
+      if (run.level && uneven > Math.max(2, boxes[0].h * 0.08)) {
+        add("level", label, `${label} 這一排沒有上下對齊，差 ${px(uneven)}`, (_box, all) => {
+          const list = run.names.map((name) => all.get(name));
+          const y = middle(list);
+          list.forEach((b) => {
+            b.top = y - b.h / 2;
+          });
+        });
+      }
+      const width = average(boxes.map((b) => b.w));
+      const gaps = gapsOf(boxes).sort((a, b) => a - b);
+      const spread = spreadOf(gaps);
+      const usual = gaps[Math.floor((gaps.length - 1) / 2)];
+      const tolerance = Math.max(2.5, width * Math.max(0.08, run.spread * 1.2));
+      // 只有某幾格特別寬、其他都一樣＝刻意分段（例如「買1送1　快樂消薯」），不動
+      const phrased = gaps[gaps.length - 1] - usual > width * 0.25 && usual - gaps[0] <= tolerance;
+      if (spread > tolerance && spread <= width && !phrased) {
+        add("gap", label, `${label} 這一排間距不平均，差 ${px(spread)}`, (_box, all) => {
+          const list = run.names.map((name) => all.get(name));
+          const from = list[0].left;
+          const to = right(list[list.length - 1]);
+          const gap = (to - from - list.reduce((sum, b) => sum + b.w, 0)) / (list.length - 1);
+          let x = from;
+          list.forEach((b) => {
+            b.left = x;
+            x += b.w + gap;
+          });
+        });
+      }
+    });
+
+    // 6. 原本在畫布水平正中間的
+    let hasCenter = false; // 有單獨置中的圖層：整組就不再左右移，免得把它移歪
     names.forEach((name) => {
       const diff = centerX(after.get(name)) - now.width / 2;
       if (
+        !inRun.has(name) &&
+        near(centerX(before.get(name)), base.width / 2, Math.max(1.5, base.width * 0.01)) &&
+        Math.abs(diff) <= limitX
+      ) {
+        hasCenter = true;
+      }
+      if (
+        !inRun.has(name) &&
         !inColumn.has(name) &&
         near(centerX(before.get(name)), base.width / 2, Math.max(1.5, base.width * 0.01)) &&
         Math.abs(diff) > ALIGN_TOLERANCE &&
@@ -159,7 +263,7 @@
       }
     });
 
-    // 6. 超出畫布（原圖就超出的不算）
+    // 7. 超出畫布（原圖就超出的不算）
     const outside = (b, layout) =>
       Math.max(-b.left, -b.top, right(b) - layout.width, bottom(b) - layout.height);
     names.forEach((name) => {
@@ -176,7 +280,14 @@
       }
     });
 
-    // 7. 原本沒疊到、現在疊到：解法不只一種，只提醒
+    // 8. 原本沒疊到、現在疊到：解法不只一種，只提醒。
+    // 一排字原本就互相疊一點的（例如圓形底的字），換行後新的鄰居疊一樣多不算
+    const usualOverlap = (name, other) => {
+      const run = runs.find((item) => item.names.includes(name) && item.names.includes(other));
+      const a = after.get(name);
+      const b = after.get(other);
+      return Boolean(run) && overlapX(a, b) <= Math.min(a.w, b.w) * (run.overlap * 1.3 + 0.03);
+    };
     const overlaps = (a, b) => overlapX(a, b) > 2 && overlapY(a, b) > 2;
     names.forEach((name, i) => {
       names.slice(i + 1).forEach((other) => {
@@ -186,12 +297,43 @@
         if (
           overlaps(a, b) &&
           !overlaps(before.get(name), before.get(other)) &&
+          !usualOverlap(name, other) &&
           area > Math.min(a.w * a.h, b.w * b.h) * 0.03
         ) {
           add("overlap", `${name}＋${other}`, `${name} 和 ${other} 疊在一起了`);
         }
       });
     });
+
+    // 9. 全部內容合起來：原圖在正中間，現在偏一邊 → 整組一起移（排在最後，前面的都調完再置中）
+    const oldBlock = blockOf(before, base);
+    const block = blockOf(after, now);
+    const shift = (type, text, start, size, total, others) => {
+      if (!oldBlock || !block || block[size] > now[total]) {
+        return;
+      }
+      const middle = (b) => b[start] + b[size] / 2;
+      const diff = middle(block) - now[total] / 2;
+      if (
+        near(middle(oldBlock), base[total] / 2, Math.max(2, base[total] * 0.02)) &&
+        Math.abs(diff) > ALIGN_TOLERANCE &&
+        Math.abs(diff) <= Math.max(8, now[total] * BLOCK_LIMIT)
+      ) {
+        add(type, "整組", `整組沒有${text}置中，偏${others[diff > 0 ? 1 : 0]} ${px(diff)}`, (_box, all) => {
+          const current = blockOf(all, now);
+          const move = now[total] / 2 - middle(current);
+          all.forEach((b) => {
+            if (!isCover(b, now)) {
+              b[start] += move;
+            }
+          });
+        });
+      }
+    };
+    if (!hasCenter) {
+      shift("block-x", "左右", "left", "w", "width", ["左", "右"]);
+    }
+    shift("block-y", "上下", "top", "h", "height", ["上", "下"]);
     return issues;
   }
 
