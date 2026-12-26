@@ -1361,6 +1361,12 @@
         cursor: pointer;
       }
 
+      .ai-settings-head {
+        width: 100%;
+        margin-bottom: 6px;
+        cursor: pointer;
+      }
+
       .ai-auto-btn {
         width: 100%;
         margin: 4px 0;
@@ -3955,7 +3961,7 @@
                 class="small-btn"
                 title="上傳 KV（含 $Product、$CTA、$Logo… 的完整 PSD）：列出所有 $ 圖層，勾了就從 KV 拆出那個圖層來重製；原檔不會被改到"
               >
-                上傳KV psd
+                上傳kv.psd
               </button>
               <button
                 type="button"
@@ -3986,7 +3992,7 @@
               </button>
             </div>
 
-            <!-- 要重製的圖層：上傳圖層psd／上傳KV psd 後列出 $ 圖層 → 勾選 → 下拉選一個帶進來
+            <!-- 要重製的圖層：上傳圖層psd／上傳kv.psd 後列出 $ 圖層 → 勾選 → 下拉選一個帶進來
              （Resize 的「AI圖層重製」按鈕、比例不符跳窗「跳轉AI圖層重製」會自動勾好） -->
             <div id="tool-remake-pick" style="margin: 6px 0 10px">
               <div style="display: flex; align-items: center; gap: 10px">
@@ -4003,7 +4009,7 @@
               </div>
               <div id="tool-remake-layers" class="ai-layer-checks">
                 <span class="prompt-unit"
-                  >（按「上傳圖層psd」或「上傳KV psd」）</span
+                  >（按「上傳圖層psd」或「上傳kv.psd」）</span
                 >
               </div>
               <span class="picker-title">重製圖層</span>
@@ -4499,15 +4505,24 @@
                AI 服務、模型、思考程度自己選（跟「AI工具」互不影響）；API Key 共用「AI工具」存的 -->
               <div class="divider"></div>
               <div id="tool-layer-ai" class="prompt-layout-fields">
-                <div class="prompt-field">
-                  <div class="ai-row">
-                    <span class="prompt-label">AI 服務</span>
+              <!-- AI 設定：平常收起來，點這一行展開（askai.js 的 settingsFold） -->
+              <div
+                id="tool-ai-settings-head"
+                class="ai-row ai-settings-head"
+                title="點一下展開／收合 AI 服務、模型、思考程度"
+              >
+                <span id="tool-ai-settings-title" class="prompt-label">▶ AI 設定</span>
                     <span
                       id="tool-ai-token-total"
                       class="prompt-unit"
                       style="margin-left: auto"
                       title="這台電腦累計：圖層重製、圖層配對、新增尺寸版型都算；每個 AI 服務分開計"
                     ></span>
+              </div>
+              <div id="tool-ai-settings-body" class="prompt-layout-fields" style="display: none; width: 100%">
+                <div class="prompt-field">
+                  <div class="ai-row">
+                    <span class="prompt-label">AI 服務</span>
                   </div>
                   <sp-picker
                     id="tool-ai-provider"
@@ -4567,6 +4582,7 @@
                     </sp-menu>
                   </sp-picker>
                 </div>
+              </div>
                 <div class="divider"></div>
                 <span class="prompt-label">AI 重排圖層</span>
                 <button
@@ -4578,7 +4594,6 @@
                   一鍵產AI Prompt
                 </button>
                 <span id="tool-ai-auto-status" class="prompt-unit"></span>
-                <span id="tool-ai-service" class="prompt-unit"></span>
                 <div class="ai-setup">
                   <div class="ai-setup-main">
                     <span class="prompt-label">原圖尺寸</span>
@@ -4987,6 +5002,15 @@
             class="prompt-layout-fields"
             style="display: none"
           >
+              <!-- AI 設定：平常收起來，點這一行展開（askai.js 的 settingsFold） -->
+              <div
+                id="ai-settings-head"
+                class="ai-row ai-settings-head"
+                title="點一下展開／收合 AI 服務、模型、思考程度"
+              >
+                <span id="ai-settings-title" class="prompt-label">▶ AI 設定</span>
+              </div>
+              <div id="ai-settings-body" class="prompt-layout-fields" style="display: none; width: 100%">
             <div class="prompt-field">
               <span class="prompt-label">AI 服務</span>
               <sp-picker
@@ -5073,6 +5097,8 @@
                 </sp-menu>
               </sp-picker>
             </div>
+              </div>
+              <div class="divider"></div>
             <div class="prompt-field">
               <span class="prompt-label" style="margin-top: 8px"
                 >Prompt 設定</span

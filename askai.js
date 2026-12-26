@@ -372,7 +372,9 @@
   // steps：[{ title, work(context, alive) }]，alive()＝false 代表已停止，不要再寫入欄位
   // begin(first)：開始前檢查並準備 context，不能開始就丟出錯誤（error.restart＝下次從頭）；
   // log：寫過程；cancel()：中斷正在跑的請求；onDone()：全部完成
-  function createAuto({ button, status, label, steps, begin, log, cancel, onDone }) {
+  // 按鈕平常的文字以 HTML 寫的為準
+  function createAuto({ button, status, steps, begin, log, cancel, onDone }) {
+    const label = String(button.textContent || "").replace(/\s+/g, " ").trim();
     let token = null;
     let next = 1;
     let started = 0;
@@ -459,6 +461,53 @@
     };
   }
 
+  // ----- AI 設定（服務、Key、模型、思考程度）收合：平常只留一行摘要，點一下展開 -----
+  // id：`${prefix}-head`（點的那一行）、`${prefix}-title`、`${prefix}-body`；展開／收合記在這台電腦
+  const THINKING_LABELS = { LOW: "低", MEDIUM: "中", HIGH: "高", "": "模型預設" };
+  function settingsFold(prefix) {
+    const PREF = `${prefix}-open`;
+    let open = false;
+    try {
+      open = localStorage.getItem(PREF) === "1";
+    } catch (_error) {
+      // 讀不到就先收起來
+    }
+    let line = "";
+    let hadKey = null;
+
+    function render() {
+      $(`${prefix}-title`).textContent = `${open ? "▼" : "▶"} AI 設定${line ? `：${line}` : ""}`;
+      $(`${prefix}-body`).style.display = open ? "" : "none";
+    }
+
+    $(`${prefix}-head`).addEventListener("click", () => {
+      open = !open;
+      try {
+        localStorage.setItem(PREF, open ? "1" : "0");
+      } catch (_error) {
+        // 記不住就算了
+      }
+      render();
+    });
+    render();
+
+    return {
+      // settings：目前的設定；hasKey：這個服務有沒有存 Key。發現還沒有 Key 就展開，讓人知道要先填
+      update({ provider, label, model, thinkingLevel }, hasKey) {
+        const parts = [label, model];
+        if (provider === "gemini") {
+          parts.push(`思考程度 ${THINKING_LABELS[thinkingLevel] || thinkingLevel}`);
+        }
+        line = `${parts.join("／")}${hasKey ? "" : "　⚠️ 還沒有 API Key"}`;
+        if (!hasKey && hadKey !== false) {
+          open = true;
+        }
+        hadKey = hasKey;
+        render();
+      },
+    };
+  }
+
   // 右欄捲到 Prompt 輸入框（「送出」就在它下面）
   function scrollToPrompt(box) {
     const column = document.querySelector(".split-col-ai");
@@ -511,6 +560,7 @@
     readRules,
     requestAI,
     scrollToPrompt,
+    settingsFold,
     setupAskDialog,
     usageLine,
   };

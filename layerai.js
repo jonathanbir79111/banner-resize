@@ -22,7 +22,6 @@
   const cancelButton = $("btn-tool-ai-cancel");
   const toggleButton = $("btn-tool-ai-toggle");
   const LAYOUT_MARKER = "【原本的版面 JSON】";
-  const THINKING_LABELS = { LOW: "低", MEDIUM: "中", HIGH: "高", "": "模型預設" };
 
   const text = (el) => String((el && el.value) || "");
   const int = (el) => {
@@ -264,19 +263,16 @@
   }
   window.onTokenTotalsChanged = renderTokenTotal;
 
+  const settingsFold = window.askAi.settingsFold("tool-ai-settings");
   async function renderService() {
     renderTokenTotal();
     const ai = shared();
-    const el = $("tool-ai-service");
     if (!ai) {
-      el.textContent = "新增尺寸版型還沒載入，無法送出";
       return;
     }
     const s = ownSettings();
-    el.textContent =
-      `送出時使用：${s.label}／${s.model}` +
-      (s.provider === "gemini" ? `／思考程度 ${THINKING_LABELS[s.thinkingLevel] || s.thinkingLevel}` : "");
     const key = await ai.loadKey(s.provider);
+    settingsFold.update(ownSettings(), Boolean(key)); // 讀 Key 的時候可能又改了設定，用最新的
     $("tool-ai-key-status").textContent = key
       ? `API Key：共用「新增尺寸版型」存的 ${s.label} Key（…${String(key).slice(-4)}）`
       : `API Key：還沒有 ${s.label} 的 Key，請到「AI面板 → 新增尺寸版型」輸入並儲存`;
@@ -1264,7 +1260,6 @@
   const auto = window.askAi.createAuto({
     button: $("btn-tool-ai-auto"),
     status: $("tool-ai-auto-status"),
-    label: "一鍵重製",
     steps: [
       {
         title: "圖層配對",

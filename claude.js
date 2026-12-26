@@ -657,9 +657,18 @@
     return `aiModel_${key}`;
   }
 
+  // 收合時的那一行摘要
+  const settingsFold = window.askAi.settingsFold("ai-settings");
+  let keySaved = true;
+  function renderSettings(hasKey = keySaved) {
+    keySaved = hasKey;
+    settingsFold.update(window.aiShared.settings(), hasKey);
+  }
+
   async function refreshKeyStatus() {
     const key = await loadApiKey(provider);
     const label = PROVIDERS[provider].label;
+    renderSettings(Boolean(key));
     keyStatus.textContent = key ? `${label}：已儲存 Key（…${key.slice(-4)}）` : `${label}：尚未儲存 Key`;
   }
 
@@ -686,6 +695,7 @@
 
   modelInput.addEventListener("change", () => {
     writePref(modelPrefName(provider), modelInput.value.trim() || PROVIDERS[provider].defaultModel);
+    renderSettings();
   });
 
   $("btn-claude-save-key").addEventListener("click", async () => {
@@ -740,6 +750,7 @@
       if (picked) {
         modelInput.value = picked;
         writePref(modelPrefName(provider), picked);
+        renderSettings();
         statusEl.textContent = `模型換成 ${picked}`;
       }
     } catch (error) {
@@ -2847,6 +2858,7 @@
       const index = typeof readPickerIndex === "function" ? readPickerIndex(event) : event.target.selectedIndex;
       thinkingLevel = THINKING_LEVELS[index] != null ? THINKING_LEVELS[index] : "LOW";
       writePref("aiThinking", thinkingLevel || "default");
+      renderSettings();
     });
   }
   function readThinkingLevel() {
@@ -3266,7 +3278,6 @@
   const sizeAuto = window.askAi.createAuto({
     button: $("btn-ai-size-auto"),
     status: $("ai-size-auto-status"),
-    label: "一鍵產prompt",
     steps: [
       {
         title: "圖層配對",

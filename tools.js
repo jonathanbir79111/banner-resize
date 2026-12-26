@@ -296,7 +296,7 @@
     if (!docOpen()) {
       resetAll();
       await app.showAlert(
-        "還沒有上傳圖檔（或工具的 PSD 已經關閉），請先按「上傳圖層psd」或「上傳KV psd」",
+        "還沒有上傳圖檔（或工具的 PSD 已經關閉），請先按「上傳圖層psd」或「上傳kv.psd」",
       );
       return;
     }
@@ -605,7 +605,7 @@
   // ----- 選要重製的圖層：勾選圖層 → 下拉選一個帶進來 -----
   // 三種來源（remakePick.mode）：
   //   local ：按「上傳圖層psd」：列這份 PSD 的 $ 圖層，勾了直接在這份裡展開成子圖層
-  //   kv    ：按「上傳KV psd」：列 KV 裡所有 $ 圖層（不預勾），勾了從 KV 拆出那個圖層（只留它，畫布裁成它的範圍）
+  //   kv    ：按「上傳kv.psd」：列 KV 裡所有 $ 圖層（不預勾），勾了從 KV 拆出那個圖層（只留它，畫布裁成它的範圍）
   //   module：Resize 的「AI圖層重製」按鈕／比例不符跳窗「跳轉AI圖層重製」：列那個 layout 的圖層，
   //           從真實素材（或模板母版）拆出來，新圖尺寸＝那個 layout 的框（模板、layout 記在背景，不顯示選單）
   const remakePick = {
@@ -728,7 +728,7 @@
       hint.className = "prompt-unit";
       hint.textContent = remakePick.mode
         ? "（這份 PSD 沒有 $ 圖層）"
-        : "（按「上傳圖層psd」或「上傳KV psd」）";
+        : "（按「上傳圖層psd」或「上傳kv.psd」）";
       box.appendChild(hint);
       remakePick.checked = [];
       syncRemakeAll(names);
@@ -1021,7 +1021,7 @@
     }
   });
 
-  // 上傳KV psd：讀出 KV 裡所有 $ 圖層，列成勾選框（不預勾）；勾了才拆出那個圖層
+  // 上傳kv.psd：讀出 KV 裡所有 $ 圖層，列成勾選框（不預勾）；勾了才拆出那個圖層
   $("btn-tool-upload-kv").addEventListener("click", async () => {
     if (view.busy) {
       return;
@@ -1256,7 +1256,7 @@
       stage.style.width = "";
       const empty = document.createElement("div");
       empty.className = "tool-stage-empty";
-      empty.textContent = "請先按「上傳圖層psd」或「上傳KV psd」";
+      empty.textContent = "請先按「上傳圖層psd」或「上傳kv.psd」";
       stage.appendChild(empty);
       return;
     }
@@ -2956,7 +2956,7 @@
     if (!docOpen()) {
       resetAll();
       await app.showAlert(
-        "還沒有上傳圖檔（或工具的 PSD 已經關閉），請先按「上傳圖層psd」或「上傳KV psd」",
+        "還沒有上傳圖檔（或工具的 PSD 已經關閉），請先按「上傳圖層psd」或「上傳kv.psd」",
       );
       return;
     }
@@ -3164,7 +3164,7 @@
     if (!docOpen()) {
       resetAll();
       await app.showAlert(
-        "還沒有上傳圖檔（或工具的 PSD 已經關閉），請先按「上傳圖層psd」或「上傳KV psd」",
+        "還沒有上傳圖檔（或工具的 PSD 已經關閉），請先按「上傳圖層psd」或「上傳kv.psd」",
       );
       return;
     }
@@ -3486,7 +3486,7 @@
     }
     if (!docOpen()) {
       resetAll();
-      await app.showAlert("請先按「上傳圖層psd」或「上傳KV psd」，再匯入版面.json");
+      await app.showAlert("請先按「上傳圖層psd」或「上傳kv.psd」，再匯入版面.json");
       return;
     }
     let file = null;
@@ -3686,7 +3686,7 @@
     }
     if (!docOpen()) {
       resetAll();
-      await app.showAlert("請先按「上傳圖層psd」或「上傳KV psd」");
+      await app.showAlert("請先按「上傳圖層psd」或「上傳kv.psd」");
       return;
     }
     let file = null;
