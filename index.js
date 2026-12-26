@@ -1463,8 +1463,8 @@ function normalizeFrameOptions(src, out) {
   if (src.hidden === true) {
     out.hidden = true;
   }
-  // 舊的「拉伸填滿框」勾選（stretch: true）不再讀入：預設一律等比放入，要拉伸請在面板選
-  // 放進框的方式（等比放入／裁切填滿／拉伸）；沒設定時依圖層名稱決定，見 fitModeOf
+  // 舊的「拉伸填滿框」勾選（stretch: true）不再讀入：一律等比放入
+  // 放進框的方式（等比放入／裁切填滿）；沒設定時依圖層名稱決定，見 fitModeOf
   if (FIT_MODES.includes(src.fit) && out.heightPercent > 0) {
     out.fit = src.fit;
   }
@@ -1665,12 +1665,11 @@ function resolveAlign(name, spec) {
 // 圖層放進框的方式：
 //   contain 等比放入（整個圖層看得到，可能留白）
 //   cover   裁切填滿（等比放大蓋滿框，框外裁掉；適合照片）
-//   stretch 拉伸（底色照框拉伸，文字等比；適合色塊／按鈕）
-const FIT_MODES = ["contain", "cover", "stretch"];
+// 沒有「拉伸」：圖層不能為了符合框而變形。舊模板存的 "stretch" 當成沒選過（依圖層名稱，都是等比放入）
+const FIT_MODES = ["contain", "cover"];
 
 // 各圖層名稱的預設填滿方式（見 README「圖層命名規定」）；編號不影響（$Product2 同 $Product），舊名稱（$Subtext、$SM…）同新名稱
 //   cover   裁切填滿：商品圖、人物、小圖，吃滿框不變形（$Product 主視覺常整張含文案，裁掉會少內容，所以用等比放入）
-//   stretch 拉伸：色帶、框（文字圖層在預覽裡是一張圖，拉伸會變形，所以文字類不用）
 //   contain 等比放入：不能變形、不能被切的（文字類、Logo、按鈕、標章、QR）
 // 沒列到的圖層一律等比放入
 const DEFAULT_FIT_BY_NAME = {
@@ -1679,7 +1678,7 @@ const DEFAULT_FIT_BY_NAME = {
   $Model: "cover",
   $Thumb: "cover",
   $Deco: "contain",
-  $Frame: "stretch",
+  $Frame: "contain",
   // 品牌類
   $Logo: "contain",
   $Tagline: "contain",
@@ -1713,7 +1712,7 @@ function defaultFitFor(name) {
 }
 
 // 有在面板選過（spec.fit）就照選的；沒選過依圖層名稱的預設（DEFAULT_FIT_BY_NAME）。
-// 舊資料的「拉伸填滿框」勾選（spec.stretch）不再當成拉伸。要有框高才能裁切或拉伸
+// 舊資料的「拉伸填滿框」勾選（spec.stretch）不再當成拉伸。要有框高才能裁切
 function fitModeOf(name, spec) {
   if (name === "$BG" || !hasFrameHeight(spec)) {
     return "contain";
@@ -1721,6 +1720,7 @@ function fitModeOf(name, spec) {
   return FIT_MODES.includes(spec.fit) ? spec.fit : defaultFitFor(name);
 }
 
+// 模板裡已經不會有拉伸的圖層（見 FIT_MODES），一律是 false；拉伸的畫法還留在程式裡，要恢復時加回 FIT_MODES 就好
 function isStretched(name, spec) {
   return fitModeOf(name, spec) === "stretch";
 }
@@ -12375,7 +12375,7 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
   if (fitPicker) {
     fitPicker.addEventListener("change", (event) => {
       const choice = FIT_MODES[readPickerIndex(event)] || "contain";
-      // 裁切、拉伸要有框高：沒設高度就先用圖層目前的高度
+      // 裁切要有框高：沒設高度就先用圖層目前的高度
       if (
         choice !== "contain" &&
         !(parseFloat(fields.heightPercent.value) > 0)
