@@ -25,6 +25,23 @@
         height: 100%;
       }
 
+      /* 處理中提示：在兩欄上面，捲到哪裡都看得到；顯示時兩欄讓出高度 */
+      .busy-bar {
+        height: 26px;
+        margin-bottom: 6px;
+        line-height: 26px;
+        font-size: 13px;
+        font-weight: bold;
+        text-align: center;
+        color: #ffffff;
+        background: #1473e6;
+        border-radius: 3px;
+      }
+
+      .split-root.is-busy {
+        height: calc(100% - 32px);
+      }
+
       .split-col {
         flex: 1 1 0;
         min-width: 340px;
@@ -693,6 +710,18 @@
         min-width: 0;
       }
 
+      /* 標題是一長串說明時（例如「排版說明」）：說明自己換行，右邊的按鈕保持完整、不被擠出去 */
+      .picker-title-row .prompt-label {
+        flex: 1 1 0;
+        min-width: 0;
+        max-width: 70%;
+        margin-right: 10px;
+      }
+
+      .picker-title-row .prompt-label + .title-buttons {
+        flex: 0 0 auto;
+      }
+
       .picker-title-row .small-btn {
         height: 22px;
         padding: 0 6px;
@@ -1106,6 +1135,150 @@
         gap: 4px;
         margin: 2px 0;
         white-space: nowrap;
+      }
+
+      /* 進度表 */
+      .progress-box {
+        width: 100%;
+        margin: 8px 0 12px;
+        font-size: 12px;
+        color: #ffffff;
+      }
+
+      .progress-title {
+        padding: 4px 0;
+        font-weight: bold;
+        cursor: pointer;
+      }
+
+      .progress-list {
+        max-height: 240px;
+        overflow-y: auto;
+        border: 1px solid #555;
+        border-radius: 3px;
+      }
+
+      .progress-row {
+        display: flex;
+        flex-direction: row;
+        align-items: center;
+        border-bottom: 1px solid #4a4a4a;
+      }
+
+      .progress-row.is-head {
+        color: #cccccc;
+        background: #3a3a3a;
+      }
+
+      .progress-row.is-sub {
+        color: #cccccc;
+        background: #454545;
+      }
+
+      .progress-name {
+        display: flex;
+        flex-direction: row;
+        align-items: center;
+        flex: 0 0 130px;
+        min-width: 0;
+        padding: 0 6px;
+      }
+
+      .progress-name-text {
+        flex: 0 1 auto;
+        min-width: 0;
+        overflow: hidden;
+        white-space: nowrap;
+        text-overflow: ellipsis;
+        cursor: pointer;
+      }
+
+      .progress-row.is-sub .progress-name {
+        padding-left: 16px;
+      }
+
+      .progress-cell {
+        flex: 1 1 0;
+        min-width: 0;
+        padding: 5px 0;
+        overflow: hidden;
+        text-align: center;
+        white-space: nowrap;
+        cursor: pointer;
+      }
+
+      .progress-row.is-head .progress-cell {
+        font-size: 10px;
+        cursor: default;
+      }
+
+      .progress-cell.is-none {
+        color: #888888;
+        cursor: default;
+      }
+
+      .progress-row.is-head .progress-cell.is-none {
+        color: #cccccc;
+      }
+
+      .progress-cell.is-todo:hover,
+      .progress-cell.is-missing:hover,
+      .progress-cell.is-ok:hover,
+      .progress-cell.is-done:hover {
+        background: #666666;
+      }
+
+      .progress-note {
+        flex: 0 0 60px;
+        text-align: center;
+      }
+
+      .progress-remove {
+        flex: 0 0 28px;
+        padding: 5px 0;
+        text-align: center;
+        color: #aaaaaa;
+        cursor: pointer;
+      }
+
+      .progress-remove:hover {
+        color: #ffffff;
+      }
+
+      .progress-row.is-head .progress-remove,
+      .progress-row.is-sub .progress-remove {
+        cursor: default;
+      }
+
+      .progress-hidden {
+        display: flex;
+        flex-direction: row;
+        flex-wrap: wrap;
+        align-items: center;
+        margin-top: 4px;
+        font-size: 11px;
+      }
+
+      .progress-hidden-label {
+        color: #aaaaaa;
+      }
+
+      .progress-restore {
+        margin: 2px 4px;
+        padding: 2px 8px;
+        border: 1px solid #777777;
+        border-radius: 8px;
+        cursor: pointer;
+      }
+
+      .progress-restore:hover {
+        background: #666666;
+      }
+
+      .progress-legend {
+        margin-top: 4px;
+        font-size: 11px;
+        color: #aaaaaa;
       }
 
       .export-modules-row {
@@ -1812,7 +1985,9 @@
     </div>
 
     <!-- ===== 左右並排：左 Resize面板、右 AI面板（各自捲動） ===== -->
-    <div class="split-root">
+    <!-- 處理中提示：Photoshop 在忙時顯示在兩欄上面（index.js 的 startBusy） -->
+    <div id="busy-bar" class="busy-bar" style="display: none"></div>
+    <div class="split-root" id="split-root">
       <div class="split-col split-col-resize">
         <div class="split-title">Resize面板</div>
         <div class="field" id="main-view-resize">
@@ -4050,6 +4225,44 @@
               </button>
             </div>
 
+            <!-- 進度表：每個尺寸 × 每個圖層做到哪裡了（progress.js）；列的是左邊 Resize 的尺寸 -->
+            <div class="progress-box">
+              <div id="progress-title" class="progress-title">▶ 進度表</div>
+              <div id="progress-body" style="display: none">
+                <div id="progress-list" class="progress-list"></div>
+                <div id="progress-hidden" class="progress-hidden" style="display: none"></div>
+                <div class="progress-legend">
+                  ✅ 已重製　● 直接能用　⚠️ 建議重製　❌ 缺圖層　－ 沒用到（點格子可以跳過去）
+                </div>
+              </div>
+            </div>
+
+            <!-- 套入模板後：這個圖層做完了沒 -->
+            <dialog id="tool-finish-dialog">
+              <div class="dialog-body" style="min-width: 320px">
+                <p id="tool-finish-text" class="dialog-text"></p>
+                <div class="settings-row">
+                  <sp-button id="btn-tool-finish-no" variant="secondary">尚未</sp-button>
+                  <sp-button id="btn-tool-finish-yes" variant="cta">已完成</sp-button>
+                </div>
+              </div>
+            </dialog>
+
+            <!-- 換圖層前：還有沒套入模板的版本 -->
+            <dialog id="tool-leave-dialog">
+              <div class="dialog-body" style="min-width: 360px; max-width: 480px">
+                <p
+                  id="tool-leave-text"
+                  class="dialog-text"
+                  style="white-space: pre-wrap; text-align: left"
+                ></p>
+                <div class="settings-row">
+                  <sp-button id="btn-tool-leave-cancel" variant="secondary">取消</sp-button>
+                  <sp-button id="btn-tool-leave-ok" variant="cta">不保留，直接換</sp-button>
+                </div>
+              </div>
+            </dialog>
+
             <!-- 要重製的圖層：上傳圖層psd／上傳kv.psd 後列出 $ 圖層 → 勾選 → 下拉選一個帶進來
              （Resize 的「AI圖層重製」按鈕、比例不符跳窗「跳轉AI圖層重製」會自動勾好） -->
             <div id="tool-remake-pick" style="margin: 6px 0 10px">
@@ -4080,6 +4293,15 @@
                 <sp-menu slot="options"></sp-menu>
               </sp-picker>
               <span id="tool-remake-status" class="prompt-unit"></span>
+              <button
+                type="button"
+                id="btn-tool-use-left-frame"
+                class="small-btn"
+                style="display: none"
+                title="新圖尺寸改成左邊目前 layout 的框；圖檔和已經做好的版本都不會動"
+              >
+                改用左邊的框
+              </button>
             </div>
 
             <div id="tool-editor">
@@ -5350,7 +5572,7 @@
               >
                 ═══ 拖拉調整高度 ═══
               </div>
-              <div class="picker-title-row" style="margin-top: 8px">
+              <div class="picker-title-row" style="margin: 8px 0 4px; height: auto">
                 <span class="prompt-label"
                   >排版說明（每行一條，原樣放進
                   Prompt；這個案子要怎麼排寫在這裡，不會記到下次。上傳 Demo圖
@@ -5740,6 +5962,7 @@
     </dialog>
     <script src="index.js"></script>
     <script src="kvcheck.js"></script>
+    <script src="progress.js"></script>
     <script src="prompttemplates.js"></script>
     <script src="prompt.js"></script>
     <script src="excelsizes.js"></script>

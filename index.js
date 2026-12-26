@@ -2605,8 +2605,6 @@ async function useInMemoryModuleStore() {
 
 // Resize 面板藏起來，或圖層重製正在複製圖層（resizePreviewPaused）時：預覽先不在背景開 PSD，之後再補
 let resizePreviewPaused = false;
-// Resize ↔ AI面板 同步選圖層時，避免兩邊互相觸發
-let layerSyncing = false;
 function resizeViewHidden() {
   const view = document.getElementById("main-view-resize");
   return resizePreviewPaused || Boolean(view && view.style.display === "none");
@@ -4709,6 +4707,52 @@ function readPickerIndex(event) {
   return Number.isFinite(n) ? n : 0;
 }
 
+// ---------- 處理中提示（兩欄上面那一條） ----------
+// 不用強制回應的視窗：它開著時 Photoshop 不能動作。同時有好幾個時顯示最後開始的那個。
+// Photoshop 做事時面板會停住，所以開始前要先 await busy.ready，讓文字先畫出來
+const busyNotes = [];
+let busyTimer = null;
+
+function renderBusy() {
+  const bar = document.getElementById("busy-bar");
+  const note = busyNotes[busyNotes.length - 1];
+  if (!bar) {
+    return;
+  }
+  bar.style.display = note ? "" : "none";
+  document.getElementById("split-root").classList[note ? "add" : "remove"]("is-busy");
+  if (!note) {
+    clearInterval(busyTimer);
+    busyTimer = null;
+    return;
+  }
+  const seconds = Math.round((Date.now() - note.start) / 1000);
+  bar.textContent = `⏳ ${note.text}${seconds >= 2 ? `　${seconds} 秒` : ""}`;
+  busyTimer = busyTimer || setInterval(renderBusy, 1000);
+}
+
+function startBusy(text) {
+  const note = { text, start: Date.now() };
+  busyNotes.push(note);
+  renderBusy();
+  const painted = () => new Promise((resolve) => setTimeout(resolve, 50));
+  return {
+    ready: painted(),
+    update(next) {
+      note.text = next;
+      renderBusy();
+      return painted();
+    },
+    done() {
+      const index = busyNotes.indexOf(note);
+      if (index >= 0) {
+        busyNotes.splice(index, 1);
+        renderBusy();
+      }
+    },
+  };
+}
+
 const TOAST_DURATION_MS = 1000;
 
 // 1 秒後自動關閉的提示視窗
@@ -4859,6 +4903,9 @@ const newRealMaterial = () => ({
   // 用「上傳圖層psd」換過的圖層（layerNameKey）：一律顯示真實素材，不做比例檢查
   // （比例不符時用假圖的判斷是每次依目前 layout 重算，見 withAliasImages）
   accepted: new Set(),
+  madeFor: new Map(), // 上面這些圖層是照哪個框做的（layerNameKey → { w, h }），進度表用
+  pending: new Set(), // 套入模板了，但在跳窗按「尚未」的圖層（layerNameKey）：進度表還不算完成
+  board: null, // 收起來時記的 $BG 資訊：{ w, h（KV 畫布）, children（看得到的子圖層數） }
   // 用「上傳圖層psd」換上的圖層，超出原 PSD 畫布的比例（layerNameKey → { left, top, right, bottom }，佔圖層寬高幾成）。
   // 例：重做好的 $BG 是 1200x628，但雲、島、草超出畫布 → 群組範圍 1571x655。
   // 預覽、量位置、產出都只取原畫布那塊，不然整個背景會被縮小、露出空白。比例不受縮放、移動影響
@@ -5011,6 +5058,12 @@ function readMaterialLayers(material) {
       material.sizes[name] = { w: size.w, h: size.h };
     }
   });
+  try {
+    const background = findLayerByName(material.doc, "$BG");
+    material.board = background ? backgroundInfo(material.doc, background) : null;
+  } catch (_error) {
+    material.board = null; // 讀不到只影響進度表，不擋存檔
+  }
   material.layerNames = {};
   const ids = [...material.blackout.keys()];
   material.blocks.forEach((record) => ids.push(record.blockId, record.originalId));
@@ -5072,6 +5125,22 @@ async function deleteMaterialCopy({ file, dir }) {
 
 // 存檔 → 關掉複本
 async function parkMaterial(material) {
+  if (!material.dirty && material.file) {
+    return closeMaterialCopy(material); // 沒改過不用存，很快
+  }
+  const busy = startBusy("儲存素材複本中，Photoshop 會停一下…");
+  try {
+    await busy.ready;
+    if (material.holds > 0 || !isDocumentOpen(material.doc)) {
+      return undefined; // 這段時間又有動作要用
+    }
+    return await closeMaterialCopy(material);
+  } finally {
+    busy.done();
+  }
+}
+
+async function closeMaterialCopy(material) {
   const doc = material.doc;
   readMaterialLayers(material);
   if (material.dirty || !material.file) {
@@ -5152,6 +5221,9 @@ async function writeMaterialIndex() {
       sizes: material.sizes,
       layerNames: material.layerNames,
       accepted: [...material.accepted],
+      madeFor: [...material.madeFor],
+      pending: [...material.pending],
+      board: material.board,
       overflows: [...material.overflows],
       blackout: [...material.blackout],
       blackoutAll: material.blackoutAll,
@@ -5217,6 +5289,9 @@ async function loadStoredMaterials() {
           sizes: item.sizes || {},
           layerNames: item.layerNames || {},
           accepted: new Set(item.accepted),
+          madeFor: new Map(item.madeFor || []),
+          pending: new Set(item.pending || []),
+          board: item.board || null,
           overflows: new Map(item.overflows),
           blackout: new Map(item.blackout),
           blackoutAll: Boolean(item.blackoutAll),
@@ -5404,6 +5479,17 @@ function countVisibleChildren(group) {
   }, 0);
 }
 
+// $BG 的比例看 KV 畫布（圖層本身常超出畫布）；children＝看得到的子圖層數，不是群組算 1
+function backgroundInfo(doc, layer) {
+  const container = getMcdSourceContainer(doc, [], dollarLayerNames(doc));
+  const board = container === doc ? null : readLayerBounds(container);
+  return {
+    w: Math.round(board ? board.right - board.left : unitNumber(doc.width)),
+    h: Math.round(board ? board.bottom - board.top : unitNumber(doc.height)),
+    children: canSearchChildren(layer) ? countVisibleChildren(layer) : 1,
+  };
+}
+
 // $BG 要不要列進「圖層比例不符」：2 個以上看得到的子圖層（只有一張圖就直接裁切）、畫布比例差很多。
 // 回傳跟 ratioMismatches 一樣的項目（多了 children＝子圖層數），不用列就回傳 null
 function backgroundMismatch(doc) {
@@ -5417,11 +5503,7 @@ function backgroundMismatch(doc) {
   if (!layer || !canSearchChildren(layer)) {
     return null;
   }
-  const children = countVisibleChildren(layer);
-  const container = getMcdSourceContainer(doc, [], dollarLayerNames(doc));
-  const board = container === doc ? null : readLayerBounds(container);
-  const layerW = Math.round(board ? board.right - board.left : unitNumber(doc.width));
-  const layerH = Math.round(board ? board.bottom - board.top : unitNumber(doc.height));
+  const { w: layerW, h: layerH, children } = backgroundInfo(doc, layer);
   const canvas = variantCanvasSize(template.values, variant);
   const from = layerW / layerH;
   const to = canvas.width / canvas.height;
@@ -5443,6 +5525,56 @@ function backgroundMismatch(doc) {
     templateName: template.name || "",
     variantName: variant.outputDocument || "",
   };
+}
+
+// ---------- 進度表（畫面在 progress.js） ----------
+
+// 圖層在 layout 裡的框；$BG 是整個畫布，沒有框高回傳 null
+function progressFrame(template, variant, name) {
+  if (sameLayerName(name, "$BG")) {
+    const canvas = variantCanvasSize(template.values, variant);
+    return { w: canvas.width, h: canvas.height };
+  }
+  return frameSizeOf(template, variant, name);
+}
+
+// 這個 layout 每個圖層的狀態 → { 圖層名稱: done／ok／todo／missing }；隱藏的不列
+function progressCells(template, variant) {
+  const material = materialFor(template);
+  const cells = {};
+  Object.keys(variant.elements || {}).forEach((name) => {
+    const spec = variant.elements[name];
+    if (!spec || spec.hidden) {
+      return;
+    }
+    const isBackground = sameLayerName(name, "$BG");
+    let size = realLayerSize(material, name);
+    const key = size ? layerNameKey(size.name) : "";
+    const accepted = Boolean(size) && (material.accepted.has(key) || material.accepted.has(layerNameKey(name)));
+    let free = isStretched(name, spec);
+    if (size && size.w >= 1 && isBackground && !accepted) {
+      const layer = isDocumentOpen(material.doc) ? findRealLayerFor(material.doc, name) : null;
+      const board = layer ? backgroundInfo(material.doc, layer) : material.board;
+      free = !board || board.children < 2; // 只有一張圖的背景直接裁切；舊的記錄沒有就不判斷
+      size = board || size;
+    }
+    cells[name] = window.progressCheck.statusOf({
+      size,
+      frame: progressFrame(template, variant, name),
+      accepted,
+      pending: material.pending.has(key) || material.pending.has(layerNameKey(name)),
+      madeFor: material.madeFor.get(key) || material.madeFor.get(layerNameKey(name)),
+      free,
+      limit: isBackground ? RATIO_BACKGROUND : RATIO_PLACEHOLDER, // 跟預覽改用假圖的標準一樣
+    });
+  });
+  return cells;
+}
+
+function refreshProgress() {
+  if (typeof window.scheduleProgress === "function") {
+    window.scheduleProgress();
+  }
 }
 
 // 跳窗：列出比例差很多的圖層（預設全勾）；按「跳轉AI圖層重製」回傳勾選的名稱，取消回傳 null
@@ -5550,18 +5682,41 @@ async function remakeSourceDoc(template) {
 // 給「AI面板 → 圖層重製」用：Resize 的模板清單、某個模板的 layout、算圖層的目標框
 window.resizeRemakeApi = {
   // AI面板「套入模板」：把重製好的圖層（存好的暫存 PSD）放進真實素材，取代 name
-  placeRemade: async (name, file) => {
+  // variant：右邊是照哪個 layout 的框重製的（沒給＝左邊目前選的）
+  placeRemade: async (name, file, variant) => {
     const template = currentResizeTemplate ? currentResizeTemplate() : null;
     if (!template || !hasRealMaterial(template)) {
       await app.showAlert("左邊目前選的尺寸還沒套用素材：請先在 Resize 按「套用工作區psd」或「上傳kv.psd」，才能套入模板。");
       return false;
     }
     const target = matchLayerName(materialFor(template).names, name) || name;
-    const done = await replaceRealLayer(template, target, () => ({ [target]: file }));
+    const done = await replaceRealLayer(template, target, () => ({ [target]: file }), variant);
     if (typeof window.resizeSelectLayer === "function") {
       window.resizeSelectLayer(target);
     }
     return done;
+  },
+  // 接下來還要用同一份素材：先不要收起來（省下存檔、關掉、再打開）。回傳放開用的函式
+  hold: (template) => {
+    const material = materialFor(template);
+    let held = true;
+    material.holds += 1;
+    return () => {
+      if (held) {
+        held = false;
+        material.holds -= 1;
+        scheduleMaterialPark();
+      }
+    };
+  },
+  // 現在就把素材複本存好收起來，不等閒置
+  saveNow: () => (typeof window.resizeParkNow === "function" ? window.resizeParkNow() : Promise.resolve()),
+  // 套入模板後使用者說完成了沒：沒完成的在進度表維持 ⚠️
+  setFinished: (template, name, finished) => {
+    const material = materialFor(template);
+    material.pending[finished ? "delete" : "add"](layerNameKey(name));
+    refreshProgress();
+    return saveMaterialIndex();
   },
   templates: () =>
     moduleStore.templates.filter((template) => template && template.values && template.values.variants.length),
@@ -5571,6 +5726,18 @@ window.resizeRemakeApi = {
       ? withRealMaterial(template, task)
       : task(await remakeSourceDoc(template)),
   infoFor: remakeInfoFor,
+  // 圖層在 layout 裡的框（算法跟 remakeInfoFor 一樣，不用開 PSD）；ratio＝圖層寬÷高，沒設框高時用
+  frameOf: (template, variant, name, ratio) => {
+    const canvas = variantCanvasSize(template.values, variant);
+    const spec = variant.elements[name];
+    let w = canvas.width;
+    let h = canvas.height;
+    if (!sameLayerName(name, "$BG") && Number(spec.widthPercent) > 0) {
+      w = Math.round((Number(spec.widthPercent) / 100) * canvas.width);
+      h = Number(spec.heightPercent) > 0 ? Math.round((Number(spec.heightPercent) / 100) * canvas.height) : Math.round(w / ratio);
+    }
+    return { w: Math.max(1, w), h: Math.max(1, h), canvasW: canvas.width, canvasH: canvas.height };
+  },
   current: () => ({
     template: currentResizeTemplate ? currentResizeTemplate() : null,
     variant: currentResizeVariant ? currentResizeVariant() : null,
@@ -6096,6 +6263,9 @@ async function applyRealMaterial(sourceName, template, openCopy) {
     // 全新的一份：調黑、換過的圖層、裁切範圍都不沿用上一份素材的
     material = { ...newRealMaterial(), holds: 1, doc, fileName: `${sourceName}（複本）`, names };
     setRealMaterial(template, material);
+    if (typeof window.showInProgress === "function") {
+      window.showInProgress(template.name);
+    }
     // 先健檢、再重新擷取預覽：對話框開著時 Photoshop 不能擷取，
     // 兩個同時進行會讓擷取卡住（留下 preview-temp、預覽一片空白）
     document.getElementById("real-material-label").textContent = `素材健檢中…（${sourceName}）`;
@@ -6162,7 +6332,8 @@ async function uploadRealLayer(name, template) {
 
 // 把檔案放進這個模板的素材取代（或新增）name：「上傳圖層psd」和 AI面板「套入模板」共用
 // getFiles(info, exists) → { 名稱: 檔案 }，null＝取消。回傳有沒有放成功
-async function replaceRealLayer(template, name, getFiles) {
+async function replaceRealLayer(template, name, getFiles, madeFor = null) {
+  const variant = madeFor || (currentResizeVariant ? currentResizeVariant() : null);
   const { names } = materialFor(template);
   // 量尺寸：當作真實素材沒有這個圖層，看樣板要多大
   const others = names.filter((item) => !sameLayerName(item, name));
@@ -6189,6 +6360,13 @@ async function replaceRealLayer(template, name, getFiles) {
         } else {
           material.overflows.delete(layerNameKey(name));
         }
+        const frame = variant ? progressFrame(template, variant, name) : null;
+        if (frame) {
+          material.madeFor.set(layerNameKey(name), { w: frame.w, h: frame.h });
+        } else {
+          material.madeFor.delete(layerNameKey(name));
+        }
+        material.pending.delete(layerNameKey(name));
         material.accepted.add(layerNameKey(name)); // 換上新圖（例如重新做好的 $Product）：預覽一律用真實素材
       }
       if (material.blackoutAll) {
@@ -7310,6 +7488,10 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
   }
   if (!isApply) {
     scheduleMaterialPark = () => scheduleParkMaster();
+    window.resizeParkNow = () => {
+      clearTimeout(parkTimer);
+      return parkMasterNow().catch(() => {});
+    };
   }
 
   function usingRealMaterial() {
@@ -8032,6 +8214,9 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
     if (state.elementName === "$BG" && isAutoCoverSpec(target)) {
       Object.assign(target, AUTO_COVER); // 欄位顯示的是鋪滿後的大小，不要把倍率存進模板
     }
+    refreshProgress(); // 框的比例可能改了
+    clearTimeout(state.frameTimer); // 拖拉、連按時只通知最後一次
+    state.frameTimer = setTimeout(notifyLayoutChanged, 300);
   }
 
   function naturalHeightPercent(name, spec) {
@@ -9811,28 +9996,17 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
     renderElementPicker();
     loadFields();
     updateHighlight();
-    notifyLayerSelected(name);
   }
 
-  // ----- 跟右邊「AI面板 → 圖層重製」的「重製圖層」同步選取（只有 Resize，套圖不同步） -----
-  function notifyLayerSelected(name) {
-    if (!isApply && !layerSyncing && typeof window.onResizeLayerSelected === "function") {
-      window.onResizeLayerSelected(name);
-    }
-  }
   if (!isApply) {
-    // AI面板選了圖層 → Resize 也選它；Resize 沒有這個圖層回傳 false
+    // AI面板選了圖層 → Resize 也選它；Resize 沒有這個圖層回傳 false。
+    // 只有這個方向會同步：在 Resize 點圖層只是看或調整，要按「AI圖層重製」右邊才會換
     window.resizeSelectLayer = (name) => {
       const target = editableNames().find((item) => sameLayerName(item, name));
       if (!target) {
         return false;
       }
-      layerSyncing = true;
-      try {
-        selectElement(target);
-      } finally {
-        layerSyncing = false;
-      }
+      selectElement(target);
       return true;
     };
   }
@@ -10701,6 +10875,7 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
     renderVariantPicker();
     loadFields();
     loadTemplateSource(currentTemplate());
+    notifyLayoutChanged();
   }
 
   /**
@@ -11866,7 +12041,8 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
       renderTemplatePicker(); // 點到分組標題：維持原本選的模板
       return;
     }
-    if (entry) {
+    // 用程式換選單時也會發 change：已經是這個尺寸就不用再選一次（會跳回第一個 layout）
+    if (entry && entry.index !== state.templateIndex) {
       selectTemplate(entry.index);
     }
   });
@@ -11882,7 +12058,11 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
     if (!currentTemplate() || !currentTemplate().values.variants.length) {
       return; // 選到的是「請按上傳」提示
     }
-    state.variantIndex = readPickerIndex(event);
+    showVariant(readPickerIndex(event));
+  });
+
+  function showVariant(index) {
+    state.variantIndex = index;
     if (usingRealMaterial()) {
       // 每個樣板用 $Product 代替的編號圖層不一樣，圖層清單和代替用的圖重算
       if (state.previewCache) {
@@ -11894,18 +12074,88 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
     updateVariantNameValidity();
     loadFields();
     renderPreview();
-  });
+    refreshProgress();
+    notifyLayoutChanged();
+  }
+
+  // AI面板 → 圖層重製：左邊換了尺寸或 layout，那邊的目標框要跟著換或提醒
+  function notifyLayoutChanged() {
+    if (!isApply && typeof window.onResizeLayoutChanged === "function") {
+      window.onResizeLayoutChanged();
+    }
+  }
+
+  // 進度表點格子：切到那個尺寸、layout、圖層；建議重製的直接帶到 AI面板 → 圖層重製
+  async function openFromProgress(template, variant, name, status) {
+    const index = templates().indexOf(template);
+    const layout = template.values.variants.indexOf(variant);
+    if (index < 0 || layout < 0 || state.drag || state.generating) {
+      return;
+    }
+    const remake = status === "todo" && typeof window.openLayerRemake === "function";
+    commitFields();
+    if (remake) {
+      resizePreviewPaused = true; // 圖層重製複製圖層時先不擷取預覽，做完再補
+    }
+    try {
+      if (index !== state.templateIndex) {
+        selectTemplate(index);
+        renderTemplatePicker();
+      }
+      if (layout !== state.variantIndex) {
+        showVariant(layout);
+        setPickerIndex(variantPicker, layout);
+      }
+      if (name) {
+        window.resizeSelectLayer(name);
+      }
+      if (status === "missing") {
+        setStatus(`${name} 缺圖層或是空的：按「上傳圖層psd」補上`);
+      }
+      if (remake) {
+        await window.openLayerRemake({ template, variant, layers: [name], keep: true });
+      }
+    } finally {
+      if (remake) {
+        resizePreviewPaused = false;
+        resumePreview();
+      }
+    }
+  }
+
+  if (!isApply) {
+    window.resizeProgressApi = {
+      keyOf: layerNameKey,
+      currentVariant,
+      open: openFromProgress,
+      // 已套素材的排前面，再來是有勾選下載、還沒套素材的
+      rows: () =>
+        exportableTemplates()
+          .map((template) => {
+            const ready = hasRealMaterial(template);
+            const picked = exportVariants(template);
+            if (!ready && !picked.length) {
+              return null;
+            }
+            const current = template === currentTemplate() ? currentVariant() : template.values.variants[0];
+            const variants = picked.length ? picked : [current].filter(Boolean);
+            return {
+              template,
+              ready,
+              variant: variants.includes(current) ? current : variants[0] || null, // 點尺寸名稱切到這個 layout
+              layouts: ready ? variants.map((variant) => ({ variant, cells: progressCells(template, variant) })) : [],
+            };
+          })
+          .filter(Boolean)
+          .sort((a, b) => Number(b.ready) - Number(a.ready)),
+    };
+  }
 
   elementPicker.addEventListener("change", (event) => {
     commitFields();
-    const previous = state.elementName;
     state.elementName = editableNames()[readPickerIndex(event)];
     loadFields();
     updateHighlight();
-    // 重畫下拉時 sp-picker 也會發 change：圖層真的換了才同步到 AI面板
-    if (state.elementName !== previous) {
-      notifyLayerSelected(state.elementName);
-    }
   });
 
   // 一邊打字一邊檢查有沒有重名
@@ -12571,6 +12821,7 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
     const checked = exportTemplates();
     el("export-all-check").checked =
       allFull(all);
+    refreshProgress(); // 進度表列的尺寸、layout 跟著勾選
     el("export-count").textContent = checked.length
       ? `已勾 ${checked.length} 個模板，共 ${exportCount(checked)} 張`
       : "沒勾：只產出目前的樣板";

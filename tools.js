@@ -303,6 +303,7 @@
     view.busy = true;
     const dirty = view.dirty;
     view.dirty = dirty || edits;
+    view.unsaved = view.unsaved || edits;
     try {
       await work(dirty);
     } catch (error) {
@@ -346,6 +347,7 @@
     view.rotation = {};
     view.selectedId = null;
     view.snapshot = null;
+    view.unsaved = false;
     closeTextEditor();
     $("btn-tool-blackout-all").style.display = "none";
     $("btn-tool-upload-real").style.display = "none";
@@ -355,7 +357,7 @@
   // ----- 上傳 -----
 
   $("btn-tool-upload").addEventListener("click", async () => {
-    if (view.busy) {
+    if (view.busy || !(await confirmLeave())) {
       return;
     }
     let file = null;
@@ -410,6 +412,16 @@
   // 關掉上一份工具複本 → makeCopy() 做出新複本（在 modal 裡跑）→ 載入預覽。
   // setup(copy)：載入預覽前要先設定的（例如要展開的 $ 群組）；pickSelected()：預設選哪個圖層 id
   async function loadToolCopy(makeCopy, fileName, setup, pickSelected) {
+    const busy = startBusy("帶入圖層中，Photoshop 會停一下…");
+    try {
+      await busy.ready;
+      return await openToolCopy(makeCopy, fileName, setup, pickSelected, busy);
+    } finally {
+      busy.done();
+    }
+  }
+
+  async function openToolCopy(makeCopy, fileName, setup, pickSelected, busy) {
     if (docOpen()) {
       const old = toolStore.doc;
       await runModal(() => closeDocumentQuietly(old), "關閉工具複本");
@@ -434,6 +446,7 @@
     $("btn-tool-blackout-all").style.display = "";
     $("btn-tool-upload-real").style.display = "";
     setStatus("擷取預覽中…");
+    await busy.update("擷取圖層預覽中…");
     refreshLayers();
     const picked = pickSelected ? pickSelected() : null;
     view.selectedId = picked != null ? picked : view.layers.length ? view.layers[0].id : null;
@@ -566,13 +579,7 @@
             variantName: info.variantName,
             sourceName: info.sourceName,
           };
-          // 下載檔名＝尺寸模板_layout_重製圖層（例：1200x628_AI_1223-1656_1200x628_1_$BG）；檔名不能用的字元換成 -
-          const nameParts = [info.templateName, info.variantName, info.layerName]
-            .map((part) => String(part || "").trim())
-            .filter(Boolean);
-          if (nameParts.length) {
-            toolStore.baseName = nameParts.join("_").replace(/[\\/:*?"<>|]/g, "-");
-          }
+          setLayerBaseName(info);
           const group = findLayerByName(copy, info.layerName);
           if (group && canSearchChildren(group)) {
             toolStore.expandName = info.layerName;
@@ -601,6 +608,14 @@
       view.busy = false;
     }
   };
+
+  // 下載檔名＝尺寸模板_layout_重製圖層（例：1200x628_AI_1223-1656_1200x628_1_$BG）；檔名不能用的字元換成 -
+  function setLayerBaseName({ templateName, variantName, layerName }) {
+    const parts = [templateName, variantName, layerName].map((part) => String(part || "").trim()).filter(Boolean);
+    if (parts.length) {
+      toolStore.baseName = parts.join("_").replace(/[\\/:*?"<>|]/g, "-");
+    }
+  }
 
   // ----- 選要重製的圖層：勾選圖層 → 下拉選一個帶進來 -----
   // 三種來源（remakePick.mode）：
@@ -645,6 +660,7 @@
     remakePick.loaded = "";
     remakePick.target = "";
     remakeStatus("");
+    $("btn-tool-use-left-frame").style.display = "none";
   }
 
   // 目前來源可以重製的圖層
@@ -673,13 +689,19 @@
     return [...list.slice(start), ...list.slice(0, start)].find((name) => !remakePick.done.has(name)) || "";
   }
 
-  async function advanceRemake(name) {
-    remakePick.done.add(name);
+  // 勾選框旁的 ✓
+  function markDone(name, done) {
+    remakePick.done[done ? "add" : "delete"](name);
     document.querySelectorAll("[data-remake-name]").forEach((node) => {
       node.textContent = remakeLabel(node.getAttribute("data-remake-name"));
     });
+  }
+
+  async function advanceRemake(name) {
+    markDone(name, true);
     const total = remakePick.checked.length;
     if (total < 2) {
+      remakeStatus(`✅ ${name} 已完成，請看左邊的預覽`);
       return;
     }
     const next = nextRemakeLayer();
@@ -690,7 +712,9 @@
     }
     remakePick.advancing = true;
     const finished = toolStore.doc;
+    const busy = startBusy(`${name} 完成，換到 ${next}…`);
     try {
+      await busy.ready;
       remakeStatus(`✅ ${name} 已套入，接著做 ${next}…`);
       await whenPhotoshopIdle(); // 左邊的預覽更新完再換，不跟它搶 Photoshop
       if (remakePick.target !== name || !remakePick.checked.includes(next)) {
@@ -705,6 +729,7 @@
       }
       startRemakeAuto();
     } finally {
+      busy.done();
       remakePick.advancing = false;
     }
   }
@@ -742,8 +767,13 @@
       const check = document.createElement("input");
       check.type = "checkbox";
       check.checked = remakePick.checked.includes(name);
-      check.addEventListener("change", () => {
-        remakePick.checked = names.filter((item) => (item === name ? check.checked : remakePick.checked.includes(item)));
+      check.addEventListener("change", async () => {
+        const next = names.filter((item) => (item === name ? check.checked : remakePick.checked.includes(item)));
+        if (leavesCurrent(next) && !(await confirmLeave())) {
+          check.checked = true;
+          return;
+        }
+        remakePick.checked = next;
         syncRemakeAll(names);
         renderRemakeTargets();
       });
@@ -768,6 +798,7 @@
     all.disabled = !names.length;
   }
   $("tool-remake-all").addEventListener("change", () => {
+    // 全部取消只是清空清單，帶進來的圖層還在；全選也不會換掉目前的
     remakePick.checked = $("tool-remake-all").checked ? remakeNames() : [];
     renderRemakeLayers();
   });
@@ -803,11 +834,47 @@
       remakePick.target = "";
       return Promise.resolve();
     }
-    const current = remakePick.loaded.split("|").pop() || "";
-    const index = Math.max(0, list.indexOf(current));
+    const index = Math.max(0, list.indexOf(loadedLayer()));
     setPickerIndex(picker, index);
     return selectRemakeTarget(list[index]);
   }
+
+  // 目前帶進來的圖層名稱
+  const loadedLayer = () => remakePick.loaded.split("|").pop() || "";
+
+  // 勾選改成 list 之後，會不會換掉目前帶進來的圖層
+  const leavesCurrent = (list) => docOpen() && list.length > 0 && Boolean(loadedLayer()) && !list.includes(loadedLayer());
+
+  const layerAiState = () =>
+    typeof window.layerAiState === "function" ? window.layerAiState() : { busy: false, prompt: false };
+
+  // 右邊有沒有做到一半的東西：正在跑、有還沒套入的版本或調整、Prompt 已經準備好還沒用
+  function remakeInProgress() {
+    if (view.busy) {
+      return true;
+    }
+    if (!docOpen()) {
+      return false;
+    }
+    const ai = layerAiState();
+    return ai.busy || view.unsaved || (ai.prompt && !remakePick.done.has(remakePick.target));
+  }
+
+  // 換圖層、重新上傳之前：還有沒套入模板的版本或 AI 正在跑就先問。回傳可不可以換
+  async function confirmLeave() {
+    const ai = layerAiState();
+    if (!docOpen() || !(view.unsaved || ai.busy)) {
+      return true;
+    }
+    const name = remakePick.target || "目前的圖層";
+    $("tool-leave-text").textContent = view.unsaved
+      ? `${name} 有還沒套入模板的版本或調整，換掉之後就找不回來了。\n要保留的話，請先按「取消」，再按「套入模板」。`
+      : `AI 正在處理 ${name}，換掉的話這次的結果會不見。`;
+    return showDialog($("tool-leave-dialog"), "還沒套入模板").catch(() => false);
+  }
+
+  $("btn-tool-leave-cancel").addEventListener("click", () => $("tool-leave-dialog").close("cancel"));
+  $("btn-tool-leave-ok").addEventListener("click", () => $("tool-leave-dialog").close("confirm"));
 
   // 選定「重製圖層」：左邊 Resize 也選同一個圖層，再拆出這個圖層
   function selectRemakeTarget(name) {
@@ -817,22 +884,6 @@
     }
     return loadRemakeLayer(name);
   }
-
-  // 左邊 Resize 選了圖層：有勾在「要重製的圖層」裡，右邊「重製圖層」也換成它
-  window.onResizeLayerSelected = (name) => {
-    const list = remakePick.checked;
-    const index = list.findIndex((item) => sameLayerName(item, name));
-    if (index < 0 || sameLayerName(remakePick.target || "", name)) {
-      return;
-    }
-    const picker = $("tool-remake-target");
-    if (!picker) {
-      return;
-    }
-    quietPickers();
-    setPickerIndex(picker, index);
-    selectRemakeTarget(list[index]);
-  };
 
   async function loadRemakeLayer(name) {
     if (!name) {
@@ -875,12 +926,105 @@
         }
         remakePick.loaded = key;
         await window.openLayerToolForKv(info);
-        remakeStatus(`新圖尺寸＝${name} 在 ${info.variantName} 的框 ${info.frameW}x${info.frameH}`);
+        showTargetNote();
       });
     } catch (error) {
       remakeStatus(`找不到來源 PSD：${error.message || error}`);
     }
   }
+
+  // 左邊目前選的 layout 裡，這個圖層的框；算不出來回傳 null
+  function leftFrame() {
+    const api = remakeApi();
+    const now = api ? api.current() : {};
+    const base = layoutCheck.base; // 剛帶進來的原圖，畫布＝圖層大小
+    if (!now.template || !now.variant || !toolStore.kvTarget || !base) {
+      return null;
+    }
+    const spec = (now.variant.elements || {})[remakePick.target];
+    if (!spec || spec.hidden) {
+      return null;
+    }
+    return { ...now, ...api.frameOf(now.template, now.variant, remakePick.target, base.width / base.height) };
+  }
+
+  // 「重製圖層」下面那行：照哪個 layout 的框做；左邊看的是別的 layout 時提醒，並可以改用左邊的框
+  function showTargetNote() {
+    const target = toolStore.kvTarget;
+    const button = $("btn-tool-use-left-frame");
+    button.style.display = "none";
+    if (remakePick.mode !== "module" || !target || !docOpen()) {
+      return;
+    }
+    const mine = `${target.layerName} 在 ${target.variantName} 的框 ${target.width}x${target.height}`;
+    const { template } = remakeApi().current();
+    if (template && remakePick.template && template.name !== remakePick.template.name) {
+      remakeStatus(`⚠️ 左邊現在是「${template.name}」，這裡還是「${remakePick.template.name}」：${mine}`);
+      return;
+    }
+    const left = leftFrame();
+    if (left && (left.w !== target.width || left.h !== target.height)) {
+      remakeStatus(
+        left.variant === remakePick.variant
+          ? `⚠️ 左邊的框改成 ${left.w}x${left.h} 了，這裡是照原本的 ${target.width}x${target.height}`
+          : `⚠️ 左邊現在是 ${left.variant.outputDocument}（框 ${left.w}x${left.h}），這裡是照 ${mine}`,
+      );
+      button.style.display = "";
+      return;
+    }
+    remakeStatus(`新圖尺寸＝${mine}`);
+  }
+
+  // 改成照左邊 layout 的框做：只換目標尺寸，圖檔和版本都不動
+  function useLeftFrame() {
+    const left = leftFrame();
+    if (!left) {
+      return;
+    }
+    remakePick.template = left.template;
+    remakePick.variant = left.variant;
+    remakePick.loaded = `module|${left.template.name}|${left.template.values.variants.indexOf(left.variant)}|${remakePick.target}`;
+    const previous = toolStore.kvTarget;
+    toolStore.kvTarget = {
+      ...previous,
+      width: left.w,
+      height: left.h,
+      canvasW: left.canvasW,
+      canvasH: left.canvasH,
+      variantName: left.variant.outputDocument || "",
+    };
+    setLayerBaseName(toolStore.kvTarget);
+    if (typeof window.onLayerTargetChanged === "function") {
+      window.onLayerTargetChanged();
+    }
+    showTargetNote();
+  }
+
+  $("btn-tool-use-left-frame").addEventListener("click", useLeftFrame);
+
+  // 左邊換了尺寸、layout，或調了這個圖層的框：右邊還沒開始做就直接改用新的框，做到一半的只提醒
+  window.onResizeLayoutChanged = () => {
+    if (remakePick.mode !== "module" || !docOpen() || view.busy) {
+      return;
+    }
+    const { template, variant } = remakeApi().current();
+    const sameSize = Boolean(template && remakePick.template) && template.name === remakePick.template.name;
+    const left = sameSize ? leftFrame() : null;
+    const target = toolStore.kvTarget;
+    const moved = left && target && (left.w !== target.width || left.h !== target.height);
+    if (sameSize && variant === remakePick.variant && !moved && $("btn-tool-use-left-frame").style.display === "none") {
+      return; // 沒有不一樣，下面那行維持原本的文字
+    }
+    if (
+      (moved || (left && variant !== remakePick.variant)) &&
+      !remakePick.done.has(remakePick.target) &&
+      !remakeInProgress()
+    ) {
+      useLeftFrame();
+      return;
+    }
+    showTargetNote();
+  };
 
   // kv：KV 開一份複本，只留這個圖層（群組列出子圖層；智慧型物件先轉成圖層），畫布裁成它的範圍
   async function loadKvLayer(name) {
@@ -1016,14 +1160,22 @@
       return;
     }
     const name = remakePick.checked[readPickerIndex(event)];
-    if (name) {
-      selectRemakeTarget(name);
+    if (!name || name === loadedLayer()) {
+      return;
     }
+    (async () => {
+      if (await confirmLeave()) {
+        selectRemakeTarget(name);
+        return;
+      }
+      quietPickers();
+      setPickerIndex($("tool-remake-target"), remakePick.checked.indexOf(remakePick.target));
+    })();
   });
 
   // 上傳kv.psd：讀出 KV 裡所有 $ 圖層，列成勾選框（不預勾）；勾了才拆出那個圖層
   $("btn-tool-upload-kv").addEventListener("click", async () => {
-    if (view.busy) {
+    if (view.busy || !(await confirmLeave())) {
       return;
     }
     let file = null;
@@ -1078,7 +1230,24 @@
     }
   };
 
-  window.openLayerRemake = async ({ template, variant, layers }) => {
+  // keep：正在做的就是這個圖層時不重新帶入（進度表點 ⚠️ 用），接著做就好
+  window.openLayerRemake = async ({ template, variant, layers, keep }) => {
+    if (
+      keep &&
+      docOpen() &&
+      remakePick.mode === "module" &&
+      remakePick.template === template &&
+      remakePick.variant === variant &&
+      loadedLayer() === layers[0] &&
+      remakeInProgress()
+    ) {
+      showTargetNote();
+      return;
+    }
+    if (!(await confirmLeave())) {
+      showTargetNote();
+      return;
+    }
     const tab = document.querySelector('[data-main-tab="tools"]');
     if (tab) {
       tab.click();
@@ -1997,6 +2166,9 @@
       );
       return;
     }
+    remakePick.advancing = true; // 問完之前不能再按一次
+    const busy = startBusy(`套入模板 1/3：儲存重製好的 ${name}…`);
+    await busy.ready;
     let file = null;
     try {
       const tempFolder = await localFileSystem.getTemporaryFolder();
@@ -2008,15 +2180,65 @@
         await doc.saveAs.psd(file, { embedColorProfile: true, maximizeCompatibility: true }, true);
       }, "工具：套入模板");
     } catch (error) {
+      busy.done();
+      remakePick.advancing = false;
       await app.showAlert(`存暫存檔失敗：${describeModalError(error)}`);
       return;
     }
-    const done = await api.placeRemade(name, file);
-    if (done) {
+    const release = api.hold(current); // 等一下還要從這份素材拆下一個圖層
+    let finished = false;
+    try {
+      await busy.update(`套入模板 2/3：把 ${name} 放進左邊…`);
+      if (!(await api.placeRemade(name, file, remakePick.template ? remakePick.variant : null))) {
+        return;
+      }
       setStatus(`已把重製的 ${name} 套入左邊的真實素材`);
-      await advanceRemake(name);
+      await busy.update("套入模板 3/3：更新左邊的預覽…");
+      await whenPhotoshopIdle(); // 跳窗開著時不能擷取預覽：先等左邊更新好，看得到結果再問
+      if (!remakePick.checked.some((item) => item !== name && !remakePick.done.has(item))) {
+        // 這是最後一個：素材先存好再問，按完就不用再等
+        release();
+        await api.saveNow();
+      }
+      busy.done();
+      finished = await askFinished(name);
+      await api.setFinished(current, name, finished);
+      if (!finished) {
+        release();
+        await api.saveNow(); // 還沒存的話現在存（上面會有提示），之後調整時才不會突然停住
+      }
+    } finally {
+      busy.done();
+      remakePick.advancing = false;
+      if (!finished) {
+        release();
+      }
+    }
+    if (!finished) {
+      if (remakePick.target === name) {
+        markDone(name, false); // 之前按過「已完成」又改的
+        remakeStatus(`${name} 已套入左邊看效果，還沒完成：可以繼續在這裡調整，好了再按「套入模板」`);
+      }
+      return;
+    }
+    try {
+      if (remakePick.target === name) {
+        view.unsaved = false; // 還沒完成的不算：版本留著，換圖層前會先問
+        await advanceRemake(name);
+      }
+    } finally {
+      release();
     }
   });
+
+  // 套入模板後問完成了沒；按「尚未」或關掉視窗回傳 false
+  function askFinished(name) {
+    $("tool-finish-text").textContent = `請問此圖層（${name}）是否已完成重製？`;
+    return showDialog($("tool-finish-dialog"), "套入模板").catch(() => false);
+  }
+
+  $("btn-tool-finish-no").addEventListener("click", () => $("tool-finish-dialog").close("cancel"));
+  $("btn-tool-finish-yes").addEventListener("click", () => $("tool-finish-dialog").close("confirm"));
 
   $("btn-tool-layer-blackout").addEventListener("click", () =>
     task("圖層調黑", async () => {
@@ -2834,6 +3056,7 @@
     versions.index = 0;
     versions.count = 0;
     view.dirty = false;
+    view.unsaved = false; // 有沒有還沒套入模板的版本／調整，換圖層前要先問（見 confirmLeave）
     renderVersions();
   }
 
@@ -2844,6 +3067,7 @@
     versions.list.push({ label: `第 ${versions.count} 版（${kind} ${versionTime()}）`, snap });
     versions.index = versions.list.length - 1;
     view.dirty = false;
+    view.unsaved = true;
     renderVersions();
   }
 

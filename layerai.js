@@ -610,6 +610,22 @@
     showView("result");
   }
 
+  // tools.js 用：換圖層之前看有沒有做到一半的
+  window.layerAiState = () => ({ busy: dialogHost.busy(), prompt: Boolean(text(promptBox).trim()) });
+
+  // 目標改成別的 layout 的框（圖檔、版本不變）：換新圖尺寸；Prompt 沒手動改過就跟著重算
+  window.onLayerTargetChanged = () => {
+    const untouched = Boolean(text(promptBox).trim()) && text(promptBox) === builtPrompt;
+    fillFromTool(true);
+    if (untouched) {
+      try {
+        updatePrompt();
+      } catch (error) {
+        log(`❌ ${error.message || error}`);
+      }
+    }
+  };
+
   window.onLayerToolLoaded = () => {
     resetForNewLayer();
     const info = fillFromTool(true);
