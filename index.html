@@ -2151,13 +2151,22 @@
 
             <!-- 素材健檢：上傳 KV 後列出缺圖層、空圖層、缺字型、解析度不足（kvcheck.js） -->
             <dialog id="kv-health-dialog">
-              <div class="dialog-body" style="min-width: 420px; max-width: 560px">
+              <div
+                class="dialog-body"
+                style="min-width: 420px; max-width: 560px"
+              >
                 <div id="kv-health-list"></div>
-                <p id="kv-health-hint" class="dialog-text" style="text-align: left; font-size: 12px">
+                <p
+                  id="kv-health-hint"
+                  class="dialog-text"
+                  style="text-align: left; font-size: 12px"
+                >
                   假圖只用在預覽，產出時會少這一塊；有檔案可以按「上傳」補上。
                 </p>
                 <div class="settings-row">
-                  <sp-button id="btn-kv-health-ok" variant="cta">確認</sp-button>
+                  <sp-button id="btn-kv-health-ok" variant="cta"
+                    >確認</sp-button
+                  >
                 </div>
               </div>
             </dialog>
@@ -2375,10 +2384,30 @@
                   <div class="picker-title-row is-wrap">
                     <span class="picker-title">圖層</span>
                     <div class="title-buttons">
-                      <div class="pill-btn" data-role="btn-sync-layer" title="把目前選的圖層換成 Photoshop 目前開著的 PSD 裡的同名圖層（含還沒存檔的修改），其他圖層不動；你的檔案不會被改到">同步素材</div>
-                      <div class="pill-btn" data-role="btn-sync-sizes">同步大小</div>
-                      <div class="pill-btn" data-role="btn-ai-remake" title="把目前選的圖層（含裡面的子圖層）帶到「AI面板 → 圖層重製」，目標尺寸＝這個 layout 裡它的框">AI重製</div>
-                      <div class="pill-btn" data-role="btn-upload-layer" title="選一個檔案（psd／png／jpg…）放進真實素材，取代目前選的圖層">上傳.psd</div>
+                      <div
+                        class="pill-btn"
+                        data-role="btn-sync-layer"
+                        title="把目前選的圖層換成 Photoshop 目前開著的 PSD 裡的同名圖層（含還沒存檔的修改），其他圖層不動；你的檔案不會被改到"
+                      >
+                        同步素材
+                      </div>
+                      <div class="pill-btn" data-role="btn-sync-sizes">
+                        同步大小
+                      </div>
+                      <div
+                        class="pill-btn"
+                        data-role="btn-ai-remake"
+                        title="把目前選的圖層（含裡面的子圖層）帶到「AI面板 → 圖層重製」，目標尺寸＝這個 layout 裡它的框"
+                      >
+                        AI重製
+                      </div>
+                      <div
+                        class="pill-btn"
+                        data-role="btn-upload-layer"
+                        title="選一個檔案（psd／png／jpg…）放進真實素材，取代目前選的圖層"
+                      >
+                        上傳.psd
+                      </div>
                       <button
                         type="button"
                         class="small-btn"
@@ -2923,7 +2952,11 @@
                     在此樣板隱藏這個圖層
                   </label>
                 </div>
-                <div class="progress-hidden" data-role="hidden-names" style="display: none"></div>
+                <div
+                  class="progress-hidden"
+                  data-role="hidden-names"
+                  style="display: none"
+                ></div>
                 <div class="settings-field-row">
                   <label>填滿</label>
                   <!-- 圖層放進框的方式；沒選過時依名稱：$Model、$Thumb 裁切填滿，$Product、$Logo 等比放入 -->
@@ -3015,16 +3048,29 @@
                 <div id="export-check-list" class="export-check-list"></div>
               </div>
               <dialog id="export-check-dialog">
-                <div class="dialog-body" style="min-width: 380px; max-width: 520px">
-                  <p class="dialog-text" style="text-align: left">產出的圖還有這些問題，要照樣下載嗎？</p>
+                <div
+                  class="dialog-body"
+                  style="min-width: 380px; max-width: 520px"
+                >
+                  <p class="dialog-text" style="text-align: left">
+                    產出的圖還有這些問題，要照樣下載嗎？
+                  </p>
                   <p
                     id="export-check-text"
                     class="dialog-text"
-                    style="white-space: pre-wrap; text-align: left; font-size: 13px"
+                    style="
+                      white-space: pre-wrap;
+                      text-align: left;
+                      font-size: 13px;
+                    "
                   ></p>
                   <div class="settings-row">
-                    <sp-button id="btn-export-check-back" variant="secondary">回去修改</sp-button>
-                    <sp-button id="btn-export-check-go" variant="cta">照樣下載</sp-button>
+                    <sp-button id="btn-export-check-back" variant="secondary"
+                      >回去修改</sp-button
+                    >
+                    <sp-button id="btn-export-check-go" variant="cta"
+                      >照樣下載</sp-button
+                    >
                   </div>
                 </div>
               </dialog>
@@ -3798,7 +3844,11 @@
                     在此樣板隱藏這個圖層
                   </label>
                 </div>
-                <div class="progress-hidden" data-role="hidden-names" style="display: none"></div>
+                <div
+                  class="progress-hidden"
+                  data-role="hidden-names"
+                  style="display: none"
+                ></div>
                 <div class="settings-field-row">
                   <label>填滿</label>
                   <!-- 圖層放進框的方式；沒選過時依名稱：$Model、$Thumb 裁切填滿，$Product、$Logo 等比放入 -->
@@ -4291,9 +4341,14 @@
               <div id="progress-title" class="progress-title">▶ 進度表</div>
               <div id="progress-body" style="display: none">
                 <div id="progress-list" class="progress-list"></div>
-                <div id="progress-hidden" class="progress-hidden" style="display: none"></div>
+                <div
+                  id="progress-hidden"
+                  class="progress-hidden"
+                  style="display: none"
+                ></div>
                 <div class="progress-legend">
-                  ✅ 已重製　● 直接能用　⚠️ 建議重製　❌ 缺圖層　－ 沒用到（點格子可以跳過去）
+                  ✅ 已重製　● 直接能用　⚠️ 建議重製　❌ 缺圖層　－
+                  沒用到（點格子可以跳過去）
                 </div>
               </div>
             </div>
@@ -4303,23 +4358,34 @@
               <div class="dialog-body" style="min-width: 320px">
                 <p id="tool-finish-text" class="dialog-text"></p>
                 <div class="settings-row">
-                  <sp-button id="btn-tool-finish-no" variant="secondary">尚未</sp-button>
-                  <sp-button id="btn-tool-finish-yes" variant="cta">已完成</sp-button>
+                  <sp-button id="btn-tool-finish-no" variant="secondary"
+                    >尚未</sp-button
+                  >
+                  <sp-button id="btn-tool-finish-yes" variant="cta"
+                    >已完成</sp-button
+                  >
                 </div>
               </div>
             </dialog>
 
             <!-- 換圖層前：還有沒套入模板的版本 -->
             <dialog id="tool-leave-dialog">
-              <div class="dialog-body" style="min-width: 360px; max-width: 480px">
+              <div
+                class="dialog-body"
+                style="min-width: 360px; max-width: 480px"
+              >
                 <p
                   id="tool-leave-text"
                   class="dialog-text"
                   style="white-space: pre-wrap; text-align: left"
                 ></p>
                 <div class="settings-row">
-                  <sp-button id="btn-tool-leave-cancel" variant="secondary">取消</sp-button>
-                  <sp-button id="btn-tool-leave-ok" variant="cta">不保留，直接換</sp-button>
+                  <sp-button id="btn-tool-leave-cancel" variant="secondary"
+                    >取消</sp-button
+                  >
+                  <sp-button id="btn-tool-leave-ok" variant="cta"
+                    >不保留，直接換</sp-button
+                  >
                 </div>
               </div>
             </dialog>
@@ -4421,7 +4487,11 @@
                     </button>
                   </div>
                 </div>
-                <sp-picker id="tool-version-picker" size="m" style="width: 100%">
+                <sp-picker
+                  id="tool-version-picker"
+                  size="m"
+                  style="width: 100%"
+                >
                   <sp-menu slot="options"></sp-menu>
                 </sp-picker>
               </div>
@@ -4545,7 +4615,11 @@
                   >
                     自動對齊
                   </button>
-                  <button type="button" class="small-btn" id="btn-tool-check-ignore">
+                  <button
+                    type="button"
+                    class="small-btn"
+                    id="btn-tool-check-ignore"
+                  >
                     忽略
                   </button>
                 </div>
@@ -4846,84 +4920,90 @@
                AI 服務、模型、思考程度自己選（跟「AI工具」互不影響）；API Key 共用「AI工具」存的 -->
               <div class="divider"></div>
               <div id="tool-layer-ai" class="prompt-layout-fields">
-              <!-- AI 設定：平常收起來，點這一行展開（askai.js 的 settingsFold） -->
-              <div
-                id="tool-ai-settings-head"
-                class="ai-row ai-settings-head"
-                title="點一下展開／收合 AI 服務、模型、思考程度"
-              >
-                <span id="tool-ai-settings-title" class="prompt-label">▶ AI 設定</span>
-                    <span
-                      id="tool-ai-token-total"
-                      class="prompt-unit"
-                      style="margin-left: auto"
-                      title="這台電腦累計：圖層重製、圖層配對、新增尺寸版型都算；每個 AI 服務分開計"
-                    ></span>
-              </div>
-              <div id="tool-ai-settings-body" class="prompt-layout-fields" style="display: none; width: 100%">
-                <div class="prompt-field">
-                  <div class="ai-row">
-                    <span class="prompt-label">AI 服務</span>
-                  </div>
-                  <sp-picker
-                    id="tool-ai-provider"
-                    size="m"
-                    label="請選擇 AI 服務"
-                    style="width: 100%"
+                <!-- AI 設定：平常收起來，點這一行展開（askai.js 的 settingsFold） -->
+                <div
+                  id="tool-ai-settings-head"
+                  class="ai-row ai-settings-head"
+                  title="點一下展開／收合 AI 服務、模型、思考程度"
+                >
+                  <span id="tool-ai-settings-title" class="prompt-label"
+                    >▶ AI 設定</span
                   >
-                    <sp-menu slot="options">
-                      <sp-menu-item value="gemini" selected
-                        >Google Gemini（有免費方案）</sp-menu-item
-                      >
-                      <sp-menu-item value="claude"
-                        >Anthropic Claude</sp-menu-item
-                      >
-                    </sp-menu>
-                  </sp-picker>
-                  <span id="tool-ai-key-status" class="prompt-unit"></span>
+                  <span
+                    id="tool-ai-token-total"
+                    class="prompt-unit"
+                    style="margin-left: auto"
+                    title="這台電腦累計：圖層重製、圖層配對、新增尺寸版型都算；每個 AI 服務分開計"
+                  ></span>
                 </div>
-                <div class="prompt-field">
-                  <span class="prompt-label"
-                    >模型（只用在圖層重製，跟「新增尺寸版型」各選各的）</span
-                  >
-                  <div class="real-material-row">
-                    <input
-                      id="tool-ai-model"
-                      class="prompt-input"
-                      style="flex: 1"
-                      value="gemini-3.8-flash"
-                    />
-                    <button
-                      type="button"
-                      id="btn-tool-ai-list-models"
-                      class="small-btn"
+                <div
+                  id="tool-ai-settings-body"
+                  class="prompt-layout-fields"
+                  style="display: none; width: 100%"
+                >
+                  <div class="prompt-field">
+                    <div class="ai-row">
+                      <span class="prompt-label">AI 服務</span>
+                    </div>
+                    <sp-picker
+                      id="tool-ai-provider"
+                      size="m"
+                      label="請選擇 AI 服務"
+                      style="width: 100%"
                     >
-                      列出可用模型
-                    </button>
+                      <sp-menu slot="options">
+                        <sp-menu-item value="gemini" selected
+                          >Google Gemini（有免費方案）</sp-menu-item
+                        >
+                        <sp-menu-item value="claude"
+                          >Anthropic Claude</sp-menu-item
+                        >
+                      </sp-menu>
+                    </sp-picker>
+                    <span id="tool-ai-key-status" class="prompt-unit"></span>
+                  </div>
+                  <div class="prompt-field">
+                    <span class="prompt-label"
+                      >模型（只用在圖層重製，跟「新增尺寸版型」各選各的）</span
+                    >
+                    <div class="real-material-row">
+                      <input
+                        id="tool-ai-model"
+                        class="prompt-input"
+                        style="flex: 1"
+                        value="gemini-3.8-flash"
+                      />
+                      <button
+                        type="button"
+                        id="btn-tool-ai-list-models"
+                        class="small-btn"
+                      >
+                        列出可用模型
+                      </button>
+                    </div>
+                  </div>
+                  <div class="prompt-field" id="tool-ai-thinking-field">
+                    <span class="prompt-label"
+                      >思考程度（Gemini 3
+                      以後的模型；越低越快，但排版可能比較粗）</span
+                    >
+                    <sp-picker
+                      id="tool-ai-thinking"
+                      size="m"
+                      label="思考程度"
+                      style="width: 100%"
+                    >
+                      <sp-menu slot="options">
+                        <sp-menu-item value="LOW" selected
+                          >低（快，建議先用這個）</sp-menu-item
+                        >
+                        <sp-menu-item value="MEDIUM">中</sp-menu-item>
+                        <sp-menu-item value="HIGH">高（最慢）</sp-menu-item>
+                        <sp-menu-item value="">模型預設</sp-menu-item>
+                      </sp-menu>
+                    </sp-picker>
                   </div>
                 </div>
-                <div class="prompt-field" id="tool-ai-thinking-field">
-                  <span class="prompt-label"
-                    >思考程度（Gemini 3
-                    以後的模型；越低越快，但排版可能比較粗）</span
-                  >
-                  <sp-picker
-                    id="tool-ai-thinking"
-                    size="m"
-                    label="思考程度"
-                    style="width: 100%"
-                  >
-                    <sp-menu slot="options">
-                      <sp-menu-item value="LOW" selected
-                        >低（快，建議先用這個）</sp-menu-item
-                      >
-                      <sp-menu-item value="MEDIUM">中</sp-menu-item>
-                      <sp-menu-item value="HIGH">高（最慢）</sp-menu-item>
-                      <sp-menu-item value="">模型預設</sp-menu-item>
-                    </sp-menu>
-                  </sp-picker>
-                </div>
-              </div>
                 <div class="divider"></div>
                 <span class="prompt-label">AI 重排圖層</span>
                 <button
@@ -5343,103 +5423,107 @@
             class="prompt-layout-fields"
             style="display: none"
           >
-              <!-- AI 設定：平常收起來，點這一行展開（askai.js 的 settingsFold） -->
-              <div
-                id="ai-settings-head"
-                class="ai-row ai-settings-head"
-                title="點一下展開／收合 AI 服務、模型、思考程度"
-              >
-                <span id="ai-settings-title" class="prompt-label">▶ AI 設定</span>
+            <!-- AI 設定：平常收起來，點這一行展開（askai.js 的 settingsFold） -->
+            <div
+              id="ai-settings-head"
+              class="ai-row ai-settings-head"
+              title="點一下展開／收合 AI 服務、模型、思考程度"
+            >
+              <span id="ai-settings-title" class="prompt-label">▶ AI 設定</span>
+            </div>
+            <div
+              id="ai-settings-body"
+              class="prompt-layout-fields"
+              style="display: none; width: 100%"
+            >
+              <div class="prompt-field">
+                <span class="prompt-label">AI 服務</span>
+                <sp-picker
+                  id="ai-provider"
+                  size="m"
+                  label="請選擇 AI 服務"
+                  style="width: 100%"
+                >
+                  <sp-menu slot="options">
+                    <sp-menu-item value="gemini" selected
+                      >Google Gemini（有免費方案）</sp-menu-item
+                    >
+                    <sp-menu-item value="claude">Anthropic Claude</sp-menu-item>
+                  </sp-menu>
+                </sp-picker>
               </div>
-              <div id="ai-settings-body" class="prompt-layout-fields" style="display: none; width: 100%">
-            <div class="prompt-field">
-              <span class="prompt-label">AI 服務</span>
-              <sp-picker
-                id="ai-provider"
-                size="m"
-                label="請選擇 AI 服務"
-                style="width: 100%"
-              >
-                <sp-menu slot="options">
-                  <sp-menu-item value="gemini" selected
-                    >Google Gemini（有免費方案）</sp-menu-item
+              <div class="prompt-field">
+                <span class="prompt-label"
+                  >API Key（只存在這台電腦的 UXP
+                  安全儲存區，不會寫進程式碼；每個服務各存一把）</span
+                >
+                <div class="real-material-row">
+                  <input
+                    id="claude-api-key"
+                    class="prompt-input"
+                    type="password"
+                    style="flex: 1"
+                    placeholder="貼上 API Key"
+                  />
+                  <button
+                    type="button"
+                    id="btn-claude-save-key"
+                    class="small-btn"
                   >
-                  <sp-menu-item value="claude">Anthropic Claude</sp-menu-item>
-                </sp-menu>
-              </sp-picker>
-            </div>
-            <div class="prompt-field">
-              <span class="prompt-label"
-                >API Key（只存在這台電腦的 UXP
-                安全儲存區，不會寫進程式碼；每個服務各存一把）</span
-              >
-              <div class="real-material-row">
-                <input
-                  id="claude-api-key"
-                  class="prompt-input"
-                  type="password"
-                  style="flex: 1"
-                  placeholder="貼上 API Key"
-                />
-                <button
-                  type="button"
-                  id="btn-claude-save-key"
-                  class="small-btn"
-                >
-                  儲存 Key
-                </button>
-                <button
-                  type="button"
-                  id="btn-claude-clear-key"
-                  class="small-btn"
-                >
-                  清除
-                </button>
-              </div>
-              <span id="claude-key-status" class="prompt-unit"></span>
-            </div>
-            <div class="prompt-field">
-              <span class="prompt-label">模型</span>
-              <div class="real-material-row">
-                <input
-                  id="claude-model"
-                  class="prompt-input"
-                  style="flex: 1"
-                  value="gemini-3.8-flash"
-                />
-                <button
-                  type="button"
-                  id="btn-ai-list-models"
-                  class="small-btn"
-                  title="列出這把 Key 能用的模型（顯示在下面的回傳框）"
-                >
-                  列出可用模型
-                </button>
-              </div>
-            </div>
-            <div class="prompt-field" id="ai-thinking-field">
-              <span class="prompt-label"
-                >思考程度（Gemini 3
-                以後的模型；越低越快，但排版可能比較粗）</span
-              >
-              <sp-picker
-                id="ai-thinking"
-                size="m"
-                label="思考程度"
-                style="width: 100%"
-              >
-                <sp-menu slot="options">
-                  <sp-menu-item value="LOW" selected
-                    >低（快，建議先用這個）</sp-menu-item
+                    儲存 Key
+                  </button>
+                  <button
+                    type="button"
+                    id="btn-claude-clear-key"
+                    class="small-btn"
                   >
-                  <sp-menu-item value="MEDIUM">中</sp-menu-item>
-                  <sp-menu-item value="HIGH">高（最慢）</sp-menu-item>
-                  <sp-menu-item value="">模型預設</sp-menu-item>
-                </sp-menu>
-              </sp-picker>
-            </div>
+                    清除
+                  </button>
+                </div>
+                <span id="claude-key-status" class="prompt-unit"></span>
               </div>
-              <div class="divider"></div>
+              <div class="prompt-field">
+                <span class="prompt-label">模型</span>
+                <div class="real-material-row">
+                  <input
+                    id="claude-model"
+                    class="prompt-input"
+                    style="flex: 1"
+                    value="gemini-3.8-flash"
+                  />
+                  <button
+                    type="button"
+                    id="btn-ai-list-models"
+                    class="small-btn"
+                    title="列出這把 Key 能用的模型（顯示在下面的回傳框）"
+                  >
+                    列出可用模型
+                  </button>
+                </div>
+              </div>
+              <div class="prompt-field" id="ai-thinking-field">
+                <span class="prompt-label"
+                  >思考程度（Gemini 3
+                  以後的模型；越低越快，但排版可能比較粗）</span
+                >
+                <sp-picker
+                  id="ai-thinking"
+                  size="m"
+                  label="思考程度"
+                  style="width: 100%"
+                >
+                  <sp-menu slot="options">
+                    <sp-menu-item value="LOW" selected
+                      >低（快，建議先用這個）</sp-menu-item
+                    >
+                    <sp-menu-item value="MEDIUM">中</sp-menu-item>
+                    <sp-menu-item value="HIGH">高（最慢）</sp-menu-item>
+                    <sp-menu-item value="">模型預設</sp-menu-item>
+                  </sp-menu>
+                </sp-picker>
+              </div>
+            </div>
+            <div class="divider"></div>
             <div class="prompt-field">
               <span class="prompt-label" style="margin-top: 8px"
                 >Prompt 設定</span
@@ -5633,7 +5717,10 @@
               >
                 ═══ 拖拉調整高度 ═══
               </div>
-              <div class="picker-title-row" style="margin: 8px 0 4px; height: auto">
+              <div
+                class="picker-title-row"
+                style="margin: 8px 0 4px; height: auto"
+              >
                 <span class="prompt-label"
                   >排版說明（每行一條，原樣放進
                   Prompt；這個案子要怎麼排寫在這裡，不會記到下次。上傳 Demo圖
@@ -5802,114 +5889,117 @@
               <!-- 圖層配對、AI產prompt：跟「圖層重製」同一套跳窗（askai.js） -->
               <!-- 送出前：新尺寸跟已經有的尺寸相似，問要沿用還是透過 AI（sizereuse.js） -->
               <dialog id="size-reuse-dialog">
-                <div class="dialog-body" style="min-width: 400px; max-width: 520px">
+                <div
+                  class="dialog-body"
+                  style="min-width: 400px; max-width: 520px"
+                >
                   <p
                     id="size-reuse-text"
                     class="dialog-text"
                     style="white-space: pre-wrap; text-align: left"
                   ></p>
                   <div class="settings-row">
-                    <sp-button id="btn-size-reuse-ai" variant="secondary">透過AI產新尺寸</sp-button>
-                    <sp-button id="btn-size-reuse-ok" variant="cta">套用相似尺寸</sp-button>
+                    <sp-button id="btn-size-reuse-ok" variant="cta"
+                      >套用相似尺寸</sp-button
+                    >
+                    <sp-button id="btn-size-reuse-ai" variant="secondary"
+                      >透過AI產新尺寸</sp-button
+                    >
                   </div>
                 </div>
               </dialog>
 
               <dialog id="ai-size-match-dialog">
-                  <div class="dialog-body ai-match-body">
-                    <span class="prompt-label">Prompt（可以修改）：</span>
-                    <textarea
-                      id="ai-size-match-prompt"
-                      class="prompt-textarea"
-                      rows="4"
-                      style="height: 80px; min-height: 80px"
-                    ></textarea>
-                    <div class="settings-row">
-                      <sp-button id="btn-ai-size-match-send" variant="cta"
-                        >送出</sp-button
-                      >
-                      <sp-button
-                        id="btn-ai-size-match-stop"
-                        variant="secondary"
-                        style="display: none"
-                        >停止</sp-button
-                      >
-                    </div>
-                    <span class="prompt-label">AI回應訊息：</span>
-                    <textarea
-                      id="ai-size-match-log"
-                      class="prompt-textarea"
-                      rows="7"
-                      readonly
-                      style="height: 130px; min-height: 130px"
-                    ></textarea>
-                    <span class="prompt-label"
-                      >圖層配對（AI 配錯可以用下拉改）：</span
+                <div class="dialog-body ai-match-body">
+                  <span class="prompt-label">Prompt（可以修改）：</span>
+                  <textarea
+                    id="ai-size-match-prompt"
+                    class="prompt-textarea"
+                    rows="4"
+                    style="height: 80px; min-height: 80px"
+                  ></textarea>
+                  <div class="settings-row">
+                    <sp-button id="btn-ai-size-match-send" variant="cta"
+                      >送出</sp-button
                     >
-                    <div id="ai-size-match-list" class="ai-match-list"></div>
-                    <div class="settings-row">
-                      <sp-button
-                        id="btn-ai-size-match-cancel"
-                        variant="secondary"
-                        >取消</sp-button
-                      >
-                      <sp-button id="btn-ai-size-match-ok" variant="cta"
-                        >確定</sp-button
-                      >
-                    </div>
+                    <sp-button
+                      id="btn-ai-size-match-stop"
+                      variant="secondary"
+                      style="display: none"
+                      >停止</sp-button
+                    >
                   </div>
-                </dialog>
+                  <span class="prompt-label">AI回應訊息：</span>
+                  <textarea
+                    id="ai-size-match-log"
+                    class="prompt-textarea"
+                    rows="7"
+                    readonly
+                    style="height: 130px; min-height: 130px"
+                  ></textarea>
+                  <span class="prompt-label"
+                    >圖層配對（AI 配錯可以用下拉改）：</span
+                  >
+                  <div id="ai-size-match-list" class="ai-match-list"></div>
+                  <div class="settings-row">
+                    <sp-button id="btn-ai-size-match-cancel" variant="secondary"
+                      >取消</sp-button
+                    >
+                    <sp-button id="btn-ai-size-match-ok" variant="cta"
+                      >確定</sp-button
+                    >
+                  </div>
+                </div>
+              </dialog>
               <dialog id="ai-size-rules-dialog">
-                  <div class="dialog-body ai-match-body">
-                    <div class="ai-row">
-                      <span class="prompt-label">Prompt（可以修改）：</span>
-                    </div>
-                    <textarea
-                      id="ai-size-rules-prompt"
-                      class="prompt-textarea"
-                      rows="7"
-                      style="height: 140px; min-height: 140px"
-                    ></textarea>
-                    <div class="settings-row">
-                      <sp-button id="btn-ai-size-rules-send" variant="cta"
-                        >送出</sp-button
-                      >
-                      <sp-button
-                        id="btn-ai-size-rules-stop"
-                        variant="secondary"
-                        style="display: none"
-                        >停止</sp-button
-                      >
-                    </div>
-                    <span class="prompt-label">AI回應訊息：</span>
-                    <textarea
-                      id="ai-size-rules-log"
-                      class="prompt-textarea"
-                      rows="7"
-                      readonly
-                      style="height: 130px; min-height: 130px"
-                    ></textarea>
-                    <span class="prompt-label"
-                      >AI產出的 prompt（可以修改）：</span
-                    >
-                    <textarea
-                      id="ai-size-rules-result"
-                      class="prompt-textarea"
-                      rows="10"
-                      style="height: 220px; min-height: 220px"
-                    ></textarea>
-                    <div class="settings-row">
-                      <sp-button
-                        id="btn-ai-size-rules-cancel"
-                        variant="secondary"
-                        >取消</sp-button
-                      >
-                      <sp-button id="btn-ai-size-rules-ok" variant="cta"
-                        >確定</sp-button
-                      >
-                    </div>
+                <div class="dialog-body ai-match-body">
+                  <div class="ai-row">
+                    <span class="prompt-label">Prompt（可以修改）：</span>
                   </div>
-                </dialog>
+                  <textarea
+                    id="ai-size-rules-prompt"
+                    class="prompt-textarea"
+                    rows="7"
+                    style="height: 140px; min-height: 140px"
+                  ></textarea>
+                  <div class="settings-row">
+                    <sp-button id="btn-ai-size-rules-send" variant="cta"
+                      >送出</sp-button
+                    >
+                    <sp-button
+                      id="btn-ai-size-rules-stop"
+                      variant="secondary"
+                      style="display: none"
+                      >停止</sp-button
+                    >
+                  </div>
+                  <span class="prompt-label">AI回應訊息：</span>
+                  <textarea
+                    id="ai-size-rules-log"
+                    class="prompt-textarea"
+                    rows="7"
+                    readonly
+                    style="height: 130px; min-height: 130px"
+                  ></textarea>
+                  <span class="prompt-label"
+                    >AI產出的 prompt（可以修改）：</span
+                  >
+                  <textarea
+                    id="ai-size-rules-result"
+                    class="prompt-textarea"
+                    rows="10"
+                    style="height: 220px; min-height: 220px"
+                  ></textarea>
+                  <div class="settings-row">
+                    <sp-button id="btn-ai-size-rules-cancel" variant="secondary"
+                      >取消</sp-button
+                    >
+                    <sp-button id="btn-ai-size-rules-ok" variant="cta"
+                      >確定</sp-button
+                    >
+                  </div>
+                </div>
+              </dialog>
               <dialog id="ai-models-dialog">
                 <div class="dialog-body ai-models-body">
                   <input

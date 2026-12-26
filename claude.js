@@ -1768,10 +1768,19 @@
     if (bindDecided) {
       return [];
     }
-    bindGroups = groups.map((names) => ({ names: allLayers.filter((name) => names.includes(name)), on: true }));
-    decideBinds();
+    // 勾了「可改比例」的要換形狀，不能跟別的綁在一起（例如上次這份 KV 綁過，這次要把 $Subhead 改成一列）：
+    // 這種群組只列出來、不勾
+    bindGroups = groups.map((names) => ({
+      names: allLayers.filter((name) => names.includes(name)),
+      on: !names.some((name) => isFree(name)),
+    }));
+    if (bindGroups.every((group) => group.on)) {
+      decideBinds();
+    } else {
+      bindDecided = true; // 只有這次不綁，記住的群組留給別的尺寸用
+    }
     renderBinds();
-    return bindGroups.map((group) => group.names.join("＋"));
+    return bindGroups.filter((group) => group.on).map((group) => group.names.join("＋"));
   }
 
   // 綁在一起的形狀固定，不能同時「可改比例」

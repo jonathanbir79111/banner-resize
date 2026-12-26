@@ -4867,15 +4867,27 @@ function whenDialogsClosed() {
   return new Promise((resolve) => dialogWaiters.push(resolve));
 }
 
+// 開了不到這麼久就自己關掉（人來不及按）：不是使用者關的，再開一次
+const DIALOG_BLINK_MS = 200;
+
 // 跳窗關掉後先讓畫面更新，再做後面的事：馬上接著做，跳窗會停在畫面上、按鈕像卡住
 const DIALOG_CLOSE_MS = 80;
 
 function showDialog(dialog, title, options = {}) {
   openDialogCount += 1;
-  const show = dialog.uxpShowModal
-    ? dialog.uxpShowModal({ title, resize: "none", ...options })
-    : dialog.showModal();
-  return Promise.resolve(show)
+  const open = async (retry) => {
+    const start = Date.now();
+    const result = await (dialog.uxpShowModal
+      ? dialog.uxpShowModal({ title, resize: "none", ...options })
+      : dialog.showModal());
+    if (result !== "confirm" && Date.now() - start < DIALOG_BLINK_MS && retry > 0) {
+      logSpeed(`跳窗「${title}」自己關掉，重開`, start);
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      return open(retry - 1);
+    }
+    return result;
+  };
+  return open(2)
     .finally(() => new Promise((resolve) => setTimeout(resolve, DIALOG_CLOSE_MS)))
     .finally(releaseDialog)
     .then((result) => result === "confirm");
@@ -5388,11 +5400,10 @@ let currentResizeVariant = null;
 // ---------- 真實素材的圖層比例檢查（所有圖層） ----------
 // 目前 layout 裡每個圖層的框，跟真實素材裡那個圖層的寬高比相差幾倍：
 //   < 1.5 倍：正常套入（等比放進框，差不多填滿）
-//   1.5～2 倍：預覽改用母版的假色圖（不跳窗，切 layout 時自動判斷）
-//   ≥ 2 倍：上傳真實素材時跳窗，列出這些圖層，可以勾選後帶到「AI面板 → 圖層重製」
+//   ≥ 1.5 倍：預覽改用母版的假色圖（切 layout 時自動判斷），上傳真實素材時跳窗列出來，
+//             可以勾選後帶到「AI面板 → 圖層重製」。預覽、跳窗、進度表用同一個標準
 // 不檢查：$BG（一律滿版）、拉伸類（框本來就會變形）、隱藏的、沒有框高的、用「上傳圖層psd」換過的
 const RATIO_PLACEHOLDER = 1.5;
-const RATIO_DIALOG = 2;
 // $BG 會自動裁切到滿版，不會變形，但多個子圖層的背景裁掉太多要重排：畫布比例差這麼多就列出來
 const RATIO_BACKGROUND = 1.3;
 
@@ -5525,9 +5536,7 @@ function backgroundInfo(doc, layer) {
 
 // $BG 要不要列進「圖層比例不符」：2 個以上看得到的子圖層（只有一張圖就直接裁切）、畫布比例差很多。
 // 回傳跟 ratioMismatches 一樣的項目（多了 children＝子圖層數），不用列就回傳 null
-function backgroundMismatch(doc) {
-  const template = currentResizeTemplate ? currentResizeTemplate() : null;
-  const variant = currentResizeVariant ? currentResizeVariant() : null;
+function backgroundMismatch(doc, template, variant) {
   if (!template || !template.values || !variant || !variant.elements) {
     return null;
   }
@@ -5843,16 +5852,16 @@ window.resizeRemakeApi = {
 };
 
 // 比例差很多、建議重製的圖層；背景排最後：先做一定要處理的
-function remakeCandidates(doc) {
-  const list = ratioMismatches(materialOfDoc(doc), RATIO_DIALOG);
-  const background = backgroundMismatch(doc);
+function remakeCandidates(doc, template, variant) {
+  const list = ratioMismatches(materialOfDoc(doc), RATIO_PLACEHOLDER, template, variant);
+  const background = backgroundMismatch(doc, template, variant);
   return background ? [...list, background] : list;
 }
 
-// 上傳真實素材的最後一步：比例差 ≥ 2 倍的圖層跳窗（要在擷取預覽之前），再更新預覽；
+// 上傳真實素材的最後一步：比例差 ≥ 1.5 倍的圖層跳窗（要在擷取預覽之前），再更新預覽；
 // 按「跳轉AI圖層重製」就帶著勾選的圖層到 AI面板 → 圖層重製
-async function finishRealMaterialUpload(doc) {
-  const list = remakeCandidates(doc);
+async function finishRealMaterialUpload(doc, template, variant) {
+  const list = remakeCandidates(doc, template, variant);
   const picked = list.length ? await askRemakeLayers(list) : null;
   const remake = Boolean(picked && picked.length);
   if (remake) {
@@ -5862,7 +5871,6 @@ async function finishRealMaterialUpload(doc) {
   notifyRealMaterialChanged();
   if (remake && typeof window.openLayerRemake === "function") {
     try {
-      const { template, variant } = window.resizeRemakeApi.current();
       await window.openLayerRemake({ template, variant, layers: picked });
     } finally {
       resizePreviewPaused = false;
@@ -6449,13 +6457,14 @@ async function applyRealMaterial(sourceName, template, openCopy) {
     // 先健檢、再重新擷取預覽：對話框開著時 Photoshop 不能擷取，
     // 兩個同時進行會讓擷取卡住（留下 preview-temp、預覽一片空白）
     document.getElementById("real-material-label").textContent = `素材健檢中…（${sourceName}）`;
-    const variant = currentResizeVariant ? currentResizeVariant() : null;
+    // 選的 layout 讀不到就用第一個：沒有 layout 會什麼都檢查不到，看起來像沒問題
+    const variant = (currentResizeVariant ? currentResizeVariant() : null) || ((template.values && template.values.variants) || [])[0] || null;
     const missing = missingRealLayers(names, template);
     const result = await window.kvCheck.inspect(doc, template, variant);
     const health = window.kvCheck.healthLines({
       missing: Object.keys(missing),
       result,
-      ratios: remakeCandidates(doc),
+      ratios: remakeCandidates(doc, template, variant),
       hasFake: Boolean(template.source),
     });
     if (health.show) {
@@ -6470,7 +6479,7 @@ async function applyRealMaterial(sourceName, template, openCopy) {
       // 先顯示提示、關掉後才重新擷取預覽：提示開著時擷取會被打斷（少圖層、留下 preview-temp）
       await showToast(`已套用到 ${template.name}（其他尺寸不受影響）`);
     }
-    await finishRealMaterialUpload(doc); // 提示關掉後才重新擷取預覽
+    await finishRealMaterialUpload(doc, template, variant); // 提示關掉後才重新擷取預覽
   } catch (error) {
     await app.showAlert(error.message || String(error));
     if (hasRealMaterial()) {
@@ -12311,6 +12320,9 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
   });
 
   function showVariant(index) {
+    if (!currentTemplate().values.variants[index]) {
+      return; // 換尺寸後，選單晚一步送來的是上一個尺寸的編號（例如 _5，但新尺寸只有 1 個）
+    }
     state.variantIndex = index;
     if (usingRealMaterial()) {
       // 每個樣板用 $Product 代替的編號圖層不一樣，圖層清單和代替用的圖重算
