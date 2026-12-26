@@ -4753,6 +4753,27 @@ function startBusy(text) {
   };
 }
 
+// ---------- 速度記錄 ----------
+// 哪一步花了多久，寫在外掛資料夾的 speed.log（只有步驟名稱和秒數，最近 200 筆），覺得卡住時拿來查原因
+const speedLines = [];
+let speedTimer = null;
+
+function logSpeed(step, start) {
+  const ms = Date.now() - start;
+  speedLines.push(`${new Date().toLocaleTimeString("en-GB")} ${step} ${ms}ms`);
+  speedLines.splice(0, Math.max(0, speedLines.length - 200));
+  clearTimeout(speedTimer);
+  speedTimer = setTimeout(async () => {
+    try {
+      const folder = await localFileSystem.getDataFolder();
+      const file = await folder.createFile("speed.log", { overwrite: true });
+      await file.write(speedLines.join("\n"));
+    } catch (_error) {
+      // 寫不了就算了
+    }
+  }, 1000);
+}
+
 const TOAST_DURATION_MS = 1000;
 
 // 1 秒後自動關閉的提示視窗
@@ -4846,12 +4867,16 @@ function whenDialogsClosed() {
   return new Promise((resolve) => dialogWaiters.push(resolve));
 }
 
+// 跳窗關掉後先讓畫面更新，再做後面的事：馬上接著做，跳窗會停在畫面上、按鈕像卡住
+const DIALOG_CLOSE_MS = 80;
+
 function showDialog(dialog, title, options = {}) {
   openDialogCount += 1;
   const show = dialog.uxpShowModal
     ? dialog.uxpShowModal({ title, resize: "none", ...options })
     : dialog.showModal();
   return Promise.resolve(show)
+    .finally(() => new Promise((resolve) => setTimeout(resolve, DIALOG_CLOSE_MS)))
     .finally(releaseDialog)
     .then((result) => result === "confirm");
 }
@@ -5398,6 +5423,13 @@ function frameSizeOf(template, variant, name) {
 
 // 素材裡這個圖層的名稱和大小（$Product2 沒有就看 $Product）；收起來時用記下的大小。沒有回傳 null
 function realLayerSize(material, name) {
+  if (material.cache && material.cache.images) {
+    // 擷取預覽時已經量過：不要再問 Photoshop。每讀一個圖層屬性都要跟 Photoshop 來回一次，
+    // 整份找一遍要上千次，面板會卡住十幾秒
+    const found = matchLayerName(material.names, name) || matchLayerName(material.names, String(name).replace(/\d+$/, ""));
+    const image = found && material.cache.images[found];
+    return found ? { name: found, w: image ? image.width : 0, h: image ? image.height : 0 } : null; // 沒有圖＝空圖層
+  }
   if (!isDocumentOpen(material.doc)) {
     const found = matchLayerName(material.names, name) || matchLayerName(material.names, String(name).replace(/\d+$/, ""));
     const size = found && material.sizes[found];
@@ -5541,6 +5573,9 @@ function progressFrame(template, variant, name) {
 // 這個 layout 每個圖層的狀態 → { 圖層名稱: done／ok／todo／missing }；隱藏的不列
 function progressCells(template, variant) {
   const material = materialFor(template);
+  if (isDocumentOpen(material.doc) && !material.cache && !material.captured) {
+    throw new Error("素材還在擷取"); // 擷取完會再更新一次，不要在這裡逐一問 Photoshop
+  }
   const cells = {};
   Object.keys(variant.elements || {}).forEach((name) => {
     const spec = variant.elements[name];
@@ -5553,8 +5588,11 @@ function progressCells(template, variant) {
     const accepted = Boolean(size) && (material.accepted.has(key) || material.accepted.has(layerNameKey(name)));
     let free = isStretched(name, spec);
     if (size && size.w >= 1 && isBackground && !accepted) {
-      const layer = isDocumentOpen(material.doc) ? findRealLayerFor(material.doc, name) : null;
-      const board = layer ? backgroundInfo(material.doc, layer) : material.board;
+      if (!material.board && isDocumentOpen(material.doc)) {
+        const layer = findRealLayerFor(material.doc, name);
+        material.board = layer ? backgroundInfo(material.doc, layer) : null; // 只量一次；換上新的 $BG 就用不到了
+      }
+      const { board } = material;
       free = !board || board.children < 2; // 只有一張圖的背景直接裁切；舊的記錄沒有就不判斷
       size = board || size;
     }
@@ -8029,6 +8067,9 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
     state.variantIndex = variants
       ? Math.min(Math.max(state.variantIndex, 0), variants - 1)
       : 0;
+    if (isHiddenHere(state.elementName)) {
+      state.elementName = visibleNames()[0] || state.elementName;
+    }
   }
 
   function setStatus(text) {
@@ -8365,16 +8406,74 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
     updateVariantNameValidity();
   }
 
-  function renderElementPicker() {
-    // 這個樣板隱藏的圖層在清單上標「（此樣板隱藏）」，一眼看得出來產出時不會出現
+  // 這個樣板有沒有隱藏這個圖層
+  function isHiddenHere(name) {
     const variant = currentVariant();
+    const spec = variant && variant.elements[name];
+    return Boolean(spec && spec.hidden);
+  }
+
+  // 「圖層」下拉列的圖層：這個樣板隱藏的不列（在「顯示」下面的「已隱藏」加回來）
+  function visibleNames() {
+    return editableNames().filter((name) => !isHiddenHere(name));
+  }
+
+  // 剛把選到的圖層隱藏起來：改選第一個看得到的
+  function leaveHiddenElement() {
+    const next = visibleNames()[0];
+    if (next && isHiddenHere(state.elementName)) {
+      selectElement(next);
+    }
+  }
+
+  // 「顯示」下面：這個樣板隱藏的圖層，點一下加回來
+  function renderHiddenNames() {
+    const box = el("hidden-names");
+    if (!box) {
+      return;
+    }
+    const names = editableNames().filter((name) => name !== "$BG" && isHiddenHere(name));
+    box.innerHTML = "";
+    box.style.display = names.length ? "" : "none";
+    if (!names.length) {
+      return;
+    }
+    const label = document.createElement("div");
+    label.className = "progress-hidden-label";
+    label.textContent = "已隱藏（點一下加回來）：";
+    box.appendChild(label);
+    names.forEach((name) => {
+      const item = document.createElement("div");
+      item.className = "progress-restore";
+      item.textContent = `＋ ${name}`;
+      item.addEventListener("click", () => showHiddenElement(name));
+      box.appendChild(item);
+    });
+  }
+
+  function showHiddenElement(name) {
+    const variant = currentVariant();
+    if (state.drag || !variant || !isHiddenHere(name)) {
+      return;
+    }
+    commitFields();
+    delete variant.elements[name].hidden;
+    state.elementName = name;
+    renderElementPicker();
+    loadFields();
+    renderPreview();
+    updateHighlight();
+    refreshProgress();
+    setStatus(`${name} 已加回「${variantLabel(variant)}」，記得按「儲存設定值」`);
+  }
+
+  function renderElementPicker() {
+    const shown = editableNames().filter((name) => name === state.elementName || !isHiddenHere(name));
+    state.pickerNames = shown; // 選單第幾項是哪個圖層
+    renderHiddenNames();
     fillPicker(
       elementPicker,
-      editableNames().map((name) => {
-        const spec = variant && variant.elements[name];
-        if (spec && spec.hidden) {
-          return `${name}（此樣板隱藏）`;
-        }
+      shown.map((name) => {
         const longKey =
           state.previewCache &&
           Object.keys(state.previewCache.images).find((key) =>
@@ -8385,7 +8484,7 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
           : name;
       }),
     );
-    setPickerIndex(elementPicker, editableNames().indexOf(state.elementName));
+    setPickerIndex(elementPicker, shown.indexOf(state.elementName));
   }
 
   function updateVariantNameValidity() {
@@ -9956,6 +10055,7 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
             material.cache = cache;
           }
           material.captured = true;
+          refreshProgress();
           await showMaterialPreview(material, cache, force);
         }
         return;
@@ -10687,7 +10787,7 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
       return;
     }
     el("delete-text-message").textContent =
-      `確認要在「${variantLabel(variant)}」移除圖層「${name}」嗎？（只影響這個樣板，其他樣板不變；之後可在「顯示」取消隱藏）`;
+      `確認要在「${variantLabel(variant)}」移除圖層「${name}」嗎？（只影響這個樣板，其他樣板不變；之後可在「顯示」那欄的「已隱藏」加回來）`;
     if (!(await showDialog(el("delete-text-dialog"), "移除圖層"))) {
       return;
     }
@@ -10695,6 +10795,7 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
       hiddenCheck.checked = true;
     }
     commitFields();
+    leaveHiddenElement();
     loadFields();
     renderPreview();
     const message = `已在「${variantLabel(variant)}」移除圖層 ${name}`;
@@ -11996,7 +12097,12 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
     hiddenCheck.addEventListener("change", () => {
       updatePreviewFromFields();
       commitFields();
-      renderElementPicker(); // 更新清單上的「（此樣板隱藏）」
+      if (hiddenCheck.checked) {
+        leaveHiddenElement(); // 隱藏的不列在選單裡
+        renderPreview();
+        return;
+      }
+      renderElementPicker();
       if (!state.images[state.elementName]) {
         renderPreview(); // 原本隱藏、沒有畫出來的借圖圖層，取消隱藏後要補畫
       }
@@ -12069,6 +12175,9 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
         state.previewCache = withAliasImages(state.realCacheRaw || state.previewCache);
       }
       refreshExtraNames();
+    }
+    if (isHiddenHere(state.elementName)) {
+      state.elementName = visibleNames()[0] || state.elementName;
     }
     renderElementPicker(); // 每個樣板隱藏的圖層不一樣
     updateVariantNameValidity();
@@ -12153,7 +12262,11 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
 
   elementPicker.addEventListener("change", (event) => {
     commitFields();
-    state.elementName = editableNames()[readPickerIndex(event)];
+    const name = (state.pickerNames || editableNames())[readPickerIndex(event)];
+    if (!name) {
+      return;
+    }
+    state.elementName = name;
     loadFields();
     updateHighlight();
   });

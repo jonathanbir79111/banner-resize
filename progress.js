@@ -260,8 +260,12 @@
   function schedule(retry = 5) {
     clearTimeout(timer);
     timer = setTimeout(() => {
+      const start = Date.now();
       try {
         render();
+        if (Date.now() - start > 200 && typeof logSpeed === "function") {
+          logSpeed("更新進度表", start);
+        }
       } catch (_error) {
         if (retry > 0) {
           schedule(retry - 1); // 例如素材剛好正在收起來：等一下再畫

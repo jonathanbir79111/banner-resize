@@ -2187,11 +2187,17 @@
     }
     const release = api.hold(current); // 等一下還要從這份素材拆下一個圖層
     let finished = false;
+    let step = Date.now();
+    const mark = (name) => {
+      logSpeed(`套入模板：${name}`, step);
+      step = Date.now();
+    };
     try {
       await busy.update(`套入模板 2/3：把 ${name} 放進左邊…`);
       if (!(await api.placeRemade(name, file, remakePick.template ? remakePick.variant : null))) {
         return;
       }
+      mark("放進左邊");
       setStatus(`已把重製的 ${name} 套入左邊的真實素材`);
       await busy.update("套入模板 3/3：更新左邊的預覽…");
       await whenPhotoshopIdle(); // 跳窗開著時不能擷取預覽：先等左邊更新好，看得到結果再問
@@ -2201,11 +2207,15 @@
         await api.saveNow();
       }
       busy.done();
+      mark("更新預覽");
       finished = await askFinished(name);
+      mark("跳窗開著（等你按）");
       await api.setFinished(current, name, finished);
+      mark("記錄完成狀態");
       if (!finished) {
         release();
         await api.saveNow(); // 還沒存的話現在存（上面會有提示），之後調整時才不會突然停住
+        mark("儲存素材");
       }
     } finally {
       busy.done();
@@ -2225,6 +2235,7 @@
       if (remakePick.target === name) {
         view.unsaved = false; // 還沒完成的不算：版本留著，換圖層前會先問
         await advanceRemake(name);
+        mark("換到下一個");
       }
     } finally {
       release();

@@ -1004,6 +1004,15 @@
       statusEl.textContent = "無法匯入：JSON 不是版面.json（width、height、elements）也不是模板格式";
       return;
     }
+    await importModuleToResize(module, "AI 回傳的 JSON");
+  }
+
+  // 模板（一個或陣列）匯入 Resize 面板；回傳新增了幾個
+  async function importModuleToResize(module, label) {
+    if (typeof window.importResizeModuleJson !== "function") {
+      statusEl.textContent = "找不到 Resize 面板的匯入功能（請 Unload→Load 外掛）";
+      return 0;
+    }
     // 用點分頁按鈕的方式切過去，Resize 面板延後的預覽更新也會跟著跑
     const tab = document.querySelector('[data-main-tab="resize"]');
     if (tab) {
@@ -1018,21 +1027,76 @@
         await window.openResizeWorkspace();
       } catch (error) {
         statusEl.textContent = "無法開啟 Resize 工作區：" + (error.message || error);
-        return;
+        return 0;
       }
       await new Promise((resolve) => setTimeout(resolve, 50));
     }
     try {
       // 送出時那份 PSD 還開著：直接當真實素材（Resize 會複製一份，原檔不動），不跳選檔視窗
       const masterFile = sourceDoc;
-      const count = await window.importResizeModuleJson(module, "AI 回傳的 JSON", { masterFile });
+      const count = await window.importResizeModuleJson(module, label, { masterFile });
       statusEl.textContent = count
         ? `已匯入 Resize 面板：模板「${(Array.isArray(module) ? module : [module]).map((m) => m.name || "").join("」「")}」` +
           (masterFile ? `，真實素材用 ${masterFile.name}` : "（送出時的 PSD 沒有存過檔、找不到檔案：請在跳出的視窗選樣板 PSD，或之後按「上傳kv.psd」）")
         : "沒有匯入任何模板";
+      return count;
     } catch (error) {
       statusEl.textContent = "匯入失敗：" + (error.message || error);
+      return 0;
     }
+  }
+
+  // ----- 相似尺寸：照已經有的排版換算，不叫 AI（規則在 sizereuse.js） -----
+  // 回傳 true＝處理完了（套用，或使用者關掉跳窗），不用再送出給 AI
+  async function tryReuseSizes() {
+    const targets = sizes.filter((size) => size.w > 0 && size.h > 0);
+    if (!targets.length || targets.length !== sizes.length || typeof window.sizeReuse !== "object") {
+      return false;
+    }
+    if (typeof ensureModuleStore === "function") {
+      await ensureModuleStore();
+    }
+    const count = Math.max(1, Math.round(Number(layoutCountInput.value)) || 1);
+    const layout = readLayoutJson(true);
+    const layers = layout ? Object.keys(layout.elements).filter((name) => !layout.elements[name].hidden) : [];
+    if (!layers.length) {
+      return false; // 沒有開著的 PSD，不知道要排哪些圖層
+    }
+    const list = targets.map((size) => ({ size, match: window.sizeReuse.find(moduleStore.templates, size, layers, count) }));
+    const found = list.filter(({ match }) => match && !match.reason);
+    list
+      .filter(({ match }) => match && match.reason)
+      .forEach(({ size, match }) => addLog(`ℹ️ ${size.w}x${size.h}：${match.reason}，改由 AI 產生`));
+    if (found.length < list.length) {
+      // 一次好幾個尺寸、只有一部分相似：整批交給 AI，只提醒
+      found.forEach(({ size, match }) =>
+        addLog(`ℹ️ ${size.w}x${size.h} 可以沿用「${match.template.name}」：只填這個尺寸再送出，就不用花 token`));
+      return false;
+    }
+    const choice = await window.sizeReuse.ask(list);
+    if (choice === "ai") {
+      addLog("➡️ 選擇透過 AI 產新尺寸");
+      return false;
+    }
+    if (choice !== "reuse") {
+      statusEl.textContent = "已取消，沒有送出";
+      return true;
+    }
+    const aspectOf = (name) => {
+      const box = layout.elements[name];
+      return box && box.w > 0 ? box.h / box.w : 0;
+    };
+    const built = list.map(({ size, match }) => {
+      const result = window.sizeReuse.build(match, size, uniqueModuleName(size.name || composeName(size)), layers, aspectOf);
+      addLog(`♻️ ${size.w}x${size.h} 沿用「${match.template.name}」的 ${count} 組 layout，沒有使用 AI`);
+      if (result.small.length) {
+        addLog(`⚠️ ${size.w}x${size.h}：${result.small.join("、")} 縮小後很小，請檢查看不看得清楚`);
+      }
+      return result.module;
+    });
+    await importModuleToResize(built, "沿用相似尺寸的排版");
+    statusEl.textContent = `♻️ 沿用相似尺寸，0 token\n${statusEl.textContent}`;
+    return true;
   }
 
   $("btn-ai-import-resize").addEventListener("click", importOutputToResize);
@@ -2865,6 +2929,7 @@
     return thinkingLevel;
   }
 
+  let reusing = false; // 正在問／套用相似尺寸
   sendButton.addEventListener("click", async () => {
     if (job || sizeAuto.running()) {
       return;
@@ -2875,6 +2940,19 @@
     run.view = "log";
     viewToggle.textContent = "看回傳內容";
     sourceDoc = activeDocSource();
+    if (reusing) {
+      return; // 跳窗或匯入還沒結束
+    }
+    reusing = true;
+    try {
+      if (await tryReuseSizes()) {
+        return;
+      }
+    } catch (error) {
+      addLog(`⚠️ 檢查相似尺寸失敗，照常送出給 AI：${error.message || error}`);
+    } finally {
+      reusing = false;
+    }
     const apiKey = await currentKey();
     if (!apiKey) {
       statusEl.textContent = "請先輸入或儲存 API Key";

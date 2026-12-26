@@ -2883,6 +2883,7 @@
                     在此樣板隱藏這個圖層
                   </label>
                 </div>
+                <div class="progress-hidden" data-role="hidden-names" style="display: none"></div>
                 <div class="settings-field-row">
                   <label>填滿</label>
                   <!-- 圖層放進框的方式；沒選過時依名稱：$Model、$Thumb 裁切填滿，$Product、$Logo 等比放入 -->
@@ -3738,6 +3739,7 @@
                     在此樣板隱藏這個圖層
                   </label>
                 </div>
+                <div class="progress-hidden" data-role="hidden-names" style="display: none"></div>
                 <div class="settings-field-row">
                   <label>填滿</label>
                   <!-- 圖層放進框的方式；沒選過時依名稱：$Model、$Thumb 裁切填滿，$Product、$Logo 等比放入 -->
@@ -5739,6 +5741,21 @@
                 ═══ 拖拉調整高度 ═══
               </div>
               <!-- 圖層配對、AI產prompt：跟「圖層重製」同一套跳窗（askai.js） -->
+              <!-- 送出前：新尺寸跟已經有的尺寸相似，問要沿用還是透過 AI（sizereuse.js） -->
+              <dialog id="size-reuse-dialog">
+                <div class="dialog-body" style="min-width: 400px; max-width: 520px">
+                  <p
+                    id="size-reuse-text"
+                    class="dialog-text"
+                    style="white-space: pre-wrap; text-align: left"
+                  ></p>
+                  <div class="settings-row">
+                    <sp-button id="btn-size-reuse-ai" variant="secondary">透過AI產新尺寸</sp-button>
+                    <sp-button id="btn-size-reuse-ok" variant="cta">套用相似尺寸</sp-button>
+                  </div>
+                </div>
+              </dialog>
+
               <dialog id="ai-size-match-dialog">
                   <div class="dialog-body ai-match-body">
                     <span class="prompt-label">Prompt（可以修改）：</span>
@@ -5969,6 +5986,7 @@
     <script src="layoutcheck.js"></script>
     <script src="tools.js"></script>
     <script src="askai.js"></script>
+    <script src="sizereuse.js"></script>
     <script src="claude.js"></script>
     <script src="layerai.js"></script>
     <script src="renametool.js"></script>
