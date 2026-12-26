@@ -123,6 +123,10 @@
 
   // ----- 文件與圖層 -----
 
+  // 套入模板後的即時同步：{ doc, template, name, variant, finished, base（上次寫入時的樣子） }；
+  // 換圖層、重新載入就結束。null＝沒有在同步
+  let live = null;
+
   function docOpen() {
     return Boolean(toolStore.doc && isDocumentOpen(toolStore.doc));
   }
@@ -328,6 +332,7 @@
   }
 
   function resetAll() {
+    stopLive();
     layoutCheck.on = false;
     layoutCheck.base = null;
     $("tool-version-row").style.display = "none";
@@ -863,11 +868,12 @@
   // 換圖層、重新上傳之前：還有沒套入模板的版本或 AI 正在跑就先問。回傳可不可以換
   async function confirmLeave() {
     const ai = layerAiState();
-    if (!docOpen() || !(view.unsaved || ai.busy)) {
+    const unsaved = view.unsaved || liveDirty(); // 切到別的版本也算還沒寫入
+    if (!docOpen() || !(unsaved || ai.busy)) {
       return true;
     }
     const name = remakePick.target || "目前的圖層";
-    $("tool-leave-text").textContent = view.unsaved
+    $("tool-leave-text").textContent = unsaved
       ? `${name} 有還沒套入模板的版本或調整，換掉之後就找不回來了。\n要保留的話，請先按「取消」，再按「套入模板」。`
       : `AI 正在處理 ${name}，換掉的話這次的結果會不見。`;
     return showDialog($("tool-leave-dialog"), "還沒套入模板").catch(() => false);
@@ -1430,6 +1436,7 @@
       return;
     }
     const { W, H } = docSize();
+    pushLive();
     // 寬度照面板寬；直式圖（例如 220x295）照寬度放大會比螢幕還高，所以高度最多到面板視窗的 6 成，
     // 整張圖一定看得到；縮小時預覽區改窄、置中
     const availW = stageAvailWidth();
@@ -1827,6 +1834,7 @@
         place(node, toStage(next));
       }
       placeSelection(next);
+      pushLive({ id, bounds: next });
     };
     const onUp = () => {
       document.removeEventListener("mousemove", onMove);
@@ -1838,6 +1846,7 @@
         Math.abs(next.right - orig.right) >= 0.5 ||
         Math.abs(next.bottom - orig.bottom) >= 0.5;
       if (!moved) {
+        pushLive();
         return;
       }
       task(corner ? "縮放" : "移動", async () => {
@@ -2136,6 +2145,144 @@
     }),
   );
 
+  // ----- 即時同步：套入模板之後，這裡再調整，左邊的預覽直接跟著變（只有畫面，不動 Photoshop） -----
+  // live 的內容見檔案最前面
+
+  // 目前每個看得到的子圖層（由下往上）；moving：拖拉中的圖層用這個範圍
+  function liveParts(moving) {
+    return view.layers
+      .slice()
+      .reverse()
+      .map((layer) => {
+        const info = view.info[layer.id];
+        const src = view.images[layer.id];
+        const bounds = moving && moving.id === layer.id ? moving.bounds : info && info.bounds;
+        return info && info.visible && bounds && src ? { id: layer.id, src, bounds } : null;
+      })
+      .filter(Boolean);
+  }
+
+  function sameParts(a, b) {
+    return (
+      a.length === b.length &&
+      a.every(
+        (part, i) =>
+          part.id === b[i].id &&
+          part.src === b[i].src &&
+          ["left", "top", "right", "bottom"].every((key) => Math.abs(part.bounds[key] - b[i].bounds[key]) < 0.5),
+      )
+    );
+  }
+
+  // 左邊的圖＝所有子圖層合起來的範圍，超出畫布的不算（跟套入模板一樣）
+  function livePicture(parts) {
+    const { W, H } = docSize();
+    const left = Math.max(0, Math.min(...parts.map((part) => part.bounds.left)));
+    const top = Math.max(0, Math.min(...parts.map((part) => part.bounds.top)));
+    const width = Math.min(W, Math.max(...parts.map((part) => part.bounds.right))) - left;
+    const height = Math.min(H, Math.max(...parts.map((part) => part.bounds.bottom))) - top;
+    if (!(width >= 1 && height >= 1)) {
+      return null;
+    }
+    return {
+      template: live.template.name,
+      name: live.name,
+      width,
+      height,
+      items: parts.map(({ id, src, bounds }) => ({
+        id,
+        src,
+        left: ((bounds.left - left) / width) * 100,
+        top: ((bounds.top - top) / height) * 100,
+        width: ((bounds.right - bounds.left) / width) * 100,
+        height: ((bounds.bottom - bounds.top) / height) * 100,
+      })),
+    };
+  }
+
+  const liveActive = () => Boolean(live) && docOpen() && live.doc === toolStore.doc;
+  const liveDirty = () => liveActive() && !sameParts(liveParts(), live.base);
+
+  function pushLive(moving) {
+    if (!live || !window.resizeLive) {
+      return;
+    }
+    if (!liveActive()) {
+      stopLive();
+      return;
+    }
+    const parts = liveParts(moving);
+    window.resizeLive.set(parts.length && !sameParts(parts, live.base) ? livePicture(parts) : null);
+  }
+
+  function stopLive() {
+    live = null;
+    if (window.resizeLive) {
+      window.resizeLive.set(null);
+    }
+  }
+
+  window.endLiveLayer = (template, name) => {
+    if (live && template && live.template.name === template.name && (!name || sameLayerName(name, live.name))) {
+      stopLive();
+    }
+  };
+
+  // 目前的重製結果存成暫存 PSD
+  async function saveRemade(name) {
+    const tempFolder = await localFileSystem.getTemporaryFolder();
+    const safe = name.replace(/[\\/:*?"<>|$]/g, "") || "layer";
+    const file = await tempFolder.createFile(`remake-${safe}.psd`, { overwrite: true });
+    const doc = toolStore.doc;
+    await runModal(async () => {
+      app.activeDocument = doc;
+      await doc.saveAs.psd(file, { embedColorProfile: true, maximizeCompatibility: true }, true);
+    }, "工具：套入模板");
+    return file;
+  }
+
+  const hasBlackout = () => Boolean(toolStore.blackoutAll || (toolStore.blocks && toolStore.blocks.size));
+
+  // 把還沒寫入的調整寫進素材（下載前自動呼叫，或左邊按「立即寫入」）。
+  // names：這次要下載的尺寸，沒給＝不管哪個尺寸都寫。回傳可不可以繼續（沒有要寫的也算可以）
+  window.writeLiveLayer = async (names) => {
+    if (!liveDirty() || (names && !names.includes(live.template.name))) {
+      return true;
+    }
+    if (view.busy || remakePick.advancing) {
+      await app.showAlert("右邊的圖層重製還在處理，請等它完成再試一次");
+      return false;
+    }
+    if (hasBlackout()) {
+      await app.showAlert(`右邊的 ${live.name} 還是調黑狀態，請先還原再寫入`);
+      return false;
+    }
+    const current = live;
+    const base = liveParts();
+    remakePick.advancing = true;
+    const busy = startBusy(`把 ${current.name} 的調整寫入素材…`);
+    try {
+      await busy.ready;
+      const file = await saveRemade(current.name);
+      const done = await window.resizeRemakeApi.writeRemade(current.template, current.name, file, current.variant, current.finished);
+      if (!done) {
+        return false;
+      }
+      current.base = base;
+      view.unsaved = !current.finished;
+      pushLive();
+      await busy.update("更新左邊的預覽…");
+      await whenPhotoshopIdle();
+      return true;
+    } catch (error) {
+      await app.showAlert(`寫入失敗：${describeModalError(error)}`);
+      return false;
+    } finally {
+      busy.done();
+      remakePick.advancing = false;
+    }
+  };
+
   // ----- 套入模板：重製好的圖層 → 左邊 Resize 的真實素材（取代「重製圖層」選的 $ 圖層） -----
   $("btn-tool-apply-template").addEventListener("click", async () => {
     if (view.busy || remakePick.advancing) {
@@ -2150,7 +2297,7 @@
       await app.showAlert("請先在「重製圖層」選要套入的圖層（例如 $Subhead）");
       return;
     }
-    if (toolStore.blackoutAll || (toolStore.blocks && toolStore.blocks.size)) {
+    if (hasBlackout()) {
       await app.showAlert("有圖層還是調黑狀態，請先按「psd原色」／「圖層原色」還原再套入");
       return;
     }
@@ -2170,15 +2317,10 @@
     const busy = startBusy(`套入模板 1/3：儲存重製好的 ${name}…`);
     await busy.ready;
     let file = null;
+    const variant = remakePick.template ? remakePick.variant : null;
+    const written = { doc: toolStore.doc, template: current, name, variant, finished: false, base: liveParts() };
     try {
-      const tempFolder = await localFileSystem.getTemporaryFolder();
-      const safe = name.replace(/[\\/:*?"<>|$]/g, "") || "layer";
-      file = await tempFolder.createFile(`remake-${safe}.psd`, { overwrite: true });
-      const doc = toolStore.doc;
-      await runModal(async () => {
-        app.activeDocument = doc;
-        await doc.saveAs.psd(file, { embedColorProfile: true, maximizeCompatibility: true }, true);
-      }, "工具：套入模板");
+      file = await saveRemade(name);
     } catch (error) {
       busy.done();
       remakePick.advancing = false;
@@ -2194,9 +2336,11 @@
     };
     try {
       await busy.update(`套入模板 2/3：把 ${name} 放進左邊…`);
-      if (!(await api.placeRemade(name, file, remakePick.template ? remakePick.variant : null))) {
+      if (!(await api.placeRemade(name, file, variant))) {
         return;
       }
+      live = written.doc === toolStore.doc ? written : null; // 從這裡開始，再調整左邊就會跟著變
+      pushLive();
       mark("放進左邊");
       setStatus(`已把重製的 ${name} 套入左邊的真實素材`);
       await busy.update("套入模板 3/3：更新左邊的預覽…");
@@ -2209,6 +2353,7 @@
       busy.done();
       mark("更新預覽");
       finished = await askFinished(name);
+      written.finished = finished;
       mark("跳窗開著（等你按）");
       await api.setFinished(current, name, finished);
       mark("記錄完成狀態");

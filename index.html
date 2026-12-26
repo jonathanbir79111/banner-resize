@@ -213,6 +213,25 @@
         -webkit-user-drag: none;
       }
 
+      /* 右邊圖層重製的即時畫面：子圖層疊在容器裡 */
+      .live-part {
+        position: absolute;
+        display: block;
+        pointer-events: none;
+        user-select: none;
+      }
+
+      .live-note {
+        display: flex;
+        flex-direction: row;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 8px;
+        margin: 4px 0;
+        font-size: 12px;
+        color: #ffd166;
+      }
+
       .preview-layer.is-draggable {
         pointer-events: auto;
         cursor: move;
@@ -2425,6 +2444,11 @@
                 </div>
               </div>
 
+              <!-- 右邊圖層重製調整後、還沒寫進素材 -->
+              <div class="live-note" data-role="live-note" style="display: none">
+                <span data-role="live-note-text"></span>
+                <div class="pill-btn" data-role="btn-live-write">立即寫入</div>
+              </div>
               <div class="preview-viewport" data-role="preview-viewport">
                 <div class="preview-stage" data-role="preview-stage"></div>
               </div>

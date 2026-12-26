@@ -5790,6 +5790,19 @@ async function remakeSourceDoc(template) {
 window.resizeRemakeApi = {
   // AI面板「套入模板」：把重製好的圖層（存好的暫存 PSD）放進真實素材，取代 name
   // variant：右邊是照哪個 layout 的框重製的（沒給＝左邊目前選的）
+  // 把調整後的圖層寫回 template 的素材（不管左邊目前選哪個尺寸）；完成狀態照原本的
+  writeRemade: async (template, name, file, variant, finished) => {
+    if (!hasRealMaterial(template)) {
+      await app.showAlert(`「${template.name}」已經沒有套用素材，沒辦法寫入 ${name}`);
+      return false;
+    }
+    const target = matchLayerName(materialFor(template).names, name) || name;
+    const done = await replaceRealLayer(template, target, () => ({ [target]: file }), variant);
+    if (done) {
+      await window.resizeRemakeApi.setFinished(template, target, finished);
+    }
+    return done;
+  },
   placeRemade: async (name, file, variant) => {
     const template = currentResizeTemplate ? currentResizeTemplate() : null;
     if (!template || !hasRealMaterial(template)) {
@@ -6347,6 +6360,7 @@ async function syncLayerFromPsd(name, template) {
       return;
     }
     const file = await saveLayerAsPsd(source, layer, name);
+    stopLiveLayer(template, name);
     await replaceRealLayer(template, name, () => ({ [name]: file }));
   } catch (error) {
     await app.showAlert(`換圖層失敗：${describeModalError(error)}`);
@@ -6451,6 +6465,7 @@ async function applyRealMaterial(sourceName, template, openCopy) {
     // 全新的一份：調黑、換過的圖層、裁切範圍都不沿用上一份素材的
     material = { ...newRealMaterial(), holds: 1, doc, fileName: `${sourceName}（複本）`, names };
     setRealMaterial(template, material);
+    stopLiveLayer(template);
     if (typeof window.showInProgress === "function") {
       window.showInProgress(template.name);
     }
@@ -6493,6 +6508,13 @@ async function applyRealMaterial(sourceName, template, openCopy) {
   }
 }
 
+// 左邊換掉了素材或這個圖層：右邊的即時畫面不再蓋上去（右邊的版本還在）。沒給 name＝整份素材都換了
+function stopLiveLayer(template, name) {
+  if (typeof window.endLiveLayer === "function") {
+    window.endLiveLayer(template, name);
+  }
+}
+
 // 「上傳圖層psd」：選一個檔案放進真實素材，當成這個圖層（已經有就換掉）。
 // 大小等比縮到這個模板各樣板用到的最大尺寸
 async function uploadRealLayer(name, template) {
@@ -6504,8 +6526,8 @@ async function uploadRealLayer(name, template) {
     await app.showAlert("請先在「圖層」選擇要上傳的圖層。");
     return;
   }
-  await replaceRealLayer(template, name, (info, exists) =>
-    askMissingLayerFiles(
+  await replaceRealLayer(template, name, async (info, exists) => {
+    const files = await askMissingLayerFiles(
       { [name]: info },
       {
         title: "上傳圖層",
@@ -6515,8 +6537,12 @@ async function uploadRealLayer(name, template) {
         skip: "取消",
         apply: "確認",
       },
-    ),
-  );
+    );
+    if (files) {
+      stopLiveLayer(template, name);
+    }
+    return files;
+  });
 }
 
 // 把檔案放進這個模板的素材取代（或新增）name：「上傳圖層psd」和 AI面板「套入模板」共用
@@ -6591,6 +6617,7 @@ function clearRealMaterial() {
   const template = currentResizeTemplate ? currentResizeTemplate() : null;
   if (template) {
     setRealMaterial(template, null);
+    stopLiveLayer(template);
   }
   notifyRealMaterialChanged(true); // 回到樣板：重新擷取，不沿用可能不完整的舊預覽
 }
@@ -7800,6 +7827,82 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
   }
 
   // 預覽用的圖層圖片：套圖選了某一組時，勾選圖層改用那一組的圖（含寬高）
+  // ----- 右邊「圖層重製」正在調整的圖層：左邊直接用它的子圖層疊出來，不用等 Photoshop -----
+  // state.live：{ template（名稱）, name, width, height, items: [{ id, src, left, top, width, height（佔整體的 %） }] }
+
+  // 這個圖層現在要不要用右邊的即時畫面；旋轉、拉伸的要 Photoshop 算，照舊用擷取的圖
+  function liveFor(name) {
+    const { live } = state;
+    const template = currentTemplate();
+    if (isApply || !live || !template || template.name !== live.template || !sameLayerName(name, live.name)) {
+      return null;
+    }
+    const variant = currentVariant();
+    const spec = variant && variant.elements[name];
+    return spec && (spec.rotation || isStretched(name, spec)) ? null : live;
+  }
+
+  // 子圖層疊進容器；圖沒換就只改位置，拖拉時才順
+  function fillLive(node, live) {
+    const same =
+      node._parts &&
+      node._parts.length === live.items.length &&
+      node._parts.every((part, i) => part.src === live.items[i].src);
+    if (!same) {
+      node.innerHTML = "";
+      node._parts = live.items.map((item) => {
+        const img = document.createElement("img");
+        img.className = "live-part";
+        img.src = item.src;
+        node.appendChild(img);
+        return { src: item.src, img };
+      });
+    }
+    live.items.forEach((item, i) => {
+      const { style } = node._parts[i].img;
+      style.left = `${item.left}%`;
+      style.top = `${item.top}%`;
+      style.width = `${item.width}%`;
+      style.height = `${item.height}%`;
+    });
+  }
+
+  // live 給 null＝右邊沒有還沒寫入的調整，回到擷取的圖
+  function setLive(live) {
+    const before = state.live;
+    if (!before && !live) {
+      return;
+    }
+    state.live = live;
+    renderLiveNote();
+    const shown = (item) => item && Object.keys(state.images || {}).find((name) => sameLayerName(name, item.name));
+    const key = shown(live);
+    const node = key && state.images[key];
+    if (key && node._isLive && liveFor(key)) {
+      fillLive(node, live);
+      applyElementStyle(key, specForPreview(key));
+      if (key === state.elementName) {
+        updateSelectionBox();
+      }
+      return;
+    }
+    if (state.previewCache && (key || shown(before))) {
+      renderPreview(); // 開始或結束即時畫面：換成對的元素
+    }
+  }
+
+  function renderLiveNote() {
+    const note = el("live-note");
+    if (note) {
+      const template = currentTemplate();
+      const { live } = state;
+      note.style.display = live ? "" : "none";
+      el("live-note-text").textContent = live
+        ? `⚠️ ${template && template.name === live.template ? "" : `「${live.template}」的 `}${live.name} 有調整，還沒寫入（下載時會自動寫入）`
+        : "";
+    }
+  }
+
   function layerImage(name) {
     const cache = state.previewCache;
     if (isApply && applyExtras) {
@@ -7812,7 +7915,7 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
     if (own) {
       return own;
     }
-    return longImageFor(name) || (cache && cache.images[name]) || null;
+    return liveFor(name) || longImageFor(name) || (cache && cache.images[name]) || null;
   }
 
   // 素材有長版（$Product_L）、而且這個版型是直式畫布時，回傳長版的圖；否則 null
@@ -8868,7 +8971,8 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
     }
     const turned = exact || (spec.rotation && img._lastTurned) || null;
     const source = turned || base;
-    if (source && img._dataUrl !== source.dataUrl) {
+    const autoHeight = (percent) => (img._isLive ? `${percent}%` : "auto"); // 疊出來的容器沒有自己的高度
+    if (source && !img._isLive && img._dataUrl !== source.dataUrl) {
       img._dataUrl = source.dataUrl;
       img.src = source.dataUrl;
     }
@@ -8877,7 +8981,7 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
       img.style.left = `${((rect.left - clip.left) / clip.width) * 100}%`;
       img.style.top = `${((rect.top - clip.top) / clip.height) * 100}%`;
       img.style.width = `${(rect.width / clip.width) * 100}%`;
-      img.style.height = "auto";
+      img.style.height = autoHeight((rect.height / clip.height) * 100);
       return;
     }
     if (!turned) {
@@ -8888,7 +8992,7 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
       const waiting =
         isStretched(name, spec) && (textOnly || isGroupLayerName(name));
       img.style.height =
-        isStretched(name, spec) && !waiting ? `${rect.height}%` : "auto";
+        isStretched(name, spec) && !waiting ? `${rect.height}%` : autoHeight(rect.height);
       return;
     }
     img.style.height = "auto";
@@ -9463,6 +9567,7 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
       const spec = variant.elements[name];
       if (
         name === "$BG" ||
+        liveFor(name) || // 右邊還在調整：寫入後再貼齊
         (name === state.elementName && !fieldsMatchStored) ||
         !spec ||
         spec.hidden ||
@@ -9562,8 +9667,14 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
           return;
         }
       }
-      const img = document.createElement("img");
+      const live = overrideImage(name) ? null : liveFor(name);
+      const img = document.createElement(live ? "div" : "img");
       img.className = "preview-layer";
+      if (live) {
+        img._isLive = true;
+        img.style.overflow = "hidden";
+        fillLive(img, live);
+      }
       img.setAttribute("data-layer", name);
       img.style.zIndex = String(zIndexFor(name, index));
       stage.appendChild(img);
@@ -11127,6 +11238,7 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
     // 不在下拉自己的 change 事件裡重畫它（UXP 會讓下拉卡住點不了）
     renderVariantPicker();
     loadFields();
+    renderLiveNote();
     loadTemplateSource(currentTemplate());
     notifyLayoutChanged();
   }
@@ -12388,6 +12500,10 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
   }
 
   if (!isApply) {
+    window.resizeLive = { set: setLive };
+    if (el("btn-live-write")) {
+      el("btn-live-write").addEventListener("click", () => window.writeLiveLayer && window.writeLiveLayer());
+    }
     window.exportCheckApi = {
       open: openFromProgress,
       // 會被下載的尺寸和它的問題：勾選的；都沒勾就是目前的 layout
@@ -12791,6 +12907,14 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
     }
     if (isApply) {
       await applyExtras.generate(template);
+      return;
+    }
+    // 右邊圖層重製有還沒寫入的調整：先寫進素材，不然會下載到舊的
+    const exporting = exportTemplates();
+    if (
+      typeof window.writeLiveLayer === "function" &&
+      !(await window.writeLiveLayer((exporting.length ? exporting : [template]).map((item) => item.name)))
+    ) {
       return;
     }
     if (window.exportCheck && !(await window.exportCheck.confirm())) {
