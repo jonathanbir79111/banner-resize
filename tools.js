@@ -124,7 +124,7 @@
   // ----- 文件與圖層 -----
 
   // 套入模板後的即時同步：{ doc, template, name, variant, finished, base（上次寫入時的樣子） }；
-  // 換圖層、重新載入就結束。null＝沒有在同步
+  // 換圖層、重新載入就結束。帶入已經套入過的圖層也會直接開始（startLiveIfRemade）。null＝沒有在同步
   let live = null;
 
   function docOpen() {
@@ -472,11 +472,14 @@
 
   // 只留下這個圖層（群組）：其他圖層刪掉，畫布裁成它的範圍（左上角對齊 0,0）。
   // 圖層製作的原圖尺寸＝$Product 本身的大小，AI 重排和匯入版面.json 都以它為準
-  async function isolateLayer(doc, name) {
+  // region：圖層在畫面上看得到的範圍（沒給就在這裡量）。$BG 常有雲、樹超出畫布，
+  // 照整個群組的範圍裁，畫布會變大、背景旁邊露出白邊
+  async function isolateLayer(doc, name, region) {
     const target = findLayerByName(doc, name);
     if (!target) {
       return;
     }
+    const b = region || visibleLayerBounds(doc, target, name); // 其他圖層還在時量，工作區域才找得到
     const contains = (node) =>
       canSearchChildren(node) &&
       listLayers(node).some((child) => child.id === target.id || contains(child));
@@ -498,16 +501,16 @@
       }
     };
     await prune(doc);
-    const b = readLayerBounds(target);
     const w = Math.max(1, Math.round(b.right - b.left));
     const h = Math.max(1, Math.round(b.bottom - b.top));
     // 不用 translate 移圖層（群組在部分版本移不動，畫布裁完內容就被切掉）：
     // 只用「版面尺寸」裁兩次：先固定右下角、裁掉左邊和上面的空白，再固定左上角、裁掉右邊和下面
-    const left = Math.max(0, Math.round(b.left));
-    const top = Math.max(0, Math.round(b.top));
+    // 範圍在畫布外（負的）時，第一次是往左、往上加大，算法一樣
+    const left = Math.round(b.left);
+    const top = Math.round(b.top);
     const W = Math.round(unitNumber(doc.width));
     const H = Math.round(unitNumber(doc.height));
-    if (left > 0 || top > 0) {
+    if (left !== 0 || top !== 0) {
       await doc.resizeCanvas(W - left, H - top, constants.AnchorPosition.BOTTOMRIGHT);
     }
     await doc.resizeCanvas(w, h, constants.AnchorPosition.TOPLEFT);
@@ -567,7 +570,7 @@
           const copy = await info.doc.duplicate(`${base}_${info.layerName.replace(/^\$/, "")}製作`);
           if (copy) {
             app.activeDocument = copy;
-            await isolateLayer(copy, info.layerName);
+            await isolateLayer(copy, info.layerName, info.region);
             await expandSmartObject(copy, info.layerName);
           }
           return copy;
@@ -932,6 +935,7 @@
         }
         remakePick.loaded = key;
         await window.openLayerToolForKv(info);
+        startLiveIfRemade(name, info.layerName);
         showTargetNote();
       });
     } catch (error) {
@@ -2220,6 +2224,17 @@
     if (window.resizeLive) {
       window.resizeLive.set(null);
     }
+  }
+
+  // 帶入的是已經套入過的圖層：左邊顯示的就是這一張，不用再套入一次，直接開始同步
+  function startLiveIfRemade(name, layerName) {
+    const { template, variant } = remakePick;
+    const target = toolStore.kvTarget;
+    const remade = window.resizeRemakeApi.remadeState(template, layerName);
+    if (!remade || !docOpen() || !target || target.layerName !== layerName) {
+      return; // 還沒重製過，或沒有真的帶進來
+    }
+    live = { doc: toolStore.doc, template, name, variant, finished: remade.finished, base: liveParts() };
   }
 
   window.endLiveLayer = (template, name) => {

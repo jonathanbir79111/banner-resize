@@ -2415,17 +2415,17 @@
                       </div>
                       <div
                         class="pill-btn"
-                        data-role="btn-ai-remake"
-                        title="把目前選的圖層（含裡面的子圖層）帶到「AI面板 → 圖層重製」，目標尺寸＝這個 layout 裡它的框"
-                      >
-                        AI重製
-                      </div>
-                      <div
-                        class="pill-btn"
                         data-role="btn-upload-layer"
                         title="選一個檔案（psd／png／jpg…）放進真實素材，取代目前選的圖層"
                       >
                         上傳.psd
+                      </div>
+                      <div
+                        class="pill-btn"
+                        data-role="btn-ai-remake"
+                        title="把目前選的圖層（含裡面的子圖層）帶到「AI面板 → 圖層重製」，目標尺寸＝這個 layout 裡它的框"
+                      >
+                        AI重製
                       </div>
                       <button
                         type="button"
@@ -2445,7 +2445,11 @@
               </div>
 
               <!-- 右邊圖層重製調整後、還沒寫進素材 -->
-              <div class="live-note" data-role="live-note" style="display: none">
+              <div
+                class="live-note"
+                data-role="live-note"
+                style="display: none"
+              >
                 <span data-role="live-note-text"></span>
                 <div class="pill-btn" data-role="btn-live-write">立即寫入</div>
               </div>

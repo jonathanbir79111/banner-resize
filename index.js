@@ -3936,17 +3936,21 @@ function clipBackgroundBounds(name, b, frame, doc) {
   return clipped.right > clipped.left && clipped.bottom > clipped.top ? clipped : b;
 }
 
-function layerFrameIn(doc, layer, name) {
+// 素材的畫布範圍：有工作區域就是它，否則整份文件
+function sourceFrame(doc) {
   const container = getMcdSourceContainer(doc, [], dollarLayerNames(doc));
-  const frame =
-    container === doc
-      ? {
-          left: 0,
-          top: 0,
-          right: unitNumber(doc.width),
-          bottom: unitNumber(doc.height),
-        }
-      : readLayerBounds(container);
+  return container === doc
+    ? { left: 0, top: 0, right: unitNumber(doc.width), bottom: unitNumber(doc.height) }
+    : readLayerBounds(container);
+}
+
+// 圖層在畫面上看得到的範圍：$BG 只算畫布內，換過圖的只算原 PSD 畫布那塊（跟預覽、產出一致）
+function visibleLayerBounds(doc, layer, name) {
+  return clipBackgroundBounds(name, readLayerBounds(layer), sourceFrame(doc), doc);
+}
+
+function layerFrameIn(doc, layer, name) {
+  const frame = sourceFrame(doc);
   const width = Math.max(frame.right - frame.left, 1);
   const height = Math.max(frame.bottom - frame.top, 1);
   const b = clipBackgroundBounds(name, readLayerBounds(layer), frame, doc);
@@ -5728,6 +5732,17 @@ async function askRemakeLayers(list) {
   return checks.filter(([check]) => check.checked).map(([, name]) => name);
 }
 
+// 範圍跟目標框只差一點點（縮放的進位誤差，1% 以內）：直接用目標框的大小、中心不變，邊緣才不會露出細白線
+function snapRegion(b, w, h) {
+  const near = (size, target) => Math.abs(size - target) <= Math.max(2, target * 0.01);
+  if (!near(b.right - b.left, w) || !near(b.bottom - b.top, h)) {
+    return { left: b.left, top: b.top, right: b.right, bottom: b.bottom };
+  }
+  const left = Math.round((b.left + b.right - w) / 2);
+  const top = Math.round((b.top + b.bottom - h) / 2);
+  return { left, top, right: left + w, bottom: top + h };
+}
+
 // 圖層重製要用的資料：模板＋layout＋圖層 → 來源 PSD 裡的圖層、目標框大小（給 openLayerToolForKv）
 function remakeInfoFor(doc, template, variant, name) {
   const layer = findRealLayerFor(doc, name);
@@ -5736,7 +5751,7 @@ function remakeInfoFor(doc, template, variant, name) {
   }
   let b;
   try {
-    b = readLayerBounds(layer);
+    b = visibleLayerBounds(doc, layer, String(layer.name));
   } catch (_error) {
     return null;
   }
@@ -5757,6 +5772,7 @@ function remakeInfoFor(doc, template, variant, name) {
   return {
     doc,
     layerName: String(layer.name),
+    region: snapRegion(b, frameW, frameH), // 圖層重製的畫布裁成這一塊
     frameW: Math.max(1, frameW),
     frameH: Math.max(1, frameH),
     layerW,
@@ -5831,6 +5847,12 @@ window.resizeRemakeApi = {
   },
   // 現在就把素材複本存好收起來，不等閒置
   saveNow: () => (typeof window.resizeParkNow === "function" ? window.resizeParkNow() : Promise.resolve()),
+  // 這個尺寸的素材裡，這個圖層重製（換）過了沒：null＝還沒；{ finished }＝套入過，使用者說完成了沒
+  remadeState: (template, name) => {
+    const material = materialFor(template);
+    const key = layerNameKey(name);
+    return material.accepted.has(key) ? { finished: !material.pending.has(key) } : null;
+  },
   // 套入模板後使用者說完成了沒：沒完成的在進度表維持 ⚠️
   setFinished: (template, name, finished) => {
     const material = materialFor(template);
@@ -8518,6 +8540,32 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
     return spec.widthPercent * heightRatio(name);
   }
 
+  // 等比放入的圖不能變形：寬、高要一起變，只改一邊會留白或放不大。
+  // 回傳圖的比例（高% ÷ 寬%）；不用鎖比例時回傳 0：
+  //   $BG、裁切填滿（框跟圖的比例本來就可以不同）、套圖（一個框要放好幾張不同比例的圖）、
+  //   還在用假圖的（框是要給重製後的圖用的，形狀要能自由改）
+  function lockedRatio(name) {
+    const cache = state.previewCache;
+    if (isApply || name === "$BG" || fitModeOf(name, readFieldsAsSpec()) === "cover") {
+      return 0;
+    }
+    return cache && cache.aliases && cache.aliases.has(name) ? 0 : heightRatio(name);
+  }
+
+  // 剛改了寬度（長度）：另一邊照圖的比例跟著改
+  function syncRatioFields(key) {
+    const ratio = PX_FIELDS[key] ? lockedRatio(state.elementName) : 0;
+    const percent = ratio ? readPxField(key) : 0;
+    if (!(percent > 0)) {
+      return; // 還沒打完、或清空了
+    }
+    if (key === "widthPercent") {
+      writePxField("heightPercent", percent * ratio);
+    } else {
+      writePxField("widthPercent", percent / ratio);
+    }
+  }
+
   function stepField(key, direction) {
     const input = fields[key];
     if (key === "rotation") {
@@ -10431,6 +10479,7 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
     const sy = corner.includes("s") ? 1 : corner.includes("n") ? -1 : 0;
     let width = start.widthPercent;
     let height = startHeight;
+    const locked = sx && sy ? 0 : lockedRatio(state.elementName); // 拉單邊也等比縮放
 
     if (sx && sy) {
       const ratio = startHeight / Math.max(start.widthPercent, 0.01);
@@ -10445,8 +10494,10 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
       height = width * ratio;
     } else if (sx) {
       width = Math.max(MIN_WIDTH_PERCENT, start.widthPercent + sx * dxPercent);
+      height = locked ? width * locked : height;
     } else {
       height = Math.max(MIN_WIDTH_PERCENT, startHeight + sy * dyPercent);
+      width = locked ? height / locked : width;
     }
 
     const next = {
@@ -12349,13 +12400,18 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
   root.querySelectorAll("[data-step-target]").forEach((button) => {
     button.addEventListener("click", () => {
       const direction = button.getAttribute("data-step-dir") === "up" ? 1 : -1;
-      stepField(button.getAttribute("data-step-target"), direction);
+      const key = button.getAttribute("data-step-target");
+      stepField(key, direction);
+      syncRatioFields(key);
       updatePreviewFromFields();
     });
   });
 
   for (const key of FIELD_KEYS) {
-    fields[key].addEventListener("input", updatePreviewFromFields);
+    fields[key].addEventListener("input", () => {
+      syncRatioFields(key);
+      updatePreviewFromFields();
+    });
   }
   if (hiddenCheck) {
     hiddenCheck.addEventListener("change", () => {
