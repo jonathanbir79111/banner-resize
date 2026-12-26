@@ -5614,6 +5614,65 @@ function refreshProgress() {
   if (typeof window.scheduleProgress === "function") {
     window.scheduleProgress();
   }
+  if (typeof window.scheduleExportCheck === "function") {
+    window.scheduleExportCheck();
+  }
+}
+
+// ---------- 產出前檢查（畫面在 exportcheck.js） ----------
+const EXPORT_OVER_PX = 2; // 超出畫布不到 2px 是進位誤差
+const EXPORT_SMALL_PX = 12; // 產出後不到這麼高，字大概看不清楚
+
+// 圖層產出後在畫布上的範圍（px）；算不出來回傳 null。跟產出用同一套算法（fitInFrame）
+function exportRect(template, variant, name, size) {
+  const spec = variant.elements[name];
+  const canvas = variantCanvasSize(template.values, variant);
+  const aspect = (size.h / size.w) * (canvas.width / canvas.height);
+  // 裁切填滿的，框外會被遮掉：看框就好
+  const rect = isCovered(name, spec) ? frameRectOf(spec) : fitInFrame(name, spec, aspect);
+  const out = {
+    left: (rect.left / 100) * canvas.width,
+    top: (rect.top / 100) * canvas.height,
+    w: (rect.width / 100) * canvas.width,
+    h: (rect.height / 100) * canvas.height,
+  };
+  return Object.values(out).every(Number.isFinite) ? { ...out, canvas } : null;
+}
+
+// 這個 layout 產出會有的問題 → [{ level, variant, name, text, status }]；status＝點下去要做什麼（見 openFromProgress）
+function exportIssues(template, variant) {
+  const material = materialFor(template);
+  const cells = progressCells(template, variant);
+  const issues = [];
+  Object.keys(cells).forEach((name) => {
+    const add = (level, text, status) => issues.push({ level, variant, name, text, status });
+    const size = realLayerSize(material, name);
+    if (cells[name] === "missing" || !size) {
+      add("error", "缺圖層，產出會少這一塊", "missing");
+      return;
+    }
+    if (cells[name] === "todo") {
+      const pending = material.pending.has(layerNameKey(size.name)) || material.pending.has(layerNameKey(name));
+      add("warn", pending ? "套入了，還沒確認完成" : "還沒重製，比例差很多", "todo");
+    }
+    const rect = sameLayerName(name, "$BG") ? null : exportRect(template, variant, name, size); // $BG 一定鋪滿
+    if (!rect) {
+      return;
+    }
+    const over = Math.max(
+      -rect.left,
+      -rect.top,
+      rect.left + rect.w - rect.canvas.width,
+      rect.top + rect.h - rect.canvas.height,
+    );
+    if (over > EXPORT_OVER_PX) {
+      add("warn", `超出畫布 ${Math.round(over)}px`, "ok");
+    }
+    if (rect.h < EXPORT_SMALL_PX) {
+      add("warn", `只有 ${Math.round(rect.h)}px 高，可能看不清楚`, "ok");
+    }
+  });
+  return issues;
 }
 
 // 跳窗：列出比例差很多的圖層（預設全勾）；按「跳轉AI圖層重製」回傳勾選的名稱，取消回傳 null
@@ -12317,6 +12376,29 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
   }
 
   if (!isApply) {
+    window.exportCheckApi = {
+      open: openFromProgress,
+      // 會被下載的尺寸和它的問題：勾選的；都沒勾就是目前的 layout
+      rows: () => {
+        const checked = exportTemplates();
+        const current = currentTemplate();
+        const list = checked.length
+          ? checked.map((template) => ({ template, variants: exportVariants(template) }))
+          : current && !isDraftSelected() && currentVariant()
+            ? [{ template: current, variants: [currentVariant()] }]
+            : [];
+        // 全部都沒套素材＝在做模板，不檢查；有些套了、有些沒套才提醒
+        if (!list.some(({ template }) => hasRealMaterial(template))) {
+          return [];
+        }
+        return list.map(({ template, variants }) => ({
+          template,
+          issues: hasRealMaterial(template)
+            ? variants.flatMap((variant) => exportIssues(template, variant))
+            : [{ level: "warn", variant: variants[0], name: "", text: "還沒套素材，會用樣板的圖產出", status: "ok" }],
+        }));
+      },
+    };
     window.resizeProgressApi = {
       keyOf: layerNameKey,
       currentVariant,
@@ -12698,6 +12780,9 @@ function createResizeWorkspace(root, mode = RESIZE_MODE) {
     if (isApply) {
       await applyExtras.generate(template);
       return;
+    }
+    if (window.exportCheck && !(await window.exportCheck.confirm())) {
+      return; // 回去修改
     }
     // 產出後留在原本的面板，方便接著調整、再產出
     state.generating = true;
